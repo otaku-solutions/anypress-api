@@ -237,6 +237,15 @@ describe('sign-in email settings', () => {
     expect(own).toMatchObject({ from: 'help@x.example', plainFrom: 'no-reply@x.example' });
   });
 
+  it('sends every account email from the account domain when stores send from another one', () => {
+    const env = { ...base, BRAND_DOMAIN: 'anypress.io', STORE_SMTP_PASSWORD: 'tsend_k', STORE_MAIL_FROM: 'no-reply@anypress.site' };
+    expect(loadAuthConfig({ ...env, AUTH_MAIL_KEY: 'tsend_io', AUTH_MAIL_FROM: 'support@anypress.io' })!.mail).toMatchObject({
+      key: 'tsend_io',
+      from: 'support@anypress.io',
+      plainFrom: 'no-reply@anypress.io',
+    });
+  });
+
   it("shows AnyPress's name, logo and colours only on AnyPress's own install", () => {
     const env = { ...base, STORE_SMTP_PASSWORD: 'tsend_k', STORE_MAIL_FROM: 'a@x.example', AUTH_BRAND: 'Acme Sites' };
     expect(loadAuthConfig(env)!.mail).toMatchObject({ brand: 'Acme Sites', supportEmail: undefined, logoUrl: undefined, colourStrip: undefined });

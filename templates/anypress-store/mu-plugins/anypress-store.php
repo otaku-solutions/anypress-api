@@ -92,7 +92,8 @@ add_filter('send_site_admin_email_change_email', function ($send, $old_email) {
 // Never send mail to a made-up address. Demo and test stores are often made with addresses such as
 // client@example.com, and WordPress, FluentCart and FluentCRM would mail them (update notices, receipts, campaigns).
 // Those addresses can't receive mail, and every attempt counts against the sending domain's reputation. Reserved
-// domains (RFC 2606 and RFC 6761) are dropped from each email, and an email left with no recipient isn't sent.
+// domains (RFC 2606 and RFC 6761) and domains with no mail server are dropped from each email, and an email left
+// with no recipient isn't sent.
 function anypress_is_reserved_address(string $address): bool
 {
     if (preg_match('/<([^>]+)>/', $address, $m)) {
@@ -106,7 +107,50 @@ function anypress_is_reserved_address(string $address): bool
     if (in_array($domain, ['example.com', 'example.net', 'example.org', 'example', 'invalid', 'test', 'localhost'], true)) {
         return true;
     }
-    return (bool) preg_match('/\.(example|invalid|test|localhost)$|\.example\.(com|net|org)$/', $domain);
+    if (preg_match('/\.(example|invalid|test|localhost)$|\.example\.(com|net|org)$/', $domain)) {
+        return true;
+    }
+    return !anypress_domain_takes_mail($domain);
+}
+// A domain with no mail server (no MX record, or a null MX) can't receive mail, such as localhost.com: mail there
+// bounces. Looked up once a day per domain; a lookup that fails or finds nothing about the domain counts as able,
+// so DNS trouble never stops real mail.
+function anypress_domain_takes_mail(string $domain): bool
+{
+    static $seen = [];
+    if ($domain === '' || !function_exists('dns_get_record')) {
+        return true;
+    }
+    if (isset($seen[$domain])) {
+        return $seen[$domain];
+    }
+    $key = 'anypress_mx_' . md5($domain);
+    $cached = get_transient($key);
+    if ($cached === 'yes' || $cached === 'no') {
+        return $seen[$domain] = $cached === 'yes';
+    }
+    $records = @dns_get_record($domain . '.', DNS_MX);
+    if (!is_array($records)) {
+        return $seen[$domain] = true;
+    }
+    $takes = false;
+    foreach ($records as $record) {
+        $target = rtrim((string) ($record['target'] ?? ''), '.');
+        if ($target !== '') {
+            $takes = true;
+            break;
+        }
+    }
+    if (!$takes) {
+        // No MX answer only counts when DNS answered for the domain itself (its NS or SOA), so a resolver that
+        // returns nothing at all never drops real mail.
+        $zone = @dns_get_record($domain . '.', DNS_NS | DNS_SOA);
+        if (!is_array($zone) || $zone === []) {
+            return $seen[$domain] = true;
+        }
+    }
+    set_transient($key, $takes ? 'yes' : 'no', DAY_IN_SECONDS);
+    return $seen[$domain] = $takes;
 }
 function anypress_real_recipients($list): array
 {

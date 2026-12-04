@@ -10,9 +10,8 @@ import { readFileSync } from 'node:fs';
 
 export interface CpuWatchConfig {
   /**
-   * Over this share of all cores, on average over the window, `ok` turns false. Default 0.55: just under Hostinger's
-   * 0.6 baseline, where the server starts spending CPU credits. Below the baseline it earns them, so a lower line
-   * alerts on normal load (0.45 fired almost daily once the server settled at 46-50%, without any throttling).
+   * Over this share of all cores, on average over the window, `ok` turns false. Default 0.45, well under the 0.6
+   * baseline of hosts with CPU credits (Hostinger). Set CPU_WATCH_BUSY closer to your host's baseline to alert later.
    */
   busyLimit: number;
   /** Over this share of steal, on average over the window, `ok` turns false. Default 0.2. */
@@ -45,7 +44,7 @@ export function parseProcStat(text: string): Omit<Sample, 'at'> {
   return { busy, steal, total: busy + idle + iowait + steal };
 }
 
-const DEFAULT_CPU_WATCH: CpuWatchConfig = { busyLimit: 0.55, stealLimit: 0.2, windowMinutes: 60 };
+const DEFAULT_CPU_WATCH: CpuWatchConfig = { busyLimit: 0.45, stealLimit: 0.2, windowMinutes: 60 };
 
 export class CpuWatch {
   private samples: Sample[] = [];
@@ -98,7 +97,7 @@ export function loadCpuWatchConfig(env: Record<string, string | undefined>): Cpu
     const raw = env[name];
     if (raw === undefined || raw === '') return fallback;
     const n = Number(raw);
-    if (!(n > 0 && n <= 1)) throw new Error(`${name} must be a share between 0 and 1, like 0.55`);
+    if (!(n > 0 && n <= 1)) throw new Error(`${name} must be a share between 0 and 1, like 0.45`);
     return n;
   };
   const minutes = env.CPU_WATCH_MINUTES ? Number(env.CPU_WATCH_MINUTES) : DEFAULT_CPU_WATCH.windowMinutes;

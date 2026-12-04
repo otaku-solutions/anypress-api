@@ -67,7 +67,7 @@ describe('CPU watch', () => {
   });
 
   it('is on by default, off with CPU_WATCH=off, and checks its limits', () => {
-    expect(loadCpuWatchConfig({})).toEqual({ busyLimit: 0.55, stealLimit: 0.2, windowMinutes: 60 });
+    expect(loadCpuWatchConfig({})).toEqual({ busyLimit: 0.45, stealLimit: 0.2, windowMinutes: 60 });
     expect(loadCpuWatchConfig({ CPU_WATCH: 'off' })).toBeUndefined();
     expect(loadCpuWatchConfig({ CPU_WATCH_BUSY: '0.5', CPU_WATCH_STEAL: '0.1', CPU_WATCH_MINUTES: '30' })).toEqual({ busyLimit: 0.5, stealLimit: 0.1, windowMinutes: 30 });
     expect(() => loadCpuWatchConfig({ CPU_WATCH_BUSY: '45' })).toThrow(/between 0 and 1/);

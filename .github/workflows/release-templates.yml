@@ -14,6 +14,8 @@ on:
       - '!templates/**/*.md'
       # The Playground demos (anypress.io/try) aren't part of a store: changing them releases nothing.
       - '!templates/anypress-store/playground/**'
+      # Nor does the Dolt check (dolt-check.yml).
+      - '!templates/anypress-store/dolt-check/**'
   workflow_dispatch:
     inputs:
       version:

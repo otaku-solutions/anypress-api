@@ -1,0 +1,12 @@
+# Dolt's SQL server for the Dolt check: the store's database at /var/lib/dolt, MySQL's port, packets as big as
+# WordPress imports send.
+log_level: warning
+behavior:
+  autocommit: true
+listener:
+  host: 0.0.0.0
+  port: 3306
+  max_connections: 200
+system_variables:
+  max_allowed_packet: 268435456
+data_dir: /var/lib/dolt

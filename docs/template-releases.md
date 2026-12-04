@@ -23,5 +23,13 @@ New store templates go live without anyone publishing them by hand.
    The previous production version stays, to go back to. WordPress doesn't update itself in stores (the template's
    `anypress-store.php` turns its background core updates off); a store's WordPress comes with its template version.
 
+After each release, the **Dolt check** (`.github/workflows/dolt-check.yml`,
+`templates/anypress-store/dolt-check/run.sh`) builds the new template as a store on Dolt, side by side with the same
+store on MariaDB. Every site type gets an admin crawl of every REST route, page and main wp-admin screen; the
+online-store type also gets a checkout in a real browser, and a preview branch published and undone while the live
+store takes an order. Stores still run
+MariaDB; the check tells us when a template or a Dolt release (its version is a pin) would break stores on Dolt.
+Requests that fail only on Dolt are listed in `dolt-check/known.txt`, each with the Dolt issue that will fix it.
+
 Without `STORE_TEMPLATE_PRODUCT_ID` the API publishes nothing by itself. The `template_releases` table keeps each
 release the API published, its version and whether it became production.

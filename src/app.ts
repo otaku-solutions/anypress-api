@@ -34,6 +34,7 @@ import { partnerRoutes, PARTNER_ONLY, SHARED_TEMPLATES } from './routes/partner.
 import { pluginChoiceRoutes } from './pluginchoices.ts';
 import type { WpOrg } from './wporg.ts';
 import { demoDraftRoutes } from './demodrafts.ts';
+import { templateContentRoutes } from './templatecontent.ts';
 import { publicProspectDemoRoutes } from './prospectdemos.ts';
 import { importRoutes } from './imports.ts';
 import { referenceRoutes } from './references.ts';
@@ -295,7 +296,7 @@ export function createApp(deps: Deps) {
     // The HighLevel app's calls name their storefront themselves.
     if (PARTNER_ONLY.test(c.req.path) || APP_PATHS.test(c.req.path)) return next();
     const productId = c.req.query('productId');
-    // Templates and plugin choices made with a partner key are the reseller's, shared by all its storefronts: no productId needed.
+    // Templates, plugin choices and template content made with a partner key are the reseller's, shared by all its storefronts: no productId needed.
     if (!productId && SHARED_TEMPLATES.test(c.req.path)) return next();
     if (!productId) return c.json({ statusCode: 400, message: 'productId is required with a partner key' }, 400);
     const own =
@@ -317,6 +318,7 @@ export function createApp(deps: Deps) {
   app.route('/v1/basesnapshots', baseSnapshotRoutes(deps));
   app.route('/v1/plugins', pluginRoutes(deps));
   app.route('/v1/plugin-choices', pluginChoiceRoutes(deps));
+  app.route('/v1/template-content', templateContentRoutes(deps));
   app.route('/v1/keys', keyRoutes(deps));
   app.route('/v1/webhooks', webhookRoutes(deps));
   app.route('/v1', partnerRoutes(deps));

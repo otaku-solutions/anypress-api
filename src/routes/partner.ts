@@ -19,10 +19,10 @@ import { versionService } from './versions.ts';
 /** Paths a partner key calls without a productId. */
 export const PARTNER_ONLY = /^\/v1\/(subscriptions|products)(\/|$)/;
 /**
- * Template and plugin choice paths, where a partner key without a productId works on the reseller's shared
- * templates and plugin choices.
+ * Template, plugin choice and template content paths, where a partner key without a productId works on the reseller's shared
+ * templates, plugin choices and template content.
  */
-export const SHARED_TEMPLATES = /^\/v1\/(basesnapshots|plugin-choices)(\/|$)/;
+export const SHARED_TEMPLATES = /^\/v1\/(basesnapshots|plugin-choices|template-content)(\/|$)/;
 
 interface CreateProductParams {
   name: string;

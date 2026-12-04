@@ -2,6 +2,7 @@
 //   node checkout.mjs <store url> <product path> <checkout path> <email>
 // Prints one JSON line: whether the shopper reached the receipt, and the failed requests on the way. Playwright comes
 // from the machine (npx playwright install chromium), as for the agent's browser test.
+import { existsSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
@@ -43,6 +44,12 @@ try {
     const offline = page.locator('input[value="offline_payment"]').first();
     if (await offline.count()) await offline.check({ force: true }).catch(() => {});
     await page.locator('#agree_terms').check({ force: true }).catch(() => {});
+    // HOLD=<file>: say we're ready (<file>.ready) and wait for <file> before placing the order, so run.sh can place it
+    // while a publish is open.
+    if (process.env.HOLD) {
+        writeFileSync(`${process.env.HOLD}.ready`, '');
+        for (let i = 0; i < 600 && !existsSync(process.env.HOLD); i++) await page.waitForTimeout(200);
+    }
     await page.locator('.fct_place_order_btn, button:has-text("Place Order")').first().click();
     await page.waitForURL(/receipt|order_hash|trx_hash/, { timeout: 45000 });
     console.log(JSON.stringify({ ok: true, seconds: (Date.now() - started) / 1000, failed }));

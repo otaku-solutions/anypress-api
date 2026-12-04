@@ -44,7 +44,12 @@ cp "$ZIP" "$WORK/dolt.zip"
 
 for e in mariadb dolt; do
     node --experimental-strip-types --no-warnings "$HERE/compose.mjs" "$e" "$TYPE" "${PORTS[$e]}" > "$WORK/$e.yml"
-    dc "$e" up -d --wait --wait-timeout 300 --remove-orphans >/dev/null 2>&1 || { fail "$e store did not start"; dc "$e" logs --tail 40 >&2; exit 1; }
+    # One retry: a pull from Docker Hub can fail on a busy runner.
+    for try in 1 2; do
+        dc "$e" up -d --wait --wait-timeout 300 --remove-orphans > "$WORK/up-$e.log" 2>&1 && break
+        [ "$try" = 2 ] || { sleep 15; continue; }
+        fail "$e store did not start"; { cat "$WORK/up-$e.log"; dc "$e" ps -a; dc "$e" logs --tail 60; } >&2; exit 1
+    done
 done
 for e in mariadb dolt; do
     zip=$ZIP; [ "$e" = dolt ] && zip=$WORK/dolt.zip
@@ -71,7 +76,8 @@ crawl() {
             'admin.php?page=fluentcrm-admin' 'admin.php?page=fluent_forms' 'admin.php?page=fluent-cart' 'admin.php?page=fluent-support' \
             'admin.php?page=fluent-booking' 'admin.php?page=fluent-community' 'admin.php?page=fluent-mail' 'admin.php?page=rank-math' 'admin.php?page=automatorwp'
     } | sort -u | while read -r path; do
-        printf '%s %s\n' "$(curl -s -o /dev/null -w '%{http_code} %{time_total}' -H "Cookie: $cookie" -H "X-WP-Nonce: $nonce" --max-time 60 "$base$path" || echo '000 60')" "$path"
+        metrics=$(curl -s -o /dev/null -w '%{http_code} %{time_total}' -H "Cookie: $cookie" -H "X-WP-Nonce: $nonce" --max-time 60 "$base$path") || metrics='000 60'
+        printf '%s %s\n' "$metrics" "$path"
     done > "$out"
 }
 crawl mariadb
@@ -110,9 +116,9 @@ done
 # 3. Branches: preview, publish while live takes an order, undo.
 state() { sed -n 's/^STATE //p'; }
 cli dolt eval-file /tmp/flow.php start >/dev/null
-sql wordpress "CALL dolt_commit('-Am', 'Store as restored'); CALL dolt_branch('preview')" >/dev/null
+sql wordpress "CALL dolt_commit('--allow-empty', '-Am', 'Store as restored'); CALL dolt_branch('preview')" >/dev/null
 preview=$(dc dolt exec -T -u 33 -e WORDPRESS_DB_NAME=wordpress/preview agent php -d memory_limit=256M /usr/local/bin/wp --path=/var/www/html eval-file /tmp/flow.php preview | state)
-sql wordpress/preview "CALL dolt_commit('-Am', 'Preview edits')" >/dev/null
+sql wordpress/preview "CALL dolt_commit('--allow-empty', '-Am', 'Preview edits')" >/dev/null
 # A cookie keeps both requests out of the page cache, whose keys leave out the port (a real preview has its own host).
 on_preview=$(curl -sL -b dolt_check=1 "http://localhost:$((PORTS[dolt] + 1))/dolt-check-spring-sale/" | grep -c 'Half price loaves' || true)
 on_live=$(curl -sL -b dolt_check=1 "http://localhost:${PORTS[dolt]}/dolt-check-spring-sale/" | grep -c 'Half price loaves' || true)
@@ -120,14 +126,22 @@ on_live=$(curl -sL -b dolt_check=1 "http://localhost:${PORTS[dolt]}/dolt-check-s
     || fail "preview address: the new page shows on the preview: $on_preview, on live: $on_live"
 cli dolt eval-file /tmp/flow.php live >/dev/null
 before=$(cli dolt eval-file /tmp/flow.php check | state)
-sql wordpress "CALL dolt_commit('-Am', 'Live before publish'); CALL dolt_branch('publish', 'main')" >/dev/null
-node "$HERE/checkout.mjs" "http://localhost:${PORTS[dolt]}" "$product" "$checkout" "admin+dolt-check@otakusolutions.io" > "$WORK/during.json" &
-sleep 8
-published=$(cli dolt eval-file /tmp/publish.php preview publish | sed -n 's/^PUBLISH //p')
-wait
+sql wordpress "CALL dolt_commit('--allow-empty', '-Am', 'Live before publish'); CALL dolt_branch('publish', 'main')" >/dev/null
+# The shopper fills the checkout and waits; the publish merges, then waits for a new live order before committing;
+# the shopper places the order in between, so the order is written while the publish is open.
+HOLD=$WORK/hold node "$HERE/checkout.mjs" "http://localhost:${PORTS[dolt]}" "$product" "$checkout" "admin+dolt-check@otakusolutions.io" > "$WORK/during.json" &
+buyer=$!
+until [ -e "$WORK/hold.ready" ] || ! kill -0 "$buyer" 2>/dev/null; do sleep 1; done
+cli dolt eval-file /tmp/publish.php preview publish "$(jq .orders <<< "$before")" > "$WORK/publish.txt" &
+publisher=$!
+until grep -q '^MERGED' "$WORK/publish.txt" 2>/dev/null || ! kill -0 "$publisher" 2>/dev/null; do sleep 0.2; done
+touch "$WORK/hold"
+wait "$buyer" "$publisher" || true
+published=$(sed -n 's/^PUBLISH //p' "$WORK/publish.txt")
 grep -q '"ok":true' "$WORK/during.json" && result "checkout while publishing: order placed" || fail "checkout while publishing: $(cat "$WORK/during.json")"
 grep -q '"result":"stopped"' <<< "$published" && fail "publish stopped: $published"
-merge=$(sql wordpress "CALL dolt_commit('-Am', 'Live during publish'); CALL dolt_merge('publish')" | tail -1)
+grep -q '"order_during_publish":true' <<< "$published" || fail "the order did not land while the publish was open: $published"
+merge=$(sql wordpress "CALL dolt_commit('--allow-empty', '-Am', 'Live during publish'); CALL dolt_merge('publish')" | tail -1)
 after=$(cli dolt eval-file /tmp/flow.php check | state)
 expect() { grep -qF "$2" <<< "$1"; }
 if expect "$after" 'Bakery"' && expect "$after" '"sale":true' && expect "$after" 'sourdough' && expect "$after" '6am' \
@@ -135,9 +149,9 @@ if expect "$after" 'Bakery"' && expect "$after" '"sale":true' && expect "$after"
     result "publish: $(jq -c '{seconds, resolved}' <<< "$published"); live after: $after"
 else fail "publish: expected the preview's title, page and block with live's block and every order; got $after (preview $preview, before $before, $merge)"; fi
 undo=$(cut -d, -f1 <<< "$merge")
-sql wordpress "CALL dolt_commit('-Am', 'Live after publish'); CALL dolt_revert('$undo')" >/dev/null
+sql wordpress "CALL dolt_commit('--allow-empty', '-Am', 'Live after publish'); CALL dolt_revert('$undo')" >/dev/null
 undone=$(cli dolt eval-file /tmp/flow.php check | state)
-if expect "$undone" '"title":"Dolt Check Store"' && expect "$undone" '"sale":false' && [ "$(jq .orders <<< "$undone")" -eq "$(jq .orders <<< "$after")" ]; then
+if expect "$undone" '"title":"Dolt Check Store"' && expect "$undone" '"sale":false' && [ "$(jq .about <<< "$undone")" = "$(jq .about <<< "$before")" ] && [ "$(jq .orders <<< "$undone")" -eq "$(jq .orders <<< "$after")" ]; then
     result "undo of the publish: preview's changes gone, all $(jq .orders <<< "$undone") orders kept"
 else fail "undo: got $undone"; fi
 

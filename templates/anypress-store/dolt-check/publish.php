@@ -39,14 +39,17 @@ foreach ($q('SELECT `table`, num_conflicts FROM dolt_conflicts') as $conflict) {
                 else { $merged = null; break; }
             }
             if ($merged === null) { $report['owner'][] = "post $id: the same block changed on both"; continue; }
-            $set = ['post_content' => serialize_blocks($merged)];
+            [$set, $both] = [['post_content' => serialize_blocks($merged)], []];
             foreach ($row as $key => $value) {
                 if (!str_starts_with($key, 'base_') || in_array($key, ['base_ID', 'base_post_content'], true)) continue;
                 $col = substr($key, 5);
                 [$o, $t] = [$row["our_$col"], $row["their_$col"]];
-                if ($o !== $t && $o === $value) $set[$col] = $t;
-                elseif ($o !== $t && $t !== $value) $set[$col] = in_array($col, ['post_modified', 'post_modified_gmt'], true) ? max($o, $t) : $o;
+                if ($o === $t || $t === $value) continue;
+                if ($o === $value) $set[$col] = $t;
+                elseif (in_array($col, ['post_modified', 'post_modified_gmt'], true)) $set[$col] = max($o, $t);
+                else $both[] = $col;
             }
+            if ($both) { $report['owner'][] = "post $id: " . implode(', ', $both) . ' changed on both'; continue; }
             $q("UPDATE $table SET " . implode(', ', array_map(fn ($c, $v) => "`$c` = " . $e((string) $v), array_keys($set), $set)) . " WHERE ID = $id");
             $q("DELETE FROM dolt_conflicts_$table WHERE our_ID = $id");
             $report['resolved'][] = "post $id: different blocks changed, merged block by block";
@@ -54,6 +57,14 @@ foreach ($q('SELECT `table`, num_conflicts FROM dolt_conflicts') as $conflict) {
     } else {
         $report['owner'][] = "$table: {$conflict['num_conflicts']} rows";
     }
+}
+// With a live order count, wait (up to 90 s) for a new live order before committing, so run.sh can check that an
+// order placed while the publish is open is kept.
+if (isset($args[2]) && !$report['owner']) {
+    echo "MERGED\n";
+    $until = time() + 90;
+    while (($count = (int) \FluentCart\App\Models\Order::query()->count()) <= (int) $args[2] && time() < $until) usleep(250000);
+    $report['order_during_publish'] = $count > (int) $args[2];
 }
 if ($report['owner']) {
     $q("CALL dolt_merge('--abort')");

@@ -1,0 +1,79 @@
+# The Dolt check (templates/anypress-store/dolt-check/run.sh): the newest store template on Dolt, side by side with
+# MariaDB, for every site type. It runs after each template release, on pull requests that change the check (the
+# hourly Update pins moves its Dolt version, so a new Dolt release is checked too), and from the Actions tab. Stores
+# don't run on Dolt yet; this tells us when the template or a Dolt release breaks the store branches work.
+name: Dolt check
+
+on:
+  workflow_run:
+    workflows: [Release templates]
+    types: [completed]
+  pull_request:
+    paths:
+      - 'templates/anypress-store/dolt-check/**'
+      - '.github/workflows/dolt-check.yml'
+  workflow_dispatch:
+    inputs:
+      template:
+        description: Template release tag, e.g. templates-v1.1.70. Empty, the newest
+        required: false
+      dolt_version:
+        description: Dolt version, e.g. 2.7.9. Empty, the one run.sh pins
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dolt-check-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  prepare:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    outputs:
+      site_types: ${{ steps.t.outputs.site_types }}
+      template: ${{ steps.t.outputs.template }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: t
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT: ${{ inputs.template }}
+        run: |
+          echo "site_types=$(jq -c keys templates/anypress-store/roles.json)" >> "$GITHUB_OUTPUT"
+          tag=${INPUT:-$(gh release list --limit 50 --json tagName --jq '[.[].tagName | select(startswith("templates-v"))][0]')}
+          echo "template=$tag" >> "$GITHUB_OUTPUT"
+
+  check:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        site_type: ${{ fromJson(needs.prepare.outputs.site_types) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Install
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm install --no-save --ignore-scripts playwright@latest
+          npx playwright install --with-deps chromium
+      - name: Template ${{ needs.prepare.outputs.template }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.template }}
+        run: gh release download "$TAG" --pattern anypress-store.zip --dir "$RUNNER_TEMP"
+      - name: Dolt check (${{ matrix.site_type }})
+        env:
+          SITE_TYPE: ${{ matrix.site_type }}
+          INPUT_DOLT: ${{ inputs.dolt_version }}
+        run: |
+          [ -z "$INPUT_DOLT" ] || export DOLT_VERSION="$INPUT_DOLT"
+          set -o pipefail
+          templates/anypress-store/dolt-check/run.sh "$RUNNER_TEMP/anypress-store.zip" "$SITE_TYPE" | tee -a "$GITHUB_STEP_SUMMARY"

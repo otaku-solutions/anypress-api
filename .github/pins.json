@@ -486,6 +486,16 @@
           "match": "^betterdocs (?<version>\\S+) (?<sha>[0-9a-f]{64})$"
         }
       ]
+    },
+    {
+      "name": "Dolt (Dolt check)",
+      "source": "github:dolthub/dolt",
+      "places": [
+        {
+          "file": "templates/anypress-store/dolt-check/run.sh",
+          "match": "DOLT_VERSION=\\$\\{DOLT_VERSION:-(?<version>[^}]+)\\}"
+        }
+      ]
     }
   ]
 }

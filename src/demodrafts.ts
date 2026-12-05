@@ -256,7 +256,7 @@ function withImages<T>(value: T, urls: Map<string, string>): T {
   return typeof value === 'string' ? (swap(value) as T) : (JSON.parse(swap(JSON.stringify(value))) as T);
 }
 
-type CallSite = (request: SiteRequest) => Promise<SiteResponse>;
+export type CallSite = (request: SiteRequest) => Promise<SiteResponse>;
 
 async function must(call: CallSite, request: SiteRequest): Promise<unknown> {
   const { status, body } = await call(request);
@@ -298,7 +298,7 @@ async function putMenus(call: CallSite, menus: NonNullable<DemoContent['menus']>
 }
 
 /** The draft's styles, header and footer, pages, menus and business details, in that order. */
-async function putContent(call: CallSite, content: DemoContent) {
+export async function putContent(call: CallSite, content: DemoContent) {
   if (content.styles) await must(call, { method: 'PATCH', path: '/styles', body: content.styles });
   if (content.header) await must(call, { method: 'PUT', path: '/parts/header', body: { content: content.header } });
   if (content.footer) await must(call, { method: 'PUT', path: '/parts/footer', body: { content: content.footer } });

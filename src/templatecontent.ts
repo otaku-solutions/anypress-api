@@ -1,9 +1,9 @@
-import { Hono, type Context } from 'hono';
+import { Hono } from 'hono';
 import type { AppEnv, Deps } from './app.ts';
 import { KIT, parseDemoContent, SITE_TYPES } from './demodrafts.ts';
 import { badRequest, HttpError } from './errors.ts';
 import { readJson } from './http.ts';
-import type { ChoiceOwner } from './pluginchoices.ts';
+import { choiceOwner, type ChoiceOwner } from './pluginchoices.ts';
 
 /**
  * Template content (docs/template-content.md): the look and starter pages a storefront gives every new store of one
@@ -17,7 +17,7 @@ import type { ChoiceOwner } from './pluginchoices.ts';
 const MAX_CONTENT_CHARS = 2 * 1024 ** 2;
 const BODY_FIELDS = ['kit', 'content'];
 
-function parseSiteType(raw: string): string {
+export function parseSiteType(raw: string): string {
   if (!(SITE_TYPES as readonly string[]).includes(raw)) throw badRequest(`The site type must be one of ${SITE_TYPES.join(', ')}`);
   return raw;
 }
@@ -45,7 +45,7 @@ function toContent(row: any, shared: boolean) {
 
 type TemplateContent = ReturnType<typeof toContent>;
 
-function templateContentService({ pool }: Pick<Deps, 'pool'>) {
+export function templateContentService({ pool }: Pick<Deps, 'pool'>) {
   const ownerWhere = (owner: ChoiceOwner) =>
     typeof owner === 'string' ? (['product_id = $1', owner] as const) : (['reseller_id = $1', owner.resellerId] as const);
 
@@ -114,13 +114,7 @@ function templateContentService({ pool }: Pick<Deps, 'pool'>) {
 export function templateContentRoutes(deps: Deps) {
   const service = templateContentService(deps);
   const app = new Hono<AppEnv>();
-  const owner = (c: Context<AppEnv>): ChoiceOwner => {
-    const resellerId = c.get('resellerId');
-    const productId = c.get('productId') as string | undefined;
-    if (resellerId && (!productId || c.req.query('shared') === 'true')) return { resellerId };
-    if (!productId) throw badRequest('productId is required');
-    return productId;
-  };
+  const owner = choiceOwner;
 
   app.get('/', async (c) => c.json(await service.list(owner(c))));
   app.get('/:siteType', async (c) => c.json(await service.get(owner(c), c.req.param('siteType'))));

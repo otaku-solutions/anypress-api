@@ -16,6 +16,7 @@ in it; and business details (what the business does, hours, contact) belong to e
 | `GET /v1/template-content/{siteType}` | One site type's content in full |
 | `PUT /v1/template-content/{siteType}` `{"kit": "harbor", "content": {...}}` | Saves it, replacing what that site type had |
 | `DELETE /v1/template-content/{siteType}` | Removes it. New stores of that type get the template's own look and pages again (or the reseller's content) |
+| `POST /v1/template-content/{siteType}/preview` | A private link that opens the template in WordPress Playground, to try it before using it for stores |
 
 `siteType` is one of the template's site types: `website`, `bookings`, `online-store`, `community`, `everything`,
 `back-office`, `store` or `highlevel`. `kit` is the kit the look started from, when there is one.
@@ -37,6 +38,28 @@ curl -u "$KEY:$SECRET" -X PUT "$API/v1/template-content/bookings" \
   -H 'Content-Type: application/json' \
   -d '{"kit": "harbor", "content": {"pages": [{"title": "Home", "slug": "home", "content": "<!-- wp:heading --><h2 class=\"wp-block-heading\">Gentle care for the whole family</h2><!-- /wp:heading -->"}]}}'
 ```
+
+## Trying it on Playground
+
+`POST /v1/template-content/{siteType}/preview` answers a link to WordPress Playground on demo.anypress.site. It opens
+a new store of that site type as the template makes it, then adds the [plugin choices](plugin-choices.md) for that
+site type and puts the template content on it the way a store gets it: the starter pages first, then the styles,
+header and footer, the pages (replacing the starter page with the same slug) and the menus. Everything runs in the
+browser and nothing is saved.
+
+```json
+{
+  "siteType": "bookings",
+  "url": "https://demo.anypress.site/?mode=seamless&blueprint-url=...",
+  "blueprintUrl": "https://api.anypress.io/demos/templates/t_...",
+  "leftOut": ["premium-forms"]
+}
+```
+
+The link stays the same and always shows what is saved now, so save a change and reload it. Premium plugins you
+uploaded are not public, so the preview leaves them out and `leftOut` names them; they are still added to your stores.
+Back-office sites have no preview. Anyone with the link can open the preview, so share it only with people who
+should see the template.
 
 ## Resellers
 

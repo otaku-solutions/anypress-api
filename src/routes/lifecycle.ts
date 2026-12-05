@@ -9,7 +9,7 @@ import { DEFAULT_SIZE, STORAGE_PACK_GB } from '../plans.ts';
 import { enqueue } from '../queue.ts';
 import { Status, statusName } from '../status.ts';
 import { type CareParams, careOf, storedCare } from '../care.ts';
-import { checkTenantCap, domainInUse, emailPacksBought, findTenant, goLiveTenant, resumeTenant, suspendTenant } from '../tenants.ts';
+import { checkTenantCap, domainInUse, emailPacksBought, findTenant, goLiveTenant, resumeTenant, setTenantHistory, suspendTenant } from '../tenants.ts';
 
 /** Suspend, resume, backups (contract draft.3, tag TenantLifecycle), email packs and storage packs. Mounted at /v1/tenants. */
 export function lifecycleRoutes({ pool, boss }: Deps) {
@@ -74,6 +74,15 @@ export function lifecycleRoutes({ pool, boss }: Deps) {
       await enqueue(boss, client, { type: 'tenant.storage-packs', tenantId: tenant.id });
     });
     return c.json({ tenantId: tenant.id, externalId: tenant.external_id, storagePacks: body.packs, storagePacksGb: body.packs * STORAGE_PACK_GB });
+  });
+
+  // History and Undo: the store's database on Dolt, where AnyPress Client keeps a save point for each edit that the
+  // owner can undo (docs/history.md). Website stores for now. The store restarts once while its database moves.
+  app.put('/history', async (c) => {
+    const tenant = await liveTenant(c);
+    const body = validateBody<{ history: boolean }>('HistoryParams', await readJson(c));
+    await setTenantHistory(pool, boss, tenant, body.history);
+    return c.json({ tenantId: tenant.id, externalId: tenant.external_id, history: body.history });
   });
 
   // The store's care package on the shop and this month's care time, for the dashboard. The shop sends it whenever

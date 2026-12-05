@@ -297,6 +297,7 @@ function eventFor(data: JobData, ok: boolean): EventType | null {
     'tenant.update': 'tenant.updated',
     'tenant.email-packs': 'tenant.updated',
     'tenant.storage-packs': 'tenant.updated',
+    'tenant.history': 'tenant.updated',
     'tenant.move': 'tenant.version_changed',
     'tenant.domains': 'tenant.domains_changed',
     'tenant.suspend': 'tenant.suspended',

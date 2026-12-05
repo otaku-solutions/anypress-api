@@ -171,6 +171,12 @@ export interface Provisioner {
   setStoragePacks(input: { storeId: string; gb: number }): Promise<void>;
 
   /**
+   * Turns a store's History on or off: on, its database runs on Dolt and AnyPress Client keeps a save point for each
+   * edit, which its owner can undo (Tools > History); off, back on MariaDB. The store restarts once.
+   */
+  setHistory(input: { storeId: string; on: boolean }): Promise<void>;
+
+  /**
    * Tells a store how many emails it sent in `month` (UTC, YYYY-MM) as the platform counted them on the relay
    * (src/mailcount.ts). The store keeps its own count too and goes by the higher of the two.
    */

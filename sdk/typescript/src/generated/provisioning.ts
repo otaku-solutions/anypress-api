@@ -387,6 +387,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Turn History on or off
+         * @description Added for AnyPress.
+         *
+         *     History and Undo: with `history: true` the store keeps a save point for each edit (a page, a menu, the design, a setting) and its owner can undo any of them in WordPress under Tools > History. The store's database moves to one that keeps every change, and the store restarts once while it moves, usually within a few minutes; the tenant shows Pending until then. `history: false` moves it back and the save points are no longer shown. Backups, restores and downloads work the same either way.
+         *
+         *     Only for website stores for now. Sending the value the store already has changes nothing. Rejected for a tenant that is being removed, has failed or is busy with another change.
+         */
+        put: operations["setTenantHistory"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/care": {
         parameters: {
             query?: never;
@@ -2554,6 +2578,11 @@ export interface components {
              * @example 1
              */
             readonly storagePacks?: number;
+            /**
+             * @description Added for AnyPress. Whether the store keeps History and Undo (see Turn History on or off). Absent when it doesn't.
+             * @example true
+             */
+            readonly history?: boolean;
             care?: components["schemas"]["TenantCare"];
             /** @description Added for AnyPress. True for a site moved in from another host (`uploadCustomSnapshot`), which keeps its own plugins and themes when it is restored or moved to another version. Absent otherwise. */
             readonly keepsOwnCode?: boolean;
@@ -3060,6 +3089,23 @@ export interface components {
              * @example fluentcart-order-123
              */
             reference: string;
+        };
+        HistoryParams: {
+            /**
+             * @description true to keep a save point for each edit, which the owner can undo; false to stop.
+             * @example true
+             */
+            history: boolean;
+        };
+        HistoryResult: {
+            /** Format: uuid */
+            readonly tenantId: string;
+            readonly externalId: string;
+            /**
+             * @description Whether the store keeps History, as asked.
+             * @example true
+             */
+            readonly history: boolean;
         };
         StoragePackParams: {
             /**
@@ -4419,6 +4465,72 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    setTenantHistory: {
+        parameters: {
+            query?: {
+                /** @description The Id of the Tenant (required if externalId is omitted) */
+                tenantId?: string;
+                /**
+                 * @description The ExternalId of the Tenant (required if tenantId is omitted)
+                 * @example store-1042
+                 */
+                externalId?: string;
+                /** @description Reseller (partner) keys only: the product to act on. Ignored for product keys, which are already tied to one product. Phase 2. */
+                productId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["HistoryParams"];
+            };
+        };
+        responses: {
+            /** @description The change was recorded and the store is moving */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryResult"];
+                };
+            };
+            /** @description The validation of the request failed. See the message in the response to see why */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExceptionResult"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The store is busy with another change */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExceptionResult"];
+                };
             };
         };
     };

@@ -40,6 +40,41 @@ async function sendStoragePacks(pool: Pool, provisioner: Provisioner, tenantId: 
   if (rows[0]) await provisioner.setStoragePacks({ storeId: tenantId, gb: rows[0].storage_packs * STORAGE_PACK_GB });
 }
 
+/**
+ * The jobs that send a store a setting on record when the job runs (a change made meanwhile is included): its email
+ * and storage packs, and History. False for any other job.
+ */
+async function storeSettingJob(pool: Pool, provisioner: Provisioner, data: JobData, finish: (tenantId: string) => Promise<unknown>): Promise<boolean> {
+  switch (data.type) {
+    case 'tenant.email-packs': {
+      const { rowCount } = await pool.query('SELECT 1 FROM tenants WHERE id = $1', [data.tenantId]);
+      if (rowCount) await provisioner.setEmailPacks({ storeId: data.tenantId, purchased: await emailPacksBought(pool, data.tenantId) });
+      return true;
+    }
+    case 'tenant.storage-packs':
+      await sendStoragePacks(pool, provisioner, data.tenantId);
+      return true;
+    case 'tenant.history':
+      if (await sendHistory(pool, provisioner, data.tenantId)) await finish(data.tenantId);
+      return true;
+    default:
+      return false;
+  }
+}
+
+/** Moves a store's database to Dolt or back as on record when the job runs (a later PUT may have changed it back). */
+async function sendHistory(pool: Pool, provisioner: Provisioner, tenantId: string): Promise<boolean> {
+  const { rows } = await pool.query<{ history: boolean }>('SELECT history FROM tenants WHERE id = $1', [tenantId]);
+  if (rows[0]) await provisioner.setHistory({ storeId: tenantId, on: rows[0].history });
+  return !!rows[0];
+}
+
+/** setHistory puts a store whose move failed back on the database it had, so it runs as before: say so, and that it failed. */
+async function historyFailed(pool: Pool, tenantId: string, asked: boolean): Promise<void> {
+  await pool.query('UPDATE tenants SET history = $2 WHERE id = $1 AND history = $3', [tenantId, !asked, asked]);
+  await pool.query('UPDATE tenants SET status = $2, date_changed = now() WHERE id = $1 AND status = $3', [tenantId, Status.Failed, Status.Pending]);
+}
+
 /** After a rollback: the backup's database holds the email and storage packs of its day, so tell the store the ones on record again. */
 async function resendPacks(pool: Pool, provisioner: Provisioner, tenantId: string, storagePacks: number): Promise<void> {
   const purchased = await emailPacksBought(pool, tenantId);
@@ -108,6 +143,7 @@ export function createJobHandlers(
   };
 
   async function runJob(data: JobData) {
+    if (await storeSettingJob(pool, provisioner, data, finishTenant)) return;
     switch (data.type) {
       case 'version.create':
         return createVersion(pool, provisioner, secrets, data, boss);
@@ -294,16 +330,6 @@ export function createJobHandlers(
         await pushAutomations(pool, (automation) => provisioner.addOutreachAutomation({ storeId: data.tenantId, automation }), data.productId);
         return;
       }
-      case 'tenant.email-packs': {
-        const { rowCount } = await pool.query('SELECT 1 FROM tenants WHERE id = $1', [data.tenantId]);
-        if (!rowCount) return;
-        // The total on record when the job runs, not when it was queued: packs bought meanwhile are included.
-        await provisioner.setEmailPacks({ storeId: data.tenantId, purchased: await emailPacksBought(pool, data.tenantId) });
-        return;
-      }
-      case 'tenant.storage-packs':
-        await sendStoragePacks(pool, provisioner, data.tenantId);
-        return;
     }
   }
 
@@ -375,6 +401,9 @@ export function createJobHandlers(
         case 'tenant.update':
         case 'tenant.domains':
           await setTenantStatus(data.tenantId, Status.Failed, Status.Pending);
+          return;
+        case 'tenant.history':
+          await historyFailed(pool, data.tenantId, data.history);
           return;
         case 'storefront.crm-prospects':
         case 'storefront.crm-prospects-host':

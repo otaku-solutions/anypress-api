@@ -186,6 +186,8 @@ export function toTenant(row: any) {
     statusName: statusName(row.status),
     size: row.size,
     storagePacks: row.storage_packs || undefined,
+    // History and Undo: the store's database runs on Dolt (PUT /v1/tenants/history).
+    history: row.history || undefined,
     // The care package bought for it on the shop, and this month's care time (src/care.ts).
     care: careOf(row.care),
     // A site moved in from another host (src/imports.ts), and whether it still waits for its upload.
@@ -260,6 +262,26 @@ export async function suspendTenant(pool: Pool, boss: PgBoss, tenant: TenantRef,
     await enqueue(boss, client, { type: 'tenant.suspend', tenantId: tenant.id, backupId: backupId ?? undefined });
   });
   return backupId;
+}
+
+/**
+ * Turns a store's History and Undo on or off (docs/history.md): records it and queues the move of its database, with
+ * the store Pending until it is done. Website stores only for now; one busy with another change is refused. Asking
+ * for what the store already has changes nothing.
+ */
+export async function setTenantHistory(
+  pool: Pool,
+  boss: PgBoss,
+  tenant: TenantRef & { php_constants: StoredPhpConstants | null; history: boolean },
+  history: boolean,
+): Promise<void> {
+  if (history && siteTypesOf(tenant.php_constants).some((type) => type !== 'website')) throw badRequest('History is for website stores for now');
+  if (tenant.history === history) return;
+  if (tenant.status === Status.Pending) throw conflict(`Tenant ${tenant.external_id} is busy with another change; try again when it is done`);
+  await withTransaction(pool, async (client) => {
+    await client.query('UPDATE tenants SET history = $2, status = $3, date_changed = now() WHERE id = $1', [tenant.id, history, Status.Pending]);
+    await enqueue(boss, client, { type: 'tenant.history', tenantId: tenant.id, history });
+  });
 }
 
 /** Brings a suspended store back online; one that isn't suspended is left as it is. */

@@ -46,6 +46,8 @@ export type JobData =
   | { type: 'tenant.email-packs'; tenantId: string }
   /** Tells the store the storage its storage packs add (tenants.storage_packs, read when the job runs). */
   | { type: 'tenant.storage-packs'; tenantId: string }
+  /** Moves the store's database to Dolt (History on) or back to MariaDB (`history`, as asked; tenants.history). */
+  | { type: 'tenant.history'; tenantId: string; history: boolean }
   /** Re-creates a deleted tenant (already re-inserted by the request) from a kept backup. */
   | { type: 'tenant.restore'; tenantId: string; backupId: string }
   /**

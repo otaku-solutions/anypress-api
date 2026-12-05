@@ -47,7 +47,7 @@ describe('template content', () => {
     expect(saved.status).toBe(200);
     const body = (await saved.json()) as any;
     expect(validContent(body), JSON.stringify(validContent.errors)).toBe(true);
-    expect(body).toMatchObject({ siteType: 'bookings', kit: 'harbor', shared: false });
+    expect(body).toMatchObject({ siteType: 'bookings', kit: 'harbor', shared: false, inUse: false });
     expect(body.content.pages[0]).toEqual({ ...dental.content.pages[0], status: 'publish' });
 
     const list = (await (await call('GET', '/v1/template-content')).json()) as any[];

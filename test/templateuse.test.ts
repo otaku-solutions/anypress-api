@@ -38,6 +38,17 @@ describe('using a template for the stores', () => {
     const res = await use();
     expect(res.status).toBe(200);
     expect(res.body.storefronts).toEqual([{ productId: t.productId, versionId: firstVersion, building: false }]);
+    expect(res.body.contentInUse).toEqual([]);
+  });
+
+  it('makes the saved content what new stores get', async () => {
+    const pages = [{ title: 'Home', slug: 'home', content: '<!-- wp:paragraph --><p>Ours.</p><!-- /wp:paragraph -->' }];
+    const saved = await t.call('PUT', '/v1/template-content/website', { body: { content: { pages } } });
+    expect(((await saved.json()) as { inUse: boolean }).inUse).toBe(false);
+    expect((await use()).body.contentInUse).toEqual(['website']);
+    const list = (await (await t.call('GET', '/v1/template-content')).json()) as { siteType: string; inUse: boolean }[];
+    expect(list).toEqual([expect.objectContaining({ siteType: 'website', inUse: true })]);
+    expect((await t.call('DELETE', '/v1/template-content/website')).status).toBe(200);
   });
 
   it('builds a version with the choices that becomes production, leaving the stores where they are', async () => {

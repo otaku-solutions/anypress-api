@@ -7,7 +7,9 @@ so an AI tool can build it on WordPress Playground and save it here. Through the
 all of it with the `store_template` tool: save the content and plugins, give the Playground link, and use it for the
 stores when the seller says so.
 
-Each new store of that site type gets it once it is built: the styles, header and footer, then the pages (a page
+Saved content is a draft: the [preview](#trying-it-on-playground) shows it, and new stores get it once you
+[use it](#using-it-for-your-stores) (until then, what you last used). Each new store of that site type gets it once it
+is built: the styles, header and footer, then the pages (a page
 with the slug of a starter page replaces it) and the menus, through the store's site routes, as the store's owner
 would make them. Stores that already exist keep what they have. A store made from a [demo draft](demo-drafts.md)
 gets the demo instead, and a store sold as more than one site type gets the template's own pages.
@@ -71,8 +73,9 @@ should see the template.
 
 ## Using it for your stores
 
-Once the preview looks right, `POST /v1/template-content/use`. Template content needs nothing built: the next store
-of the site type gets it. [Plugin choices](plugin-choices.md) live in a version, so when the production version was
+Once the preview looks right, `POST /v1/template-content/use`. Template content needs nothing built: what is saved
+now is what the next store of the site type gets (`contentInUse` lists those site types, and each one's `inUse` says
+whether it changed since). [Plugin choices](plugin-choices.md) live in a version, so when the production version was
 built with other choices, a new version is built from it with today's choices and becomes production once it is built
 (poll `GET /v1/versions?versionId=...`). Your existing stores stay on their version; send `{"moveStores": true}` to move
 them to the new one in the nightly window (while it is still building, `{"moveStores": false}` calls the move off). When
@@ -81,7 +84,7 @@ it. A storefront with no ready production version answers `versionId: null` and 
 `productId` it does this for each storefront.
 
 ```json
-{ "storefronts": [{ "productId": "...", "versionId": "...", "building": true }] }
+{ "contentInUse": ["website"], "storefronts": [{ "productId": "...", "versionId": "...", "building": true }] }
 ```
 
 ## Resellers

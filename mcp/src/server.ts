@@ -579,7 +579,7 @@ export function createWaasMcpServer(client: WaasClient, options: WaasMcpOptions 
       progress: { access: 'read', does: 'the versions, to follow a version use is building (status, and production once it is done)', run: () => client.versions.list() },
       save: {
         access: 'write',
-        does: 'saves content (and kit) for siteType; new stores of that type get it from now on, so save what the user asked for, and say so',
+        does: 'saves content (and kit) for siteType as a draft: the preview shows it, and new stores get it once the user says to use it',
         run: (args) => client.templateContent.set(siteTypeOf(args, 'save'), { content: need(args.content, 'content', 'save'), ...(args.kit ? { kit: args.kit } : {}) }),
       },
       remove: { access: 'write', destructive: true, does: 'removes siteType’s content; new stores get the template’s own look and pages again', run: (args) => client.templateContent.delete(siteTypeOf(args, 'remove')) },
@@ -596,7 +596,7 @@ export function createWaasMcpServer(client: WaasClient, options: WaasMcpOptions 
       remove_plugin: { access: 'write', does: 'drops the plugin choice for slug', run: (args) => client.pluginChoices.delete(need(args.slug, 'slug', 'remove_plugin')) },
       use: {
         access: 'write',
-        does: 'uses the template for the user’s stores once they have tried the preview and said so: when the plugins changed, a new version is built and becomes production when done (follow it with progress); existing stores move only with moveStores, and only to a version built now. A null versionId comes with the reason nothing was built',
+        does: 'uses the template for the user’s stores once they have tried the preview and said so: new stores get the saved content (contentInUse); when the plugins changed, a new version is built and becomes production when done (follow it with progress); existing stores move only with moveStores, and only to a version built now. A null versionId comes with the reason nothing was built',
         run: (args) => client.templateContent.use(args.moveStores === undefined ? {} : { moveStores: args.moveStores }),
       },
     },

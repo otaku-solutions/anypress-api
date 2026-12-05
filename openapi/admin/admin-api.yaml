@@ -1224,6 +1224,42 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /admin/tenants/{id}/history:
+    put:
+      operationId: adminSetTenantHistory
+      summary: Turn History and Undo on or off
+      description: >-
+        As the storefront API's setTenantHistory: with history true the store keeps a save point for each edit, which
+        its owner can undo in WordPress under Tools > History. Its database moves to Dolt, and the store restarts once
+        while it moves (Pending until it is done). Website stores only for now (400 for others). Asking for what the
+        store already has changes nothing. 400 when the tenant is Removing or Failed, 409 while another change runs.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [history]
+              properties:
+                history: { type: boolean }
+      responses:
+        '200':
+          description: The change was recorded and the store is moving.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tenantId, externalId, history]
+                properties:
+                  tenantId: { type: string, format: uuid }
+                  externalId: { type: string }
+                  history: { type: boolean }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /admin/tenants/{id}/wp-login:
     post:
       operationId: adminTenantWordPressLogin
@@ -4603,7 +4639,7 @@ components:
     TenantDetail:
       type: object
       additionalProperties: false
-      required: [id, externalId, name, productId, productName, versionId, versionName, statusCode, statusName, size, siteTypes, keepsOwnCode, isSuspended, onHold, domains, backups, recentJobs, failures, wpOptionNames, phpConstantNames]
+      required: [id, externalId, name, productId, productName, versionId, versionName, statusCode, statusName, size, siteTypes, keepsOwnCode, history, isSuspended, onHold, domains, backups, recentJobs, failures, wpOptionNames, phpConstantNames]
       properties:
         id: { type: string, format: uuid }
         externalId: { type: string }
@@ -4619,6 +4655,7 @@ components:
         size: { type: string, enum: [small, medium, large] }
         siteTypes: { type: array, items: { type: string }, description: "What the store was sold as, from its ANYPRESS_TENANT_ROLES constant: site types from the template's roles.json (website, bookings, online-store, community, everything). Empty when unknown." }
         keepsOwnCode: { type: boolean, description: A site moved in from another host keeps its own plugins and themes; versions don't replace them. }
+        history: { type: boolean, description: "History and Undo (PUT /admin/tenants/{id}/history): the store keeps a save point for each edit, which its owner can undo under Tools > History in WordPress." }
         care:
           type: object
           nullable: true

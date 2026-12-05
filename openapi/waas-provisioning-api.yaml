@@ -1077,6 +1077,85 @@ paths:
         '403':
           description: Forbidden
       operationId: setTenantStoragePacks
+  /v1/tenants/history:
+    put:
+      tags:
+      - Tenant
+      summary: Turn History on or off
+      description: 'Added for AnyPress.
+
+
+        History and Undo: with `history: true` the store keeps a save point for each edit (a page, a menu, the design, a setting) and its owner can undo any of them in WordPress under Tools > History. The store''s database moves to one that keeps every change, and the store restarts once while it moves, usually within a few minutes; the tenant shows Pending until then. `history: false` moves it back and the save points are no longer shown. Backups, restores and downloads work the same either way.
+
+
+        Only for website stores built by AnyPress for now (not a site moved in, which keeps its own plugins). Sending the value the store already has changes nothing. Rejected for a tenant that is being removed, has failed or is busy with another change.'
+      parameters:
+      - name: tenantId
+        in: query
+        description: The Id of the Tenant (required if externalId is omitted)
+        schema:
+          type: string
+          format: uuid
+      - name: externalId
+        in: query
+        description: The ExternalId of the Tenant (required if tenantId is omitted)
+        schema:
+          type: string
+        example: store-1042
+      - name: productId
+        in: query
+        description: 'Reseller (partner) keys only: the product to act on. Ignored for product keys, which are already tied to one product. Phase 2.'
+        schema:
+          type: string
+          format: uuid
+        x-phase: 2
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HistoryParams'
+            examples:
+              on:
+                summary: 'Turn History on or off: On'
+                value:
+                  history: true
+      responses:
+        '200':
+          description: The change was recorded and the store is moving
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HistoryResult'
+              examples:
+                on:
+                  summary: 'Turn History on or off: On'
+                  value:
+                    tenantId: 90b97b83-b320-4006-aaa8-dacb0639325c
+                    externalId: store-1042
+                    history: true
+        '400':
+          description: The validation of the request failed. See the message in the response to see why
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExceptionResult'
+              examples:
+                notWebsite:
+                  summary: 'Turn History on or off: 400 Not a website store'
+                  value:
+                    statusCode: 400
+                    message: History is for website stores built by AnyPress for now
+        '401':
+          description: Unauthorized
+        '403':
+          description: Forbidden
+        '409':
+          description: The store is busy with another change
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExceptionResult'
+      operationId: setTenantHistory
   /v1/tenants/care:
     put:
       tags:
@@ -4904,6 +4983,11 @@ components:
           description: Added for AnyPress. The storage packs the store has (see Set storage packs), each adding 25 GB to its plan's storage. Absent when it has none.
           readOnly: true
           example: 1
+        history:
+          type: boolean
+          description: Added for AnyPress. Whether the store keeps History and Undo (see Turn History on or off). Absent when it doesn't.
+          readOnly: true
+          example: true
         care:
           $ref: '#/components/schemas/TenantCare'
         keepsOwnCode:
@@ -5736,6 +5820,36 @@ components:
           minLength: 1
           maxLength: 100
           example: fluentcart-order-123
+      additionalProperties: false
+    HistoryParams:
+      type: object
+      required:
+      - history
+      properties:
+        history:
+          type: boolean
+          description: true to keep a save point for each edit, which the owner can undo; false to stop.
+          example: true
+      additionalProperties: false
+    HistoryResult:
+      type: object
+      required:
+      - tenantId
+      - externalId
+      - history
+      properties:
+        tenantId:
+          type: string
+          format: uuid
+          readOnly: true
+        externalId:
+          type: string
+          readOnly: true
+        history:
+          type: boolean
+          description: Whether the store keeps History, as asked.
+          readOnly: true
+          example: true
       additionalProperties: false
     StoragePackParams:
       type: object

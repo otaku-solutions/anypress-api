@@ -14,6 +14,8 @@ interface FakeStore extends CreateStoreInput {
   emailPacks?: number;
   /** The storage its packs add, in GB, as the store was told (setStoragePacks). */
   storagePacksGb?: number;
+  /** Whether the store runs with History (setHistory). */
+  history?: boolean;
   /** The address it sends from (ensureStoreMail, setDomains with `mail`), when stores send email. */
   mailFrom?: string;
   /** This month's count the platform told it (setMailCount). */
@@ -259,6 +261,11 @@ export class FakeProvisioner implements Provisioner {
   async setStoragePacks({ storeId, gb }: { storeId: string; gb: number }) {
     this.check('setStoragePacks');
     this.store(storeId).storagePacksGb = gb;
+  }
+
+  async setHistory({ storeId, on }: { storeId: string; on: boolean }) {
+    this.check('setHistory');
+    this.store(storeId).history = on;
   }
 
   async setMailCount({ storeId, month, sent }: { storeId: string; month: string; sent: number }) {

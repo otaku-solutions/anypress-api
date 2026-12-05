@@ -1,7 +1,8 @@
 # The Dolt check (templates/anypress-store/dolt-check/run.sh): the newest store template on Dolt, side by side with
-# MariaDB, for every site type. It runs after each template release, on pull requests that change the check (the
-# hourly Update pins moves its Dolt version, so a new Dolt release is checked too), and from the Actions tab. Stores
-# don't run on Dolt yet; this tells us when the template or a Dolt release breaks the store branches work.
+# MariaDB, for every site type. It runs after each template release, on pull requests that change the check or a
+# store's compose or agent (the hourly Update pins moves the Dolt version in compose.ts, so a new Dolt release is
+# checked too), and from the Actions tab. Stores with History run on Dolt; this tells us when the template, the agent
+# or a Dolt release would break them.
 name: Dolt check
 
 on:
@@ -12,6 +13,9 @@ on:
     paths:
       - 'templates/anypress-store/dolt-check/**'
       - '.github/workflows/dolt-check.yml'
+      # A store's compose and agent: a store with History runs on them.
+      - 'src/provisioner/coolify/compose.ts'
+      - 'src/provisioner/coolify/agent.php'
   workflow_dispatch:
     inputs:
       template:

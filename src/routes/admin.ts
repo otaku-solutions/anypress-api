@@ -42,7 +42,7 @@ import { adminSiteDownloadRoutes } from '../sitedownloads.ts';
 import { createTenant } from './tenants.ts';
 import { loadSetup } from '../setup.ts';
 import { sitePluginsOf } from '../siteplugins.ts';
-import { deleteTenant, goLiveTenant, HIGHLEVEL_SITE_TYPE, resumeTenant, siteTypesOf, suspendTenant } from '../tenants.ts';
+import { deleteTenant, goLiveTenant, HIGHLEVEL_SITE_TYPE, resumeTenant, setTenantHistory, siteTypesOf, suspendTenant } from '../tenants.ts';
 import { versionService } from './versions.ts';
 import { wpLogin } from '../wplogin.ts';
 import { emailWebsiteReady, purgeTenantBackups } from '../jobs.ts';
@@ -528,6 +528,8 @@ export function adminRoutes(deps: Deps, { session = false } = {}) {
       size: t.size,
       siteTypes: siteTypesOf(t.php_constants),
       keepsOwnCode: t.own_code,
+      // History and Undo: the store's database runs on Dolt (PUT /admin/tenants/{id}/history).
+      history: t.history === true,
       // The care package bought for it on the shop, and this month's care time (src/care.ts); null without care.
       care: careOf(t.care) ?? null,
       // A site moved in from another host (docs/site-imports.md): waiting while it has no startedAt.
@@ -731,6 +733,23 @@ export function adminRoutes(deps: Deps, { session = false } = {}) {
     assertChangeable(tenant);
     await goLiveTenant(pool, boss, tenant);
     return c.json({ tenantId: tenant.id, externalId: tenant.external_id, backupId: null });
+  });
+
+  // History and Undo (docs/history.md), as PUT /v1/tenants/history: for any store the caller may change.
+  app.put('/tenants/:id/history', async (c) => {
+    const id = c.req.param('id');
+    if (!isUuid(id)) throw notFound(`Tenant ${id} not found`);
+    const body = ((await readJson(c)) ?? {}) as { history?: unknown };
+    if (typeof body.history !== 'boolean') throw badRequest('history must be true or false');
+    const { rows } = await pool.query(
+      'SELECT id, product_id, external_id, status, is_suspended, php_constants, history, own_code FROM tenants WHERE id = $1 AND ($2::uuid IS NULL OR product_id = $2)',
+      [id, scopedProduct(c)],
+    );
+    const tenant = rows[0];
+    if (!tenant) throw notFound(`Tenant ${id} not found`);
+    assertChangeable(tenant);
+    await setTenantHistory(pool, boss, tenant, body.history);
+    return c.json({ tenantId: tenant.id, externalId: tenant.external_id, history: body.history });
   });
 
   // "Log in to WordPress" (src/wplogin.ts): a one-time link to the store's wp-admin, for anyone who may change

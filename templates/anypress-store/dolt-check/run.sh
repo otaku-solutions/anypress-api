@@ -16,7 +16,7 @@
 # Prints one line per result; exits 1 when something fails. Needs Docker, Node 22, zip and Playwright's Chromium.
 set -euo pipefail
 
-DOLT_VERSION=${DOLT_VERSION:-2.7.9}
+DOLT_VERSION=${DOLT_VERSION:-$(sed -n "s/.*dolt-sql-server:\([0-9.]*\)'.*/\1/p" "$(dirname "$0")/../../../src/provisioner/coolify/compose.ts")}
 ZIP=$(realpath "$1")
 TYPE=$2
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -31,16 +31,12 @@ project() { echo "dolt-check-$1-$TYPE"; }
 dc() { local e=$1; shift; docker compose -p "$(project "$e")" -f "$WORK/$e.yml" "$@"; }
 wp() { local e=$1; shift; dc "$e" exec -T -u 33 "$@"; }
 cli() { local e=$1; shift; wp "$e" agent php -d memory_limit=256M /usr/local/bin/wp --path=/var/www/html "$@"; }
-sql() { dc dolt exec -T db dolt --host 127.0.0.1 --port 3306 --no-tls -u root -p check-root --use-db "$1" sql -r csv -q "$2"; }
+sql() { dc dolt exec -T db dolt --host 127.0.0.1 --port 3306 --no-tls -u wordpress -p check --use-db "$1" sql -r csv -q "$2"; }
 result() { echo "$TYPE: $*"; }
 fail() { result "FAIL $*"; FAILED=1; }
 cleanup() { for e in mariadb dolt; do dc "$e" down -v >/dev/null 2>&1 || true; done; rm -rf "$WORK"; }
 trap cleanup EXIT
 
-# MariaDB dumps open with `/*M!999999\- enable the sandbox mode */`, which Dolt runs instead of skipping
-# (dolthub/dolt#12793); the Dolt store gets the template without those lines.
-cp "$ZIP" "$WORK/dolt.zip"
-(cd "$WORK" && unzip -q -o dolt.zip database.sql && sed -i '/^\/\*M!/d' database.sql && zip -q dolt.zip database.sql && rm database.sql)
 
 for e in mariadb dolt; do
     node --experimental-strip-types --no-warnings "$HERE/compose.mjs" "$e" "$TYPE" "${PORTS[$e]}" > "$WORK/$e.yml"
@@ -52,14 +48,14 @@ for e in mariadb dolt; do
     done
 done
 for e in mariadb dolt; do
-    zip=$ZIP; [ "$e" = dolt ] && zip=$WORK/dolt.zip
+    zip=$ZIP
     dc "$e" cp "$zip" agent:/tmp/template.zip >/dev/null 2>&1
     args=$(printf '{"url":"file:///tmp/template.zip","home":"http://localhost:%s"}' "${PORTS[$e]}" | base64 -w0)
     started=$SECONDS
     dc "$e" exec -T agent php /tmp/waas-agent.php restore "$args" | grep -q '^WAAS_RESULT {"database":true,"content":true' \
         || { fail "the agent could not restore the template on $e"; exit 1; }
     result "restored on $e in $((SECONDS - started)) s"
-    for helper in store.php defaults.php shop.php publish.php flow.php; do dc "$e" cp "$HERE/$helper" "agent:/tmp/$helper" >/dev/null 2>&1; done
+    for helper in store.php defaults.php shop.php publish.php flow.php counts.php; do dc "$e" cp "$HERE/$helper" "agent:/tmp/$helper" >/dev/null 2>&1; done
 done
 result "$(cli dolt eval-file /tmp/defaults.php | grep '^DEFAULTS' | sed 's/^DEFAULTS /MariaDB-style defaults on Dolt: /') columns"
 
@@ -100,6 +96,20 @@ for e in mariadb dolt; do
     [ "$e" = dolt ] && [ "$fatals" -gt "${maria_fatals:-0}" ] && fail "PHP fatal errors on Dolt: $fatals (MariaDB: ${maria_fatals:-0})"
     maria_fatals=$fatals
 done
+
+# Backups of a store on Dolt: the agent's snapshot (the nightly backup) restores onto MariaDB with every table and row.
+agent_op() { local e=$1 op=$2; shift 2; dc "$e" exec -T agent php /tmp/waas-agent.php "$op" "$(printf "$@" | base64 -w0)"; }
+counts() { cli "$1" eval-file /tmp/counts.php | sed -n 's/^COUNTS //p'; }
+if agent_op dolt snapshot '{"url":"file:///tmp/backup.zip"}' | grep -q '^WAAS_RESULT {"sizeBytes"'; then
+    dc dolt cp agent:/tmp/backup.zip "$WORK/backup.zip" >/dev/null 2>&1 && dc mariadb cp "$WORK/backup.zip" agent:/tmp/backup.zip >/dev/null 2>&1
+    before=$(counts dolt)
+    if agent_op mariadb restore '{"url":"file:///tmp/backup.zip","home":"http://localhost:%s"}' "${PORTS[mariadb]}" | grep -q '^WAAS_RESULT {"database":true'; then
+        after=$(counts mariadb)
+        differ=$(jq -rn --argjson a "$before" --argjson b "$after" '[$a | keys[] | select($a[.] != $b[.]) | "\(.) \($a[.]) vs \($b[.] // "missing")"] | join(", ")')
+        [ -z "$differ" ] && result "backup of the Dolt store restored on MariaDB: $(jq length <<< "$before") tables, every row" \
+            || fail "backup of the Dolt store restored on MariaDB with different rows: $differ"
+    else fail "the backup of the Dolt store did not restore on MariaDB"; fi
+else fail "the agent could not back up the Dolt store"; fi
 
 [ "$TYPE" = online-store ] || { [ "$FAILED" = 0 ] && result "ok on Dolt $DOLT_VERSION"; exit "$FAILED"; }
 

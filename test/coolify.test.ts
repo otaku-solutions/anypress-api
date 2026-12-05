@@ -663,6 +663,64 @@ describe('CoolifyProvisioner', () => {
     expect(store.description).toBe(`WaaS store, version ${VERSION_ID}, setup ${STORE_SETUP}, size medium`);
   });
 
+  it('turns History on: a snapshot of the MariaDB database, the store on Dolt, the snapshot restored there', async () => {
+    await p.createStore(storeInput);
+    const store = [...cloud.services.values()].find((s) => s.name === `store-${STORE_ID}`)!;
+    const starts = store.started;
+    cloud.agentOps = [];
+    await p.setHistory({ storeId: STORE_ID, on: true });
+    expect(cloud.agentOps.map((o) => o.op)).toEqual(expect.arrayContaining(['snapshot', 'restore']));
+    const snapshot = cloud.agentOps.find((o) => o.op === 'snapshot')!;
+    expect(String(snapshot.args.url)).toMatch(/^https:\/\/s3\.test\/waas-stores\/history\/[^?]+\.zip\?/);
+    expect(parse(store.compose).services.db.image).toMatch(/^dolthub\/dolt-sql-server:/);
+    expect(parse(store.compose).services.php.environment.ANYPRESS_HISTORY).toBe('true');
+    expect(store.started).toBe(starts + 1);
+    expect(store.description).toBe(`WaaS store, version ${VERSION_ID}, setup ${STORE_SETUP}, size small, history`);
+    expect([...cloud.objects.keys()].filter((k) => k.startsWith('history/'))).toEqual([]);
+
+    // Again changes nothing; a move and a new setup keep it on Dolt.
+    cloud.agentOps = [];
+    await p.setHistory({ storeId: STORE_ID, on: true });
+    expect(cloud.agentOps).toEqual([]);
+    cloud.addVersion('v9');
+    await p.moveStore({ storeId: STORE_ID, targetVersionId: 'v9' });
+    expect(store.description).toBe(`WaaS store, version v9, setup ${STORE_SETUP}, size small, history`);
+    expect(parse(store.compose).services.db.image).toMatch(/^dolthub\/dolt-sql-server:/);
+
+    await p.setHistory({ storeId: STORE_ID, on: false });
+    expect(parse(store.compose).services.db.image).toBe('mariadb:11');
+    expect(store.description).toBe(`WaaS store, version v9, setup ${STORE_SETUP}, size small`);
+  });
+
+  it('puts a store back on its own database when the move to Dolt fails, and starts from there when tried again', async () => {
+    await p.createStore(storeInput);
+    const store = [...cloud.services.values()].find((s) => s.name === `store-${STORE_ID}`)!;
+    const agent = cloud.agent;
+    cloud.agent = (op, args, service) => (op === 'restore' ? { status: 'failed', message: 'WAAS_ERROR the database could not be restored' } : agent(op, args, service));
+    await expect(p.setHistory({ storeId: STORE_ID, on: true })).rejects.toThrow(/could not be restored/);
+    expect(parse(store.compose).services.db.image).toBe('mariadb:11');
+    expect(store.description).toBe(`WaaS store, version ${VERSION_ID}, setup ${STORE_SETUP}, size small`);
+
+    // A try that stopped on Dolt: back to MariaDB before the snapshot.
+    cloud.agent = agent;
+    store.compose = store.compose.replace(/mariadb:11/, 'dolthub/dolt-sql-server:2.7.9');
+    const starts = store.started;
+    cloud.agentOps = [];
+    await p.setHistory({ storeId: STORE_ID, on: true });
+    expect(store.started).toBe(starts + 2);
+    expect(store.description).toBe(`WaaS store, version ${VERSION_ID}, setup ${STORE_SETUP}, size small, history`);
+  });
+
+  it('keeps the object cache when a store moves', async () => {
+    await p.createStore(storeInput);
+    const store = [...cloud.services.values()].find((s) => s.name === `store-${STORE_ID}`)!;
+    store.description = `WaaS store, version ${VERSION_ID}, setup ${STORE_SETUP}, size small, cache`;
+    cloud.addVersion('v9');
+    await p.moveStore({ storeId: STORE_ID, targetVersionId: 'v9' });
+    expect(store.description).toBe(`WaaS store, version v9, setup ${STORE_SETUP}, size small, cache`);
+    expect(parse(store.compose).services.redis).toBeDefined();
+  });
+
   it('keeps the size when a store moves, or gets its cron or mail backfilled', async () => {
     p = provisioner(cloud, { mail: MAIL });
     await p.createStore({ ...storeInput, size: 'large' });
@@ -1332,6 +1390,21 @@ describe('Store compose file', () => {
     expect(plain.services.redis).toBeUndefined();
     expect(plain.services.php.environment.WAAS_REDIS_HOST).toBeUndefined();
     expect(plain.services.php.depends_on.redis).toBeUndefined();
+  });
+
+  it('runs a store with History on Dolt, with WordPress and the agent told so, and keeps MariaDB for the rest', () => {
+    const compose = parse(renderCompose({ wordPressVersion: '7.1', phpVersion: '8.3', size: 'small', database: 'dolt' }));
+    expect(compose.services.db.image).toMatch(/^dolthub\/dolt-sql-server:\d+\.\d+\.\d+$/);
+    expect(compose.services.db.environment).toMatchObject({ DOLT_DATABASE: 'wordpress', DOLT_USER: 'wordpress', DOLT_USER_HOST: '%', DOLT_ROOT_HOST: 'localhost' });
+    expect(compose.services.db.volumes).toEqual(['dolt:/var/lib/dolt']);
+    expect(compose.volumes.dolt).toEqual({});
+    for (const service of [compose.services.php, compose.services.agent]) expect(service.environment.WAAS_DATABASE).toBe('dolt');
+    expect(compose.services.php.environment.ANYPRESS_HISTORY).toBe('true');
+
+    const plain = parse(renderCompose({ wordPressVersion: '7.1', phpVersion: '8.3', size: 'small' }));
+    expect(plain.services.db.image).toBe('mariadb:11');
+    expect(plain.services.php.environment.WAAS_DATABASE).toBeUndefined();
+    expect(plain.volumes.dolt).toBeUndefined();
   });
 
   it('gives each size its CPUs, memory, PHP workers and quotas, and the database and agent the same', () => {

@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import type { AppEnv, Deps } from './app.ts';
-import { KIT, parseDemoContent, SITE_TYPES } from './demodrafts.ts';
+import type { Pool } from 'pg';
+import { KIT, parseDemoContent, putContent, SITE_TYPES, type CallSite, type DemoContent } from './demodrafts.ts';
 import { badRequest, HttpError } from './errors.ts';
 import { readJson } from './http.ts';
 import { choiceOwner, type ChoiceOwner } from './pluginchoices.ts';
@@ -105,6 +106,24 @@ export function templateContentService({ pool }: Pick<Deps, 'pool'>) {
   }
 
   return { effective, list, get, set, remove };
+}
+
+/**
+ * Puts the storefront's template content for the store's site type on a new store, through its site routes, as a demo
+ * draft's is (src/demodrafts.ts): styles, header and footer, pages (replacing the starter page with the same slug, else
+ * added) and menus with the same title. Only for a store of one site type; a combined plan has no one template content.
+ * A failure is logged, and the store stays as its template made it. Answers whether there was content to apply.
+ */
+export async function applyTemplateContent(pool: Pool, tenantId: string, productId: string, siteTypes: string[], call: CallSite): Promise<boolean> {
+  if (siteTypes.length !== 1) return false;
+  const found = (await templateContentService({ pool }).effective(productId)).find((c) => c.siteType === siteTypes[0]);
+  if (!found) return false;
+  try {
+    await putContent(call, found.content as DemoContent);
+  } catch (err) {
+    console.error(`Store ${tenantId}: template content for ${found.siteType} not applied: ${(err as Error).message.slice(0, 1000)}`);
+  }
+  return true;
 }
 
 /**

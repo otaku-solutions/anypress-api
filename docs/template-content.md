@@ -5,6 +5,11 @@ for one site type, the pages, Site Editor styles, header, footer and menus that 
 with, on top of the template. It is the same shape a demo draft's content takes ([demo-drafts.md](demo-drafts.md)),
 so an AI tool can build it on WordPress Playground and save it here.
 
+Each new store of that site type gets it once it is built: the styles, header and footer, then the pages (a page
+with the slug of a starter page replaces it) and the menus, through the store's site routes, as the store's owner
+would make them. Stores that already exist keep what they have. A store made from a [demo draft](demo-drafts.md)
+gets the demo instead, and a store sold as more than one site type gets the template's own pages.
+
 Template content is content only. Plugins are [plugin choices](plugin-choices.md); code, users and settings never go
 in it; and business details (what the business does, hours, contact) belong to each store, so they are left out.
 

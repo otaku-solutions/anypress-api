@@ -11,6 +11,7 @@ import { storeJobWaiting, type JobData, type JobHandlers } from './queue.ts';
 import { failHostUpdate, forgetHostUpdate, pushHostUpdate } from './hostupdates.ts';
 import type { SiteRequest, SiteResponse } from './sitekeys.ts';
 import { applyDemoDraft, purgeExpiredDemoDrafts } from './demodrafts.ts';
+import { applyTemplateContent } from './templatecontent.ts';
 import { holdAllowList, purgeExpiredImports, recordImportBuilt, recordImportFailure, reprintSource } from './imports.ts';
 import { failMailbox, pushMailbox } from './outreach.ts';
 import { failAutomations, pushAutomations } from './outreachautomation.ts';
@@ -24,7 +25,7 @@ import type { ReleaseStore } from './releases.ts';
 import type { Secrets } from './secrets.ts';
 import { failDownload, makeDownload, purgeExpiredDownloads } from './sitedownloads.ts';
 import { Status } from './status.ts';
-import { decodePhpConstants, emailPacksBought, TENANT_SELECT } from './tenants.ts';
+import { decodePhpConstants, emailPacksBought, siteTypesOf, TENANT_SELECT } from './tenants.ts';
 import type { DashboardHost } from './vercel.ts';
 
 /**
@@ -597,8 +598,12 @@ async function createTenant(
   await recordMailSender(pool, provisioner, tenant.id, { mailbox });
   if (imported) await recordImportBuilt(pool, tenant.id, built?.check, built?.moved);
   if (imported) await pool.query('UPDATE tenants SET on_hold = true, date_held = COALESCE(date_held, now()) WHERE id = $1', [tenant.id]);
-  // Made from a demo someone built on Playground: the demo's pages, styles and photos (src/demodrafts.ts).
-  if (!imported && siteCall) await applyDemoDraft(pool, provisioner, tenant.id, (request) => siteCall(tenant.id, tenant.main_domain, request));
+  // Made from a demo someone built on Playground: the demo's pages, styles and photos (src/demodrafts.ts). Otherwise
+  // the storefront's own look and starter pages for the store's site type (src/templatecontent.ts).
+  if (!imported && siteCall) {
+    const call = (request: SiteRequest) => siteCall(tenant.id, tenant.main_domain, request);
+    if (!(await applyDemoDraft(pool, provisioner, tenant.id, call))) await applyTemplateContent(pool, tenant.id, tenant.product_id, siteTypesOf(tenant.php_constants), call);
+  }
   await finishStore(pool, boss, tenant.id);
   // A site moved in is built: its upload is no longer needed.
   if (imported) await provisioner.deleteImport({ storeId: tenant.id });  if (data.notifyOwner && user && !imported) await notifyOwner(pool, provisioner, ownerMail, tenant, user);

@@ -6,8 +6,8 @@ updates:
       - "/"
       - "/agent"
       - "/agent/panel"
-      - "/integrations/n8n"
       - "/integrations/zapier"
+      - "/test/n8n-node"
       - "/voice"
     schedule:
       interval: monthly

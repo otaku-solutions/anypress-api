@@ -1,0 +1,10 @@
+{
+  "name": "anypress-n8n-node-test",
+  "private": true,
+  "description": "The published n8n node that test/integrations.test.ts drives against the API. Its own package because n8n-workflow pins a zod the API doesn't use.",
+  "license": "UNLICENSED",
+  "devDependencies": {
+    "n8n-nodes-anypress": "0.2.0",
+    "n8n-workflow": "^3.4.2"
+  }
+}

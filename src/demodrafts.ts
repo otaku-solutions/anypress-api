@@ -38,7 +38,7 @@ const UPLOAD_SECONDS = 3600;
 export const IMAGE_PLACEHOLDER = 'anypress-demo-image:';
 const IMAGE_NAME = /^[a-z0-9][a-z0-9._-]{0,80}\.(jpe?g|png|webp|gif)$/;
 const SLUG = /^[a-z0-9][a-z0-9-]{0,199}$/;
-const KIT = /^[a-z0-9][a-z0-9/-]{0,99}$/;
+export const KIT = /^[a-z0-9][a-z0-9/-]{0,99}$/;
 const DRAFT_ID = /^demo_[A-Za-z0-9_-]{22}$/;
 const BUSINESS_FIELDS = ['what', 'who', 'area', 'hours', 'contact', 'voice', 'notes'] as const;
 const CONTENT_FIELDS = ['pages', 'styles', 'header', 'footer', 'menus', 'business'];
@@ -51,7 +51,7 @@ interface DemoPage {
   status: 'publish' | 'draft';
 }
 
-interface DemoContent {
+export interface DemoContent {
   pages: DemoPage[];
   styles?: { settings?: Record<string, unknown>; styles?: Record<string, unknown> };
   header?: string;
@@ -93,8 +93,8 @@ function parsePage(p: unknown, i: number): DemoPage {
 }
 
 function parsePages(raw: unknown): DemoPage[] {
-  if (!Array.isArray(raw) || raw.length === 0) throw badRequest('content.pages must list the demo’s pages');
-  if (raw.length > MAX_PAGES) throw badRequest(`A demo has at most ${MAX_PAGES} pages`);
+  if (!Array.isArray(raw) || raw.length === 0) throw badRequest('content.pages must list the pages');
+  if (raw.length > MAX_PAGES) throw badRequest(`content.pages holds at most ${MAX_PAGES} pages`);
   const pages = raw.map(parsePage);
   if (new Set(pages.map((p) => p.slug)).size !== pages.length) throw badRequest('Each page needs its own slug');
   return pages;
@@ -125,10 +125,13 @@ function parseBusiness(raw: unknown): DemoContent['business'] {
   return Object.fromEntries(BUSINESS_FIELDS.flatMap((k) => (raw[k] === undefined ? [] : [[k, text(raw[k], `content.business.${k}`, 2000)!]])));
 }
 
-/** The draft's content, checked: only what the site routes take, each within bounds. */
-function parseDemoContent(raw: unknown): DemoContent {
+/**
+ * A demo's or template's content, checked: only what the site routes take, each within bounds. A template
+ * (src/templatecontent.ts) leaves out the business details, which belong to each store.
+ */
+export function parseDemoContent(raw: unknown, { business = true }: { business?: boolean } = {}): DemoContent {
   if (!isObject(raw)) throw badRequest('content must be an object');
-  only(raw, CONTENT_FIELDS, 'content');
+  only(raw, business ? CONTENT_FIELDS : CONTENT_FIELDS.filter((f) => f !== 'business'), 'content');
   return {
     pages: parsePages(raw.pages),
     styles: parseStyles(raw.styles),

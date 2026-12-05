@@ -1,0 +1,177 @@
+openapi: 3.0.1
+info:
+  title: AnyPress API - Template content
+  version: 0.1.0
+  description: >-
+    Template content (docs/template-content.md): the look and starter pages a storefront gives every new store of one
+    site type, on top of its template: pages, Site Editor styles, header, footer and menus, in the same shape as a demo
+    draft's content. Never plugins (those are plugin choices), code, users or business details. A partner key without
+    a productId (or with shared=true) works on the reseller's content, which applies to all its storefronts; a
+    storefront's own content for a site type wins.
+servers:
+  - url: http://localhost:4111
+    description: Local
+security:
+  - basic: []
+paths:
+  /v1/template-content:
+    get:
+      operationId: listTemplateContent
+      summary: The storefront's template content, by site type
+      description: Its own and its reseller's, without the pages' markup. Get one site type for all of it.
+      parameters:
+        - { name: shared, in: query, description: Partner keys with a productId; the reseller's content instead of the storefront's, schema: { type: boolean } }
+      responses:
+        '200':
+          description: One entry per site type that has content
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/TemplateContentSummary' } }
+        '400': { $ref: '#/components/responses/TemplateContentBadRequest' }
+        '403': { $ref: '#/components/responses/TemplateContentForbidden' }
+  /v1/template-content/{siteType}:
+    parameters:
+      - { name: siteType, in: path, required: true, schema: { $ref: '#/components/schemas/SiteType' } }
+      - { name: shared, in: query, description: Partner keys with a productId; the reseller's content instead of the storefront's, schema: { type: boolean } }
+    get:
+      operationId: getTemplateContent
+      summary: One site type's template content
+      description: The storefront's own, or its reseller's when it has none for this site type (shared is then true).
+      responses:
+        '200':
+          description: The content
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TemplateContent' }
+        '400': { $ref: '#/components/responses/TemplateContentBadRequest' }
+        '403': { $ref: '#/components/responses/TemplateContentForbidden' }
+        '404': { $ref: '#/components/responses/TemplateContentNotFound' }
+    put:
+      operationId: setTemplateContent
+      summary: Save one site type's template content
+      description: >-
+        Replaces this site type's content. Every page needs its own slug; a page with the slug of one the template
+        already has replaces it, any other is added.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetTemplateContent' }
+      responses:
+        '200':
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TemplateContent' }
+        '400': { $ref: '#/components/responses/TemplateContentBadRequest' }
+        '403': { $ref: '#/components/responses/TemplateContentForbidden' }
+        '413':
+          description: The content is larger than 2 MB as JSON
+          content: { application/json: { schema: { $ref: '#/components/schemas/TemplateContentError' } } }
+    delete:
+      operationId: deleteTemplateContent
+      summary: Remove one site type's template content
+      description: New stores of this site type get the template's own look and pages again (or the reseller's content).
+      responses:
+        '200':
+          description: Removed
+          content:
+            application/json:
+              schema: { type: object, required: [siteType], properties: { siteType: { $ref: '#/components/schemas/SiteType' } } }
+        '400': { $ref: '#/components/responses/TemplateContentBadRequest' }
+        '403': { $ref: '#/components/responses/TemplateContentForbidden' }
+        '404': { $ref: '#/components/responses/TemplateContentNotFound' }
+components:
+  securitySchemes:
+    basic: { type: http, scheme: basic, description: The API key as username, its secret as password }
+  responses:
+    TemplateContentBadRequest:
+      description: Invalid request
+      content: { application/json: { schema: { $ref: '#/components/schemas/TemplateContentError' } } }
+    TemplateContentForbidden:
+      description: Invalid API key or secret, or a storefront that isn't this partner's
+      content: { application/json: { schema: { $ref: '#/components/schemas/TemplateContentError' } } }
+    TemplateContentNotFound:
+      description: No content for this site type
+      content: { application/json: { schema: { $ref: '#/components/schemas/TemplateContentError' } } }
+  schemas:
+    TemplateContentError:
+      type: object
+      required: [statusCode, message]
+      properties:
+        statusCode: { type: integer }
+        message: { type: string }
+    SiteType:
+      type: string
+      enum: [website, bookings, online-store, community, everything, back-office, store, highlevel]
+    Page:
+      type: object
+      additionalProperties: false
+      required: [title, slug]
+      properties:
+        title: { type: string, maxLength: 200 }
+        slug: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,199}$' }
+        content: { type: string, maxLength: 500000, description: Block markup }
+        status: { type: string, enum: [publish, draft], default: publish }
+    Content:
+      type: object
+      additionalProperties: false
+      required: [pages]
+      properties:
+        pages: { type: array, minItems: 1, maxItems: 30, items: { $ref: '#/components/schemas/Page' } }
+        styles:
+          type: object
+          additionalProperties: false
+          description: Site Editor global styles, as PATCH /styles takes them
+          properties:
+            settings: { type: object }
+            styles: { type: object }
+        header: { type: string, maxLength: 200000, description: The header template part's block markup }
+        footer: { type: string, maxLength: 200000, description: The footer template part's block markup }
+        menus:
+          type: array
+          maxItems: 5
+          items:
+            type: object
+            additionalProperties: false
+            required: [title, content]
+            properties:
+              title: { type: string, maxLength: 200 }
+              content: { type: string, maxLength: 100000, description: Navigation block markup }
+    SetTemplateContent:
+      type: object
+      additionalProperties: false
+      required: [content]
+      properties:
+        kit: { type: string, nullable: true, pattern: '^[a-z0-9][a-z0-9/-]{0,99}$', description: The kit the look started from, such as ridge }
+        content: { $ref: '#/components/schemas/Content' }
+    TemplateContent:
+      type: object
+      required: [siteType, kit, content, shared, dateChanged]
+      properties:
+        siteType: { $ref: '#/components/schemas/SiteType' }
+        kit: { type: string, nullable: true }
+        content: { $ref: '#/components/schemas/Content' }
+        shared: { type: boolean, description: The reseller's content, for all its storefronts }
+        dateChanged: { type: string, format: date-time }
+    TemplateContentSummary:
+      type: object
+      required: [siteType, kit, pages, hasStyles, hasHeader, hasFooter, menus, shared, dateChanged]
+      properties:
+        siteType: { $ref: '#/components/schemas/SiteType' }
+        kit: { type: string, nullable: true }
+        pages:
+          type: array
+          items:
+            type: object
+            required: [title, slug, status]
+            properties:
+              title: { type: string }
+              slug: { type: string }
+              status: { type: string, enum: [publish, draft] }
+        hasStyles: { type: boolean }
+        hasHeader: { type: boolean }
+        hasFooter: { type: boolean }
+        menus: { type: array, items: { type: string }, description: Menu titles }
+        shared: { type: boolean }
+        dateChanged: { type: string, format: date-time }

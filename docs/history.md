@@ -1,10 +1,10 @@
 # History and Undo
 
-For whoever runs the API. A website store can keep a save point for each edit, which its owner can undo in WordPress under **Tools > History**. Its database then runs on [Dolt](https://www.dolthub.com/), a MySQL-compatible database that keeps every change, instead of MariaDB.
+For whoever runs the API. A website or Back Office store can keep a save point for each edit, which its owner can undo in WordPress under **Tools > History**. Its database then runs on [Dolt](https://www.dolthub.com/), a MySQL-compatible database that keeps every change, instead of MariaDB.
 
 ## Turning it on and off
 
-`PUT /v1/tenants/history` with `{"history": true}` (or `false`) records the choice on the tenant (`tenants.history`, shown as `history: true`), sets it Pending and queues `tenant.history`. Only website stores built by AnyPress, for now: a site moved in keeps its own plugins (a shop's orders among them), and a store whose site type is missing or private is refused too. A store busy with another change answers 409, and a store with History on can't change its site type away from Website until History is off (400). Sending what the store already has changes nothing.
+`PUT /v1/tenants/history` with `{"history": true}` (or `false`) records the choice on the tenant (`tenants.history`, shown as `history: true`), sets it Pending and queues `tenant.history`. Only website and Back Office stores built by AnyPress, for now (no shop plugins; an undo only touches pages, posts, menus, terms, comments and options, never contacts or tickets): a site moved in keeps its own plugins (a shop's orders among them), and a store whose site type is missing or private is refused too. A store busy with another change answers 409, and a store with History on can't change its site type to another until History is off (400). Sending what the store already has changes nothing.
 
 The job moves the store's database across (the provisioner's `setHistory`):
 

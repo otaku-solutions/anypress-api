@@ -84,11 +84,18 @@ describe('History', () => {
     expect((await retype('online-store')).status).toBe(200);
   });
 
+  it('turns History on for a Back Office store too', async () => {
+    const tenant = await newTenant('Clip Studio', 'back-office');
+    expect((await setHistory(`tenantId=${tenant.id}`, { history: true })).status).toBe(200);
+    await waitFor(async () => (await getTenant(tenant.externalId)).statusCode === Status.Done);
+    expect(t.provisioner.stores.get(tenant.id)!.history).toBe(true);
+  });
+
   it('is for website stores only, and refuses a busy store and bad bodies', async () => {
     const shop = await newTenant('Gadget Shop', 'online-store');
     const res = await setHistory(`tenantId=${shop.id}`, { history: true });
     expect(res.status).toBe(400);
-    expect(((await res.json()) as { message: string }).message).toMatch(/website stores/);
+    expect(((await res.json()) as { message: string }).message).toMatch(/website and Back Office stores/);
 
     // A site moved in keeps its own plugins, and a store with no site type could be anything.
     const moved = await newTenant('Moved Bakery', 'website');

@@ -21,6 +21,7 @@ in it; and business details (what the business does, hours, contact) belong to e
 | `GET /v1/template-content/{siteType}` | One site type's content in full |
 | `PUT /v1/template-content/{siteType}` `{"kit": "harbor", "content": {...}}` | Saves it, replacing what that site type had |
 | `DELETE /v1/template-content/{siteType}` | Removes it. New stores of that type get the template's own look and pages again (or the reseller's content) |
+| `POST /v1/template-content/use` `{"moveStores": false}` | Uses the template for the storefront's stores, building a version when the plugin choices changed |
 | `POST /v1/template-content/{siteType}/preview` | A private link that opens the template in WordPress Playground, to try it before using it for stores |
 
 `siteType` is one of the template's site types: `website`, `bookings`, `online-store`, `community`, `everything`,
@@ -65,6 +66,18 @@ The link stays the same and always shows what is saved now, so save a change and
 uploaded are not public, so the preview leaves them out and `leftOut` names them; they are still added to your stores.
 Back-office sites have no preview. Anyone with the link can open the preview, so share it only with people who
 should see the template.
+
+## Using it for your stores
+
+Once the preview looks right, `POST /v1/template-content/use`. Template content needs nothing built: the next store
+of the site type gets it. [Plugin choices](plugin-choices.md) live in a version, so when the production version was
+built with other choices, a new version is built from it with today's choices and becomes production once it is built
+(poll `GET /v1/versions?versionId=...`). Your existing stores stay on their version; send `{"moveStores": true}` to move
+them to the new one in the nightly window. With a partner key and no `productId` it does this for each storefront.
+
+```json
+{ "storefronts": [{ "productId": "...", "versionId": "...", "building": true }] }
+```
 
 ## Resellers
 

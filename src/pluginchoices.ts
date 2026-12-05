@@ -90,6 +90,10 @@ const sameBuild = (a: VersionPlugin & { licence?: string }, b: VersionPlugin & {
   (a.licence ?? null) === (b.licence ?? null) &&
   [...a.siteTypes].sort().join() === [...b.siteTypes].sort().join();
 
+/** Whether a version built with `built` has exactly the choices `now`, as far as building goes. */
+export const sameChoices = (built: (VersionPlugin & { licence?: string })[], now: (VersionPlugin & { licence?: string })[]) =>
+  built.length === now.length && now.every((c) => built.some((b) => sameBuild(b, c)));
+
 /** Licence constants: {"GF_LICENSE_KEY": "..."}; null clears them. Names as PHP constants are usually written. */
 function parseLicence(value: unknown): Record<string, string> | null {
   if (value === undefined || value === null) return null;

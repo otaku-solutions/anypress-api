@@ -36,6 +36,7 @@ import type { WpOrg } from './wporg.ts';
 import { demoDraftRoutes } from './demodrafts.ts';
 import { templateContentRoutes } from './templatecontent.ts';
 import { publicTemplatePreviewRoutes, templatePreviewRoutes } from './templatepreview.ts';
+import { templateUseRoutes } from './templateuse.ts';
 import { publicProspectDemoRoutes } from './prospectdemos.ts';
 import { importRoutes } from './imports.ts';
 import { referenceRoutes } from './references.ts';
@@ -324,6 +325,7 @@ export function createApp(deps: Deps) {
   app.route('/v1/plugins', pluginRoutes(deps));
   app.route('/v1/plugin-choices', pluginChoiceRoutes(deps));
   app.route('/v1/template-content', templatePreviewRoutes(deps));
+  app.route('/v1/template-content', templateUseRoutes(deps));
   app.route('/v1/template-content', templateContentRoutes(deps));
   app.route('/v1/keys', keyRoutes(deps));
   app.route('/v1/webhooks', webhookRoutes(deps));

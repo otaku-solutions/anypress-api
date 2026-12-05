@@ -16,7 +16,7 @@
 # Prints one line per result; exits 1 when something fails. Needs Docker, Node 22, zip and Playwright's Chromium.
 set -euo pipefail
 
-DOLT_VERSION=${DOLT_VERSION:-2.7.9}
+DOLT_VERSION=${DOLT_VERSION:-2.8.0}
 ZIP=$(realpath "$1")
 TYPE=$2
 HERE=$(cd "$(dirname "$0")" && pwd)

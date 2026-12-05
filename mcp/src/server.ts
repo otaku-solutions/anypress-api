@@ -172,7 +172,15 @@ export function createWaasMcpServer(client: WaasClient, options: WaasMcpOptions 
    */
   const actionTool = <Shape extends z.ZodRawShape>(
     name: string,
-    config: { title: string; description: string; area: Area; input: Shape; actions: Record<string, Action<z.infer<z.ZodObject<Shape>>>> },
+    config: {
+      title: string;
+      description: string;
+      area: Area;
+      input: Shape;
+      actions: Record<string, Action<z.infer<z.ZodObject<Shape>>>>;
+      /** Refuse arguments the tool doesn't take, instead of dropping them. */
+      strict?: boolean;
+    },
   ) => {
     if (options.store && !siteTools) return;
     const offered = Object.entries(config.actions).filter(([, action]) => may(config.area, action.access));
@@ -187,7 +195,7 @@ export function createWaasMcpServer(client: WaasClient, options: WaasMcpOptions 
       {
         title: config.title,
         description,
-        inputSchema: z.object({ action: z.enum(names).describe('What to do'), ...config.input }),
+        inputSchema: config.strict ? z.object({ action: z.enum(names).describe('What to do'), ...config.input }).strict() : z.object({ action: z.enum(names).describe('What to do'), ...config.input }),
         annotations,
       },
       async (args) => {
@@ -533,7 +541,7 @@ export function createWaasMcpServer(client: WaasClient, options: WaasMcpOptions 
   const SITE_TYPES = ['website', 'bookings', 'online-store', 'community', 'everything', 'back-office', 'highlevel'] as const;
   const siteTypeOf = (args: { siteType?: (typeof SITE_TYPES)[number] | undefined }, action: string) => need(args.siteType, 'siteType', action);
   actionTool('store_template', {
-    title: 'Store template', area: 'versions',
+    title: 'Store template', area: 'versions', strict: true,
     description:
       'Your own template: per site type, the look (styles), header, footer, menus and pages every new store of that type starts with, plus plugins added to your stores or switched off. ' +
       'Make it with save and the plugin actions, then give the user the preview link to try it, and use it for their stores only when they say so. ' +

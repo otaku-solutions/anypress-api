@@ -129,6 +129,9 @@ describe('MCP server', () => {
     const used = (await call(mcp, 'store_template', { action: 'use' })).data;
     expect(used.storefronts).toEqual([{ productId: t.productId, versionId: expect.any(String), building: false }]);
     expect((await call(mcp, 'store_template', { action: 'progress' })).data.length).toBeGreaterThan(0);
+    // It takes no shared: an MCP connection is one storefront's, so the reseller's template isn't reachable here.
+    expect((await call(mcp, 'store_template', { action: 'save', siteType: 'website', shared: true, content: { pages: [{ title: 'Other', slug: 'other' }] } })).isError).toBe(true);
+    expect((await call(mcp, 'store_template', { action: 'get', siteType: 'website' })).data.content.pages).toEqual([{ ...page, status: 'publish' }]);
     expect((await call(mcp, 'store_template', { action: 'remove', siteType: 'website' })).data).toEqual({ siteType: 'website' });
   });
 

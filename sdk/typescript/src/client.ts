@@ -1,8 +1,10 @@
 import type { components, operations as provisioningOperations } from './generated/provisioning.js';
 import type { components as mailComponents, operations as mailOperations } from './generated/store-mail.js';
+import type { components as pluginChoiceComponents, operations as pluginChoiceOperations } from './generated/plugin-choices.js';
+import type { components as templateComponents, operations as templateOperations } from './generated/template-content.js';
 import type { components as webhookComponents, operations as webhookOperations } from './generated/webhooks.js';
 
-type Operations = provisioningOperations & mailOperations & webhookOperations;
+type Operations = provisioningOperations & mailOperations & webhookOperations & templateOperations & pluginChoiceOperations;
 type OperationId = keyof Operations;
 
 /** The query parameters an operation takes, from the OpenAPI contract. */
@@ -44,6 +46,10 @@ export type WebhookDelivery = WebhookSchemas['WebhookDelivery'];
 export type WebhookEventType = WebhookSchemas['WebhookEventType'];
 /** The body of every webhook request the API sends. */
 export type WebhookEvent = WebhookSchemas['WebhookEvent'];
+/** A storefront's site types: the store template's kinds of site. */
+export type SiteType = templateComponents['schemas']['SiteType'];
+export type TemplateContent = templateComponents['schemas']['TemplateContent'];
+export type PluginChoice = pluginChoiceComponents['schemas']['PluginChoice'];
 
 /** Picks a tenant: by your own `externalId` (what the AnyPress Host plugin uses) or by the API's `tenantId`. */
 export type TenantRef = { externalId: string; tenantId?: never } | { tenantId: string; externalId?: never };
@@ -239,6 +245,44 @@ export class WaasClient {
     /** Sends a delivered or failed delivery again, retries included. */
     retryDelivery: (deliveryId: string) =>
       this.#call('retryWebhookDelivery', 'POST', `/v1/webhooks/deliveries/${encodeURIComponent(deliveryId)}/retry`),
+  };
+
+  /**
+   * A storefront's own template (docs/template-content.md): per site type, the look, header, footer, menus and pages
+   * every new store of that type gets. `shared` (partner keys with a productId) works on the reseller's template, for
+   * all its storefronts; a partner key without a productId always does.
+   */
+  readonly templateContent = {
+    /** Each site type's content, without the pages' markup. */
+    list: (query: { shared?: boolean } = {}) => this.#call('listTemplateContent', 'GET', '/v1/template-content', query),
+    get: (siteType: SiteType, query: { shared?: boolean } = {}) =>
+      this.#call('getTemplateContent', 'GET', `/v1/template-content/${encodeURIComponent(siteType)}`, query),
+    /** Replaces the site type's content. */
+    set: (siteType: SiteType, params: BodyOf<'setTemplateContent'>, query: { shared?: boolean } = {}) =>
+      this.#call('setTemplateContent', 'PUT', `/v1/template-content/${encodeURIComponent(siteType)}`, query, params),
+    delete: (siteType: SiteType, query: { shared?: boolean } = {}) =>
+      this.#call('deleteTemplateContent', 'DELETE', `/v1/template-content/${encodeURIComponent(siteType)}`, query),
+    /** A private WordPress Playground link that opens a new store of the site type as the template makes it now. */
+    preview: (siteType: SiteType, query: { shared?: boolean } = {}) =>
+      this.#call('previewTemplateContent', 'POST', `/v1/template-content/${encodeURIComponent(siteType)}/preview`, query),
+    /**
+     * Uses the template for the storefront's stores: builds a new production version when the plugin choices changed
+     * (follow it with versions.list). Existing stores move to it that night only when moveStores is true.
+     */
+    use: (params: BodyOf<'useTemplateContent'> = {}, query: { shared?: boolean } = {}) =>
+      this.#call('useTemplateContent', 'POST', '/v1/template-content/use', query, params),
+  };
+
+  /** Plugins a storefront adds to its stores on top of the template, or switches off (docs/plugin-choices.md). */
+  readonly pluginChoices = {
+    list: (query: QueryOf<'listPluginChoices'> = {}) => this.#call('listPluginChoices', 'GET', '/v1/plugin-choices', query),
+    /** Searches the wordpress.org plugin directory. */
+    search: (q: string, page?: number) => this.#call('searchPlugins', 'GET', '/v1/plugin-choices/search', { q, page }),
+    /** Adds a plugin (pinned to a version) or switches one off, for some site types or all. */
+    set: (slug: string, params: BodyOf<'setPluginChoice'>, query: { shared?: boolean } = {}) =>
+      this.#call('setPluginChoice', 'PUT', `/v1/plugin-choices/${encodeURIComponent(slug)}`, query, params),
+    delete: (slug: string, query: { shared?: boolean } = {}) =>
+      this.#call('deletePluginChoice', 'DELETE', `/v1/plugin-choices/${encodeURIComponent(slug)}`, query),
   };
 
   /**

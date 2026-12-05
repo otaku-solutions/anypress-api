@@ -16,14 +16,14 @@ Most tools take an `action`, e.g. `manage_domain` with `action: "add"`. The tool
 | Backups | `show_store_backups`, `manage_backups` (list, create, restore) |
 | Domains | `show_store_domains`, `manage_domain` (list, check, connect_link, add, set_main, remove) |
 | Email | `mail_domain` (get, set, remove) |
-| Versions | `manage_versions` (list, snapshots, templates, create, set_production, delete) |
+| Versions | `manage_versions` (list, snapshots, templates, create, set_production, delete), `store_template` (list, get, save, remove, preview, find_plugins, add_plugin, switch_off_plugin, remove_plugin, use, progress) |
 | Webhooks | `manage_webhooks` (list, get, deliveries, create, update, test, retry, rotate_secret, delete) |
 | Website pages and design | `get_site`, `site_pages` (list, read, revisions, create, update, restore_revision), `page_section` (add, replace, remove), `site_patterns` (categories, find, get, blocks), `site_styles` (get, update, variations, apply), `header_footer` (get, update), `site_menus` (list, update), `add_image`, `business_profile` (read, save, undo) |
 
 ## Rules that apply to everything
 
 - **Writes are asynchronous.** `create_store`, `manage_backups` restore, `update_store` and domain changes return as soon as the work is scheduled. The store then shows `statusCode` 0 (Pending) until it reaches 1 (Done) or 2 (Failed). Call `get_stores` with `action: "wait"` before telling the user it's ready, and before the next write to the same store. If it returns `done: false`, call it again; store setup can take a few minutes.
-- **Ask before anything destructive.** `store_status` delete and suspend (suspend takes the site offline), `manage_backups` restore (it replaces the live files and database), `manage_domain` remove, `mail_domain` remove, `manage_versions` delete, `manage_webhooks` rotate_secret and delete, `page_section` remove and `store_status` go_live need the user's explicit yes for that store. Name the store and what will happen.
+- **Ask before anything destructive.** `store_status` delete and suspend (suspend takes the site offline), `manage_backups` restore (it replaces the live files and database), `manage_domain` remove, `mail_domain` remove, `manage_versions` delete, `store_template` remove and use, `manage_webhooks` rotate_secret and delete, `page_section` remove and `store_status` go_live need the user's explicit yes for that store. Name the store and what will happen.
 - **Show, don't dump.** When the user wants to see their stores, call `show_stores`; for one store, `show_store`; for its backups or domains, `show_store_backups` or `show_store_domains`. Clients that support MCP Apps render these as interactive screens. Otherwise summarize: name, status, main domain. Don't paste raw JSON unless asked.
 - **Errors carry the API's reason.** A tool error reads `The API refused <operation> (HTTP <status>): <message>`. Relay the message plainly and suggest the fix; don't retry a 400 unchanged.
 - If a tool or action is missing, the server may be read-only (`/mcp/read-only` or `WAAS_MCP_READ_ONLY=1`), or the connection wasn't allowed that area: whoever connected the app ticks what it may see and change per area (stores, backups, domains, email, versions, website pages and design). A tool then offers only the actions it may use. Say so, and that reconnecting can allow more, instead of looking for a workaround.
@@ -76,6 +76,17 @@ Repeating `create_store` with the same `externalId` answers with the store it al
 ## Versions
 
 A version is a staging WordPress (a PHP and WordPress version) that stores are made from. `manage_versions` create, then poll `manage_versions` list until it is Done, and `manage_versions` set_production makes new stores use it. `update_store` move (with `targetVersionId`) moves an existing store. `manage_versions` delete only works once no store is on it.
+
+## Your own store template
+
+A seller or reseller can give every new store of a site type their own look, pages and plugins, by telling you what they want. `store_template`:
+
+1. `list` shows what is saved. Build the look and pages from the AnyPress theme's patterns and style slugs (`site_patterns`, `site_styles` on any store you can read, or `read_reference` for a site they point to), then `save` them for the `siteType` with the whole `content` (pages, styles, header, footer, menus). A page with a starter page's slug (`home`, `about`...) replaces it. Leave business details (hours, contact) out: they belong to each store.
+2. Plugins: `find_plugins`, then add_plugin (pinned to a version) or switch_off_plugin for one the template has, for some `siteTypes` or all.
+3. `preview` gives a private WordPress Playground link that opens a new store of that type as the template makes it now. Give the user the link and let them try it; change and `save` again as they ask (the link stays the same).
+4. Only when the user says to use it for their stores, `use`. New stores get the content at once. When the plugins changed, a new version builds and becomes production when it is done: follow it with `progress`. Existing stores stay as they are unless the user asks to move them (`moveStores`, which moves them that night).
+
+A partner (reseller) connection works on the template shared by all its storefronts; `shared` does the same on a storefront connection. A storefront's own setting wins.
 
 ## Build a whole website
 

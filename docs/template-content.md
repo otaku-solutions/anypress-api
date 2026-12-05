@@ -3,7 +3,9 @@
 Sellers and resellers can give their stores their own look and starter pages. A storefront's **template content** is,
 for one site type, the pages, Site Editor styles, header, footer and menus that every new store of that type starts
 with, on top of the template. It is the same shape a demo draft's content takes ([demo-drafts.md](demo-drafts.md)),
-so an AI tool can build it on WordPress Playground and save it here.
+so an AI tool can build it on WordPress Playground and save it here. Through the AnyPress connector, the AI tool does
+all of it with the `store_template` tool: save the content and plugins, give the Playground link, and use it for the
+stores when the seller says so.
 
 Each new store of that site type gets it once it is built: the styles, header and footer, then the pages (a page
 with the slug of a starter page replaces it) and the menus, through the store's site routes, as the store's owner

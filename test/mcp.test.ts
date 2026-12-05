@@ -73,7 +73,7 @@ describe('MCP server', () => {
 
   it('offers about 20 tools, with actions and read-only and destructive hints', async () => {
     const { tools } = await mcp.listTools();
-    expect(tools.length).toBe(27);
+    expect(tools.length).toBe(28);
     const byName = new Map(tools.map((tool) => [tool.name, tool]));
     expect(byName.get('get_stores')?.annotations?.readOnlyHint).toBe(true);
     expect(byName.get('store_status')?.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true });
@@ -113,6 +113,23 @@ describe('MCP server', () => {
     expect((await call(mcp, 'manage_webhooks', { action: 'update', webhookId: created.id, enabled: false })).data).toMatchObject({ enabled: false });
     expect((await call(mcp, 'manage_webhooks', { action: 'deliveries', webhookId: created.id })).isError).toBe(false);
     expect((await call(mcp, 'manage_webhooks', { action: 'delete', webhookId: created.id })).isError).toBe(false);
+  });
+
+  it('makes the store template: saves it, gives the Playground link and uses it for the stores', async () => {
+    expect(await call(mcp, 'store_template', { action: 'save', content: { pages: [{ title: 'Home', slug: 'home' }] } })).toMatchObject({ isError: true, text: 'Action save needs siteType.' });
+    const page = { title: 'Our Team', slug: 'our-team', content: '<!-- wp:paragraph --><p>Hi</p><!-- /wp:paragraph -->' };
+    const saved = (await call(mcp, 'store_template', { action: 'save', siteType: 'website', kit: 'ridge', content: { pages: [page], footer: '<!-- wp:paragraph --><p>Footer</p><!-- /wp:paragraph -->' } })).data;
+    expect(saved).toMatchObject({ siteType: 'website', kit: 'ridge', shared: false, content: { pages: [page] } });
+    const listed = (await call(mcp, 'store_template', { action: 'list' })).data;
+    expect(listed.content).toEqual([expect.objectContaining({ siteType: 'website', hasFooter: true, pages: [{ title: 'Our Team', slug: 'our-team', status: 'publish' }] })]);
+    expect(listed.plugins).toEqual([]);
+    const preview = (await call(mcp, 'store_template', { action: 'preview', siteType: 'website' })).data;
+    expect(preview.url).toMatch(/^https:\/\/demo\.anypress\.site\/\?mode=seamless&blueprint-url=/);
+    // The production version already has these (no) plugin choices: nothing new to build.
+    const used = (await call(mcp, 'store_template', { action: 'use' })).data;
+    expect(used.storefronts).toEqual([{ productId: t.productId, versionId: expect.any(String), building: false }]);
+    expect((await call(mcp, 'store_template', { action: 'progress' })).data.length).toBeGreaterThan(0);
+    expect((await call(mcp, 'store_template', { action: 'remove', siteType: 'website' })).data).toEqual({ siteType: 'website' });
   });
 
   it('suspends, backs up and resumes a store', async () => {

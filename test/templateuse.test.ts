@@ -68,6 +68,13 @@ describe('using a template for the stores', () => {
     await waitFor(async () => (await production())?.id === versionId);
     expect((await production()).stores_move_tonight).toBe(true);
 
+    // Asked again while it builds, false calls the move off.
+    await choose(t.productId, 'disable-comments');
+    const next = (await use({ moveStores: true })).body.storefronts[0].versionId;
+    expect((await use({ moveStores: false })).body.storefronts[0]).toEqual({ productId: t.productId, versionId: next, building: true });
+    expect((await t.pool.query('SELECT promote_moves_stores FROM versions WHERE id = $1', [next])).rows[0].promote_moves_stores).toBe(false);
+    await versionDone(next);
+
     expect((await use({ moveStores: 'yes' })).status).toBe(400);
     expect((await use({ siteType: 'website' })).status).toBe(400);
   });

@@ -40,6 +40,10 @@ const TOOLS: Record<string, { area: string; access?: Access; actions?: Record<st
   manage_domain: { area: 'domains', actions: { list: 'read', check: 'read', connect_link: 'read', add: 'write', set_main: 'write', remove: 'write' } },
   mail_domain: { area: 'email', actions: { get: 'read', set: 'write', remove: 'write' } },
   manage_versions: { area: 'versions', actions: { list: 'read', snapshots: 'read', templates: 'read', create: 'write', set_production: 'write', delete: 'write' } },
+  store_template: {
+    area: 'versions',
+    actions: { list: 'read', get: 'read', preview: 'read', find_plugins: 'read', progress: 'read', save: 'write', remove: 'write', add_plugin: 'write', switch_off_plugin: 'write', remove_plugin: 'write', use: 'write' },
+  },
   manage_webhooks: { area: 'webhooks', actions: { list: 'read', get: 'read', deliveries: 'read', create: 'write', update: 'write', test: 'write', retry: 'write', rotate_secret: 'write', delete: 'write' } },
   get_site: { area: 'site', access: 'read' },
   site_pages: { area: 'site', actions: { list: 'read', read: 'read', revisions: 'read', create: 'write', update: 'write', translate: 'write', restore_revision: 'write' } },

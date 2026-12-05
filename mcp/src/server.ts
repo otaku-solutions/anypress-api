@@ -172,7 +172,15 @@ export function createWaasMcpServer(client: WaasClient, options: WaasMcpOptions 
    */
   const actionTool = <Shape extends z.ZodRawShape>(
     name: string,
-    config: { title: string; description: string; area: Area; input: Shape; actions: Record<string, Action<z.infer<z.ZodObject<Shape>>>> },
+    config: {
+      title: string;
+      description: string;
+      area: Area;
+      input: Shape;
+      actions: Record<string, Action<z.infer<z.ZodObject<Shape>>>>;
+      /** Refuse arguments the tool doesn't take, instead of dropping them. */
+      strict?: boolean;
+    },
   ) => {
     if (options.store && !siteTools) return;
     const offered = Object.entries(config.actions).filter(([, action]) => may(config.area, action.access));
@@ -187,7 +195,7 @@ export function createWaasMcpServer(client: WaasClient, options: WaasMcpOptions 
       {
         title: config.title,
         description,
-        inputSchema: z.object({ action: z.enum(names).describe('What to do'), ...config.input }),
+        inputSchema: config.strict ? z.object({ action: z.enum(names).describe('What to do'), ...config.input }).strict() : z.object({ action: z.enum(names).describe('What to do'), ...config.input }),
         annotations,
       },
       async (args) => {
@@ -524,6 +532,81 @@ export function createWaasMcpServer(client: WaasClient, options: WaasMcpOptions 
       },
       set_production: { access: 'write', does: 'new stores are made on versionId unless they name another, and every ready store moves to it', run: ({ versionId }) => client.versions.setProduction(need(versionId, 'versionId', 'set_production')) },
       delete: { access: 'write', destructive: true, does: 'deletes versionId; stores must be moved off it first', run: ({ versionId }) => client.versions.delete(need(versionId, 'versionId', 'delete')) },
+    },
+  });
+
+  // The storefront's own template (docs/template-content.md, docs/plugin-choices.md): what every new store of a site
+  // type gets. The seller makes it by talking to their AI tool, tries it on Playground, then uses it for their stores.
+
+  const SITE_TYPES = ['website', 'bookings', 'online-store', 'community', 'everything', 'back-office', 'highlevel'] as const;
+  const siteTypeOf = (args: { siteType?: (typeof SITE_TYPES)[number] | undefined }, action: string) => need(args.siteType, 'siteType', action);
+  actionTool('store_template', {
+    title: 'Store template', area: 'versions', strict: true,
+    description:
+      'Your own template: per site type, the look (styles), header, footer, menus and pages every new store of that type starts with, plus plugins added to your stores or switched off. ' +
+      'Make it with save and the plugin actions, then give the user the preview link to try it, and use it for their stores only when they say so. ' +
+      'Build pages from the AnyPress theme’s patterns and style slugs (site_patterns, read_reference). ' +
+      'It is this storefront’s own; a reseller’s template shared by all its storefronts applies where the storefront has none for that site type.',
+    input: {
+      siteType: z.enum(SITE_TYPES).optional().describe('For get, save, remove and preview: the site type'),
+      kit: z.string().optional().describe('For save: the kit the look started from, such as ridge'),
+      content: z
+        .object({
+          pages: z.array(z.object({
+            title: z.string(),
+            slug: z.string().describe('A page with the slug of one the template has (home, about...) replaces it; any other is added'),
+            content: z.string().optional().describe('Block markup'),
+            status: z.enum(['publish', 'draft']).optional(),
+          })).min(1).max(30),
+          styles: z.object({ settings: z.record(z.string(), z.unknown()).optional(), styles: z.record(z.string(), z.unknown()).optional() }).optional().describe('Site Editor global styles, as site_styles sets them'),
+          header: z.string().optional().describe('The header template part’s block markup'),
+          footer: z.string().optional().describe('The footer template part’s block markup'),
+          menus: z.array(z.object({ title: z.string(), content: z.string().describe('Navigation block markup') })).max(5).optional(),
+        })
+        .optional()
+        .describe('For save: the whole content for the site type (replaces what was saved)'),
+      query: z.string().optional().describe('For find_plugins: words to search wordpress.org for'),
+      slug: z.string().optional().describe('For add_plugin, switch_off_plugin and remove_plugin: the plugin’s wordpress.org slug'),
+      version: z.string().optional().describe('For add_plugin: a wordpress.org version; the newest when left out'),
+      siteTypes: z.array(z.enum(SITE_TYPES)).optional().describe('For add_plugin and switch_off_plugin: the site types it applies to; all when left out'),
+      moveStores: z.boolean().optional().describe('For use: also move the existing stores to the new version that night (only when the user asks; false calls an earlier ask off while it builds)'),
+    },
+    actions: {
+      list: {
+        access: 'read',
+        does: 'what is saved for each site type (pages without their markup) and the plugin choices',
+        run: async () => ({ content: await client.templateContent.list(), plugins: await client.pluginChoices.list() }),
+      },
+      get: { access: 'read', does: 'one site type’s saved content in full', run: (args) => client.templateContent.get(siteTypeOf(args, 'get')) },
+      preview: {
+        access: 'read',
+        does: 'a private link that opens a new store of siteType as the template makes it now, in WordPress Playground in the browser (nothing is made on the server); give it to the user to try. leftOut names premium plugins it can’t show',
+        run: (args) => client.templateContent.preview(siteTypeOf(args, 'preview')),
+      },
+      find_plugins: { access: 'read', does: 'searches wordpress.org for query', run: ({ query }) => client.pluginChoices.search(need(query, 'query', 'find_plugins')) },
+      progress: { access: 'read', does: 'the versions, to follow a version use is building (status, and production once it is done)', run: () => client.versions.list() },
+      save: {
+        access: 'write',
+        does: 'saves content (and kit) for siteType; new stores of that type get it from now on, so save what the user asked for, and say so',
+        run: (args) => client.templateContent.set(siteTypeOf(args, 'save'), { content: need(args.content, 'content', 'save'), ...(args.kit ? { kit: args.kit } : {}) }),
+      },
+      remove: { access: 'write', destructive: true, does: 'removes siteType’s content; new stores get the template’s own look and pages again', run: (args) => client.templateContent.delete(siteTypeOf(args, 'remove')) },
+      add_plugin: {
+        access: 'write',
+        does: 'adds the wordpress.org plugin slug (pinned to version) to stores of siteTypes',
+        run: (args) => client.pluginChoices.set(need(args.slug, 'slug', 'add_plugin'), { action: 'add', ...(args.version ? { version: args.version } : {}), ...(args.siteTypes ? { siteTypes: args.siteTypes } : {}) }),
+      },
+      switch_off_plugin: {
+        access: 'write',
+        does: 'switches off a plugin the template has (slug) on stores of siteTypes',
+        run: (args) => client.pluginChoices.set(need(args.slug, 'slug', 'switch_off_plugin'), { action: 'off', ...(args.siteTypes ? { siteTypes: args.siteTypes } : {}) }),
+      },
+      remove_plugin: { access: 'write', does: 'drops the plugin choice for slug', run: (args) => client.pluginChoices.delete(need(args.slug, 'slug', 'remove_plugin')) },
+      use: {
+        access: 'write',
+        does: 'uses the template for the user’s stores once they have tried the preview and said so: when the plugins changed, a new version is built and becomes production when done (follow it with progress); existing stores move only with moveStores, and only to a version built now. A null versionId comes with the reason nothing was built',
+        run: (args) => client.templateContent.use(args.moveStores === undefined ? {} : { moveStores: args.moveStores }),
+      },
     },
   });
 

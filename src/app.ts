@@ -35,6 +35,7 @@ import { pluginChoiceRoutes } from './pluginchoices.ts';
 import type { WpOrg } from './wporg.ts';
 import { demoDraftRoutes } from './demodrafts.ts';
 import { templateContentRoutes } from './templatecontent.ts';
+import { publicTemplatePreviewRoutes, templatePreviewRoutes } from './templatepreview.ts';
 import { publicProspectDemoRoutes } from './prospectdemos.ts';
 import { importRoutes } from './imports.ts';
 import { referenceRoutes } from './references.ts';
@@ -83,6 +84,8 @@ export interface Deps {
   crmFetch?: typeof fetch;
   /** Calls the support desk's storefront (src/support.ts); tests replace it. */
   supportFetch?: typeof fetch;
+  /** Reads the site types' Playground blueprints from GitHub, for template previews (src/templatepreview.ts); tests replace it. */
+  blueprintFetch?: typeof fetch;
 }
 
 /**
@@ -220,6 +223,8 @@ export function createApp(deps: Deps) {
   app.route('/demos', demoDraftRoutes(deps));
   // Branded demos made for businesses AnyPress may contact (src/prospectdemos.ts). No API key: the code is the key.
   app.route('/demos/prospects', publicProspectDemoRoutes(deps, (c) => publicBase(c, deps.config.publicUrl)));
+  // Playground previews of a storefront's template (src/templatepreview.ts). No API key: the code is the key.
+  app.route('/demos/templates', publicTemplatePreviewRoutes(deps));
   // Dashboard logos and icons (src/branding.ts). Public: the sign-in page shows them.
   app.route('/branding', publicBrandingRoutes(deps));
   // The one price list (src/pricing.ts). Public: anypress.io and the dashboard show it.
@@ -318,6 +323,7 @@ export function createApp(deps: Deps) {
   app.route('/v1/basesnapshots', baseSnapshotRoutes(deps));
   app.route('/v1/plugins', pluginRoutes(deps));
   app.route('/v1/plugin-choices', pluginChoiceRoutes(deps));
+  app.route('/v1/template-content', templatePreviewRoutes(deps));
   app.route('/v1/template-content', templateContentRoutes(deps));
   app.route('/v1/keys', keyRoutes(deps));
   app.route('/v1/webhooks', webhookRoutes(deps));

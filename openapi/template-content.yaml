@@ -81,6 +81,27 @@ paths:
         '400': { $ref: '#/components/responses/TemplateContentBadRequest' }
         '403': { $ref: '#/components/responses/TemplateContentForbidden' }
         '404': { $ref: '#/components/responses/TemplateContentNotFound' }
+  /v1/template-content/{siteType}/preview:
+    parameters:
+      - { name: siteType, in: path, required: true, schema: { $ref: '#/components/schemas/SiteType' } }
+      - { name: shared, in: query, description: Partner keys with a productId; the reseller's template instead of the storefront's, schema: { type: boolean } }
+    post:
+      operationId: previewTemplateContent
+      summary: A Playground link to try one site type's template
+      description: >-
+        A private link to WordPress Playground on demo.anypress.site: a new store of this site type as the template
+        makes it, with the plugin choices and template content for it, the way a store gets them. It runs in the
+        browser; nothing is made on the server. The link is the same each time and always shows what is saved now.
+        Premium plugins (uploads) are left out of it, as they are not public; leftOut names them. Back-office sites
+        have no preview.
+      responses:
+        '200':
+          description: The link
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TemplatePreview' }
+        '400': { $ref: '#/components/responses/TemplateContentBadRequest' }
+        '403': { $ref: '#/components/responses/TemplateContentForbidden' }
 components:
   securitySchemes:
     basic: { type: http, scheme: basic, description: The API key as username, its secret as password }
@@ -175,3 +196,12 @@ components:
         menus: { type: array, items: { type: string }, description: Menu titles }
         shared: { type: boolean }
         dateChanged: { type: string, format: date-time }
+    TemplatePreview:
+      type: object
+      additionalProperties: false
+      required: [siteType, url, blueprintUrl, leftOut]
+      properties:
+        siteType: { $ref: '#/components/schemas/SiteType' }
+        url: { type: string, format: uri, description: Opens the template in WordPress Playground }
+        blueprintUrl: { type: string, format: uri, description: The Playground blueprint the link opens, made from what is saved each time it is read }
+        leftOut: { type: array, items: { type: string }, description: Slugs of the premium plugins (uploads) the preview leaves out }

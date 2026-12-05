@@ -11,7 +11,7 @@ The AnyPress backend: a Hono API on Node 22 with Postgres and pg-boss jobs, whic
 | `mcp/` | The AnyPress MCP connector and its skills |
 | `agent/` | The website assistant (Mastra), its own package; tests run it against the API and on Playground |
 | `voice/` | The phone receptionist (LiveKit Agents), its own package; it answers a store's calls through `src/voice.ts` |
-| `integrations/` | n8n node, Zapier app, Make app |
+| `integrations/` | Zapier app, Make app, HighLevel app (the n8n node is its own repository, `hamchowderr/n8n-nodes-anypress`) |
 | `templates/` | Store templates: `anypress-store` (what shop.anypress.io sells), `seller-storefront` |
 | `install/` | The self-hosting installer |
 

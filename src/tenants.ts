@@ -269,13 +269,22 @@ export async function suspendTenant(pool: Pool, boss: PgBoss, tenant: TenantRef,
  * the store Pending until it is done. Website stores only for now; one busy with another change is refused. Asking
  * for what the store already has changes nothing.
  */
+/**
+ * History only for a store whose site type is exactly Website and that runs AnyPress's own code: a site moved in
+ * keeps its own plugins (a shop's orders among them), and undo must never put back an order.
+ */
+function historyAllowed(tenant: { php_constants: StoredPhpConstants | null; own_code: boolean }): boolean {
+  const types = siteTypesOf(tenant.php_constants);
+  return !tenant.own_code && types.length > 0 && types.every((type) => type === 'website');
+}
+
 export async function setTenantHistory(
   pool: Pool,
   boss: PgBoss,
-  tenant: TenantRef & { php_constants: StoredPhpConstants | null; history: boolean },
+  tenant: TenantRef & { php_constants: StoredPhpConstants | null; history: boolean; own_code: boolean },
   history: boolean,
 ): Promise<void> {
-  if (history && siteTypesOf(tenant.php_constants).some((type) => type !== 'website')) throw badRequest('History is for website stores for now');
+  if (history && !historyAllowed(tenant)) throw badRequest('History is for website stores built by AnyPress for now');
   if (tenant.history === history) return;
   if (tenant.status === Status.Pending) throw conflict(`Tenant ${tenant.external_id} is busy with another change; try again when it is done`);
   await withTransaction(pool, async (client) => {

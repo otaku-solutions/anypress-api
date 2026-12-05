@@ -4,7 +4,7 @@ For whoever runs the API. A website store can keep a save point for each edit, w
 
 ## Turning it on and off
 
-`PUT /v1/tenants/history` with `{"history": true}` (or `false`) records the choice on the tenant (`tenants.history`, shown as `history: true`), sets it Pending and queues `tenant.history`. Only website stores, for now; a store busy with another change answers 409. Sending what the store already has changes nothing.
+`PUT /v1/tenants/history` with `{"history": true}` (or `false`) records the choice on the tenant (`tenants.history`, shown as `history: true`), sets it Pending and queues `tenant.history`. Only website stores built by AnyPress, for now: a site moved in keeps its own plugins (a shop's orders among them), and a store whose site type is missing or private is refused too. A store busy with another change answers 409. Sending what the store already has changes nothing.
 
 The job moves the store's database across (the provisioner's `setHistory`):
 

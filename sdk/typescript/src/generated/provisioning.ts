@@ -401,7 +401,7 @@ export interface paths {
          *
          *     History and Undo: with `history: true` the store keeps a save point for each edit (a page, a menu, the design, a setting) and its owner can undo any of them in WordPress under Tools > History. The store's database moves to one that keeps every change, and the store restarts once while it moves, usually within a few minutes; the tenant shows Pending until then. `history: false` moves it back and the save points are no longer shown. Backups, restores and downloads work the same either way.
          *
-         *     Only for website stores for now. Sending the value the store already has changes nothing. Rejected for a tenant that is being removed, has failed or is busy with another change.
+         *     Only for website stores built by AnyPress for now (not a site moved in, which keeps its own plugins). Sending the value the store already has changes nothing. Rejected for a tenant that is being removed, has failed or is busy with another change.
          */
         put: operations["setTenantHistory"];
         post?: never;

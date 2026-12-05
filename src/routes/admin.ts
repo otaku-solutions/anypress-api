@@ -742,7 +742,7 @@ export function adminRoutes(deps: Deps, { session = false } = {}) {
     const body = ((await readJson(c)) ?? {}) as { history?: unknown };
     if (typeof body.history !== 'boolean') throw badRequest('history must be true or false');
     const { rows } = await pool.query(
-      'SELECT id, product_id, external_id, status, is_suspended, php_constants, history FROM tenants WHERE id = $1 AND ($2::uuid IS NULL OR product_id = $2)',
+      'SELECT id, product_id, external_id, status, is_suspended, php_constants, history, own_code FROM tenants WHERE id = $1 AND ($2::uuid IS NULL OR product_id = $2)',
       [id, scopedProduct(c)],
     );
     const tenant = rows[0];

@@ -72,6 +72,16 @@ describe('History', () => {
     expect(res.status).toBe(400);
     expect(((await res.json()) as { message: string }).message).toMatch(/website stores/);
 
+    // A site moved in keeps its own plugins, and a store with no site type could be anything.
+    const moved = await newTenant('Moved Bakery', 'website');
+    await t.pool.query('UPDATE tenants SET own_code = true WHERE id = $1', [moved.id]);
+    expect((await setHistory(`tenantId=${moved.id}`, { history: true })).status).toBe(400);
+    const untyped = await newTenant('Plain Site', '');
+    expect((await setHistory(`tenantId=${untyped.id}`, { history: true })).status).toBe(400);
+    const hidden = await newTenant('Hidden Type', 'website');
+    await t.pool.query(`UPDATE tenants SET php_constants = jsonb_set(php_constants, '{ANYPRESS_TENANT_ROLES,isPrivate}', 'true') WHERE id = $1`, [hidden.id]);
+    expect((await setHistory(`tenantId=${hidden.id}`, { history: true })).status).toBe(400);
+
     const site = await newTenant('Busy Barber', 'website');
     await t.pool.query('UPDATE tenants SET status = $2 WHERE id = $1', [site.id, Status.Pending]);
     expect((await setHistory(`tenantId=${site.id}`, { history: true })).status).toBe(409);

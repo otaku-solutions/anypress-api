@@ -278,16 +278,38 @@ function historyAllowed(tenant: { php_constants: StoredPhpConstants | null; own_
   return !tenant.own_code && types.length > 0 && types.every((type) => type === 'website');
 }
 
+/**
+ * Inside an update's transaction: refuses a change of constants that would leave a store with History on outside
+ * what History allows (its site type changed away from Website, or made private). Turn History off first.
+ */
+export async function keepHistoryAllowed(client: Client, tenantId: string, change: StoredPhpConstants): Promise<void> {
+  if (!('ANYPRESS_TENANT_ROLES' in change)) return;
+  const { rows } = await client.query<{ php_constants: StoredPhpConstants | null; history: boolean; own_code: boolean }>(
+    'SELECT php_constants, history, own_code FROM tenants WHERE id = $1 FOR UPDATE',
+    [tenantId],
+  );
+  const row = rows[0];
+  if (row?.history && !historyAllowed({ ...row, php_constants: { ...row.php_constants, ...change } })) {
+    throw badRequest('This store has History on, which is for website stores only: turn History off before changing its site type');
+  }
+}
+
 export async function setTenantHistory(
   pool: Pool,
   boss: PgBoss,
   tenant: TenantRef & { php_constants: StoredPhpConstants | null; history: boolean; own_code: boolean },
   history: boolean,
 ): Promise<void> {
-  if (history && !historyAllowed(tenant)) throw badRequest('History is for website stores built by AnyPress for now');
-  if (tenant.history === history) return;
-  if (tenant.status === Status.Pending) throw conflict(`Tenant ${tenant.external_id} is busy with another change; try again when it is done`);
   await withTransaction(pool, async (client) => {
+    // Decided on the row as it is now, locked, so two requests at once queue one move.
+    const { rows } = await client.query<{ php_constants: StoredPhpConstants | null; history: boolean; own_code: boolean; status: number }>(
+      'SELECT php_constants, history, own_code, status FROM tenants WHERE id = $1 FOR UPDATE',
+      [tenant.id],
+    );
+    const now = rows[0] ?? tenant;
+    if (history && !historyAllowed(now)) throw badRequest('History is for website stores built by AnyPress for now');
+    if (now.history === history) return;
+    if (now.status === Status.Pending) throw conflict(`Tenant ${tenant.external_id} is busy with another change; try again when it is done`);
     await client.query('UPDATE tenants SET history = $2, status = $3, date_changed = now() WHERE id = $1', [tenant.id, history, Status.Pending]);
     await enqueue(boss, client, { type: 'tenant.history', tenantId: tenant.id, history });
   });

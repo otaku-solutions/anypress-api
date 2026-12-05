@@ -268,6 +268,11 @@ export class FakeProvisioner implements Provisioner {
     this.store(storeId).history = on;
   }
 
+  async settleHistory({ storeId }: { storeId: string }) {
+    this.check('settleHistory');
+    return !!this.store(storeId).history;
+  }
+
   async setMailCount({ storeId, month, sent }: { storeId: string; month: string; sent: number }) {
     this.check('setMailCount');
     this.store(storeId).mailCount = { month, sent };

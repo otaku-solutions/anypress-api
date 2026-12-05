@@ -22,6 +22,10 @@ on:
         description: Start it only when the merge changed a file under one of these folders (space-separated)
         type: string
         default: ''
+      after-merge-also:
+        description: More workflows to start once merged, each as workflow=folder, started when the merge changed a file under that folder (space-separated)
+        type: string
+        default: ''
 
 permissions:
   contents: write
@@ -42,6 +46,7 @@ jobs:
       MERGE: ${{ inputs.merge == false && 'false' || 'true' }}
       AFTER_MERGE: ${{ inputs.after-merge }}
       AFTER_MERGE_PATHS: ${{ inputs.after-merge-paths }}
+      AFTER_MERGE_ALSO: ${{ inputs.after-merge-also }}
       BRANCH: chore/update-pins
     steps:
       - uses: actions/checkout@v7
@@ -126,4 +131,11 @@ jobs:
                 echo "Started $AFTER_MERGE" >> "$GITHUB_STEP_SUMMARY"
               fi
             fi
+            for rule in $AFTER_MERGE_ALSO; do
+              dir=${rule#*=}
+              if grep -q "^${dir%/}/" <<<"$changed"; then
+                gh workflow run "${rule%%=*}" --ref "${{ github.event.repository.default_branch }}"
+                echo "Started ${rule%%=*}" >> "$GITHUB_STEP_SUMMARY"
+              fi
+            done
           fi

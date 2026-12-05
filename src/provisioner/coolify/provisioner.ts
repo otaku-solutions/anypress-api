@@ -1175,21 +1175,29 @@ export class CoolifyProvisioner implements Provisioner {
   /**
    * Turns a store's History on (its database moves to Dolt, where AnyPress Client keeps a save point for each edit)
    * or off (back to MariaDB). The database goes across as a snapshot: taken from the running database, the store
-   * restarted on the other one and the snapshot restored there. The old database's volume is left as it was, so a
-   * move that fails goes back to it, and the store runs as before.
+   * restarted on the other one and the snapshot restored there. From before the snapshot until the store's record
+   * says where its database is, nothing can change it (the agent's history-fence: WordPress shows "Briefly
+   * unavailable" and cron waits), so the old database still holds every edit when a move fails. The old database's
+   * volume is left as it was: a move that fails goes back to it, and the store runs as before.
    */
   async setHistory({ storeId, on }: { storeId: string; on: boolean }) {
     const store = await this.requireService(STORES_ENV, storeName(storeId));
     const meta = this.storeMeta(store);
-    if (!!meta.history === on) return;
+    const key = keys.historyMove(storeId);
+    if (!!meta.history === on) {
+      // Done, or a try stopped once the record said so: only lifting the fence and the snapshot's removal may be left.
+      await this.exec(store.uuid, 'history-fence', { on: false });
+      await this.s3.delete(key);
+      return;
+    }
     const before = await this.storeComposeText(storeId, meta, store.uuid);
-    // A try that stopped after the restart may have left the store on the other, empty database: back first, so the
-    // snapshot is of the store's own.
+    await this.exec(store.uuid, 'history-fence', { on: true });
+    // A try that stopped after the restart may have left the store on the other database: back first, so the
+    // snapshot is of the store's own (which, fenced, nothing has changed since).
     if (runsDolt((await this.coolify.getService(store.uuid)).docker_compose_raw ?? '') !== !!meta.history) {
       await this.coolify.updateService(store.uuid, { docker_compose_raw: b64(before) });
       await this.restart(store.uuid);
     }
-    const key = keys.historyMove(storeId);
     const home = await this.currentHome(store.uuid);
     await this.exec(store.uuid, 'snapshot', { url: await this.s3.presign('PUT', key) });
     const want: StoreMeta = { ...meta, history: on };
@@ -1198,12 +1206,36 @@ export class CoolifyProvisioner implements Provisioner {
       await this.restart(store.uuid);
       await this.exec(store.uuid, 'restore', { url: await this.s3.presign('GET', key), home });
     } catch (err) {
-      await this.coolify.updateService(store.uuid, { docker_compose_raw: b64(before) });
-      await this.restart(store.uuid);
+      await this.historyBack(store.uuid, before, err);
       throw err;
     }
+    // If this fails the fence stays: the next try goes back to the old database, which has every edit.
     await this.coolify.updateService(store.uuid, { description: formatMeta(want) });
+    await this.exec(store.uuid, 'history-fence', { on: false });
     await this.s3.delete(key);
+  }
+
+  /** After a failed move: the store back on its own database and the fence lifted. A failure here names the move's too. */
+  private async historyBack(uuid: string, before: string, err: unknown): Promise<void> {
+    try {
+      await this.coolify.updateService(uuid, { docker_compose_raw: b64(before) });
+      await this.restart(uuid);
+      await this.exec(uuid, 'history-fence', { on: false });
+    } catch (back) {
+      const text = (e: unknown) => (e instanceof Error ? e.message : String(e));
+      throw new Error(`${text(err)}; putting the store back on its own database failed too: ${text(back)}`, { cause: back });
+    }
+  }
+
+  async settleHistory({ storeId }: { storeId: string }): Promise<boolean> {
+    const store = await this.requireService(STORES_ENV, storeName(storeId));
+    const meta = this.storeMeta(store);
+    if (runsDolt((await this.coolify.getService(store.uuid)).docker_compose_raw ?? '') !== !!meta.history) {
+      await this.coolify.updateService(store.uuid, { docker_compose_raw: b64(await this.storeComposeText(storeId, meta, store.uuid)) });
+      await this.restart(store.uuid);
+    }
+    await this.exec(store.uuid, 'history-fence', { on: false });
+    return !!meta.history;
   }
 
   async snapshotStore({ storeId, snapshotId }: { storeId: string; snapshotId: string }) {

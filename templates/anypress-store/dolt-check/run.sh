@@ -99,16 +99,21 @@ done
 
 # Backups of a store on Dolt: the agent's snapshot (the nightly backup) restores onto MariaDB with every table and row.
 agent_op() { local e=$1 op=$2; shift 2; dc "$e" exec -T agent php /tmp/waas-agent.php "$op" "$(printf "$@" | base64 -w0)"; }
-counts() { cli "$1" eval-file /tmp/counts.php | sed -n 's/^COUNTS //p'; }
+counts() { cli "$1" eval-file /tmp/counts.php 2>&1 | sed -n 's/^COUNTS //p' || true; }
 if agent_op dolt snapshot '{"url":"file:///tmp/backup.zip"}' | grep -q '^WAAS_RESULT {"sizeBytes"'; then
     dc dolt cp agent:/tmp/backup.zip "$WORK/backup.zip" >/dev/null 2>&1 && dc mariadb cp "$WORK/backup.zip" agent:/tmp/backup.zip >/dev/null 2>&1
     before=$(counts dolt)
-    if agent_op mariadb restore '{"url":"file:///tmp/backup.zip","home":"http://localhost:%s"}' "${PORTS[mariadb]}" | grep -q '^WAAS_RESULT {"database":true'; then
+    [ -n "$before" ] || fail "could not count the Dolt store's tables before the backup"
+    if [ -n "$before" ] && agent_op mariadb restore '{"url":"file:///tmp/backup.zip","home":"http://localhost:%s"}' "${PORTS[mariadb]}" | grep -q '^WAAS_RESULT {"database":true'; then
         after=$(counts mariadb)
-        differ=$(jq -rn --argjson a "$before" --argjson b "$after" '[$a | keys[] | select($a[.] != $b[.]) | "\(.) \($a[.]) vs \($b[.] // "missing")"] | join(", ")')
-        [ -z "$differ" ] && result "backup of the Dolt store restored on MariaDB: $(jq length <<< "$before") tables, every row" \
-            || fail "backup of the Dolt store restored on MariaDB with different rows: $differ"
-    else fail "the backup of the Dolt store did not restore on MariaDB"; fi
+        if [ -z "$after" ]; then fail "could not count the MariaDB store's tables after the restore"
+        else
+            # Every table on either side: one only on MariaDB is a difference too.
+            differ=$(jq -rn --argjson a "$before" --argjson b "$after" '[($a + $b) | keys[] | select($a[.] != $b[.]) | "\(.) \($a[.] // "missing") vs \($b[.] // "missing")"] | join(", ")')
+            [ -z "$differ" ] && result "backup of the Dolt store restored on MariaDB: $(jq length <<< "$before") tables, every row" \
+                || fail "backup of the Dolt store restored on MariaDB with different rows: $differ"
+        fi
+    elif [ -n "$before" ]; then fail "the backup of the Dolt store did not restore on MariaDB"; fi
 else fail "the agent could not back up the Dolt store"; fi
 
 [ "$TYPE" = online-store ] || { [ "$FAILED" = 0 ] && result "ok on Dolt $DOLT_VERSION"; exit "$FAILED"; }

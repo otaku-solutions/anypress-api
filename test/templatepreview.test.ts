@@ -17,6 +17,7 @@ const website = JSON.parse(readFileSync(new URL('../templates/anypress-store/pla
 const read: string[] = [];
 const blueprintFetch = (async (url: string) => {
   read.push(String(url));
+  if (String(url).endsWith('/community.json')) return Response.json(null);
   return String(url).endsWith('/website.json') ? Response.json(website) : new Response('Not found', { status: 404 });
 }) as typeof fetch;
 
@@ -91,6 +92,9 @@ describe('template previews', () => {
     // A site type whose blueprint can't be read.
     const bookings = (await (await call('POST', '/v1/template-content/bookings/preview')).json()) as any;
     expect((await app.request(new URL(bookings.blueprintUrl).pathname)).status).toBe(503);
+    // Or one that isn't a blueprint.
+    const community = (await (await call('POST', '/v1/template-content/community/preview')).json()) as any;
+    expect((await app.request(new URL(community.blueprintUrl).pathname)).status).toBe(503);
     expect((await app.request('/demos/templates/t_AAAAAAAAAAAAAAAA')).status).toBe(404);
     expect((await app.request('/demos/templates/nope')).status).toBe(404);
   });

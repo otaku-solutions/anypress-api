@@ -40,6 +40,8 @@ type Step = Record<string, unknown>;
 
 /** Plugin choices as a version build applies them: wordpress.org plugins added to this site type, plugins switched off. */
 const PLUGINS_PHP = `<?php
+// Not the starter pages yet: they are made from the plugins this step leaves on (CONTENT_PHP).
+$GLOBALS['wp_filter']['pre_option_anypress_starter_pages_made'][10][] = ['function' => fn () => 1, 'accepted_args' => 1];
 require '/wordpress/wp-load.php';
 require_once ABSPATH . 'wp-admin/includes/plugin.php';
 wp_set_current_user(1);
@@ -59,7 +61,8 @@ foreach (array_keys(get_plugins()) as $main) {
 $roles[$t['type']]['plugins'] = array_values(array_diff($list, $off));
 file_put_contents($file, json_encode($roles, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\\n");
 if ($off) deactivate_plugins($off, true);
-if ($on) activate_plugins($on);
+$activated = $on ? activate_plugins($on) : true;
+if (is_wp_error($activated)) throw new RuntimeException('Plugin choices: ' . $activated->get_error_message());
 `;
 
 /**
@@ -107,9 +110,12 @@ function blueprintSource(fetcher: typeof fetch) {
     if (hit && Date.now() - hit.at < BLUEPRINT_CACHE_MS) return hit.blueprint;
     const response = await fetcher(`${BLUEPRINTS}/${name}.json`, { signal: AbortSignal.timeout(10_000) }).catch(() => null);
     if (!response?.ok) throw new HttpError(503, "The site type's Playground blueprint can't be read right now. Try again in a minute.");
-    const blueprint = (await response.json()) as Blueprint;
-    cache.set(name, { at: Date.now(), blueprint });
-    return blueprint;
+    const blueprint: unknown = await response.json().catch(() => null);
+    if (!blueprint || typeof blueprint !== 'object' || !Array.isArray((blueprint as Blueprint).steps)) {
+      throw new HttpError(503, "The site type's Playground blueprint can't be read right now. Try again in a minute.");
+    }
+    cache.set(name, { at: Date.now(), blueprint: blueprint as Blueprint });
+    return blueprint as Blueprint;
   };
 }
 

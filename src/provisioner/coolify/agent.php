@@ -416,6 +416,59 @@ function export_notes(array $groups): array
     return array_slice($lines, 0, 20);
 }
 
+/** Whether the store's database is Dolt (a store with History; compose.ts sets WAAS_DATABASE). */
+function is_dolt(): bool
+{
+    return getenv('WAAS_DATABASE') === 'dolt';
+}
+
+/**
+ * Writes the store's database to a database.sql that loads into MariaDB or MySQL. On MariaDB `wp db export`
+ * (mariadb-dump). mariadb-dump can't read Dolt (it sends MariaDB-only settings, dolthub/dolt#12793), so a store on Dolt
+ * is written here: each table's CREATE TABLE and its rows, read a row at a time. Dolt's CREATE TABLE gives an enum or
+ * set column's default as its position, so those defaults come from information_schema instead.
+ */
+function export_db(string $file): void
+{
+    if (!is_dolt()) {
+        wp('db', 'export', $file);
+        return;
+    }
+    $db = mysqli_init();
+    $host = (string) getenv('WORDPRESS_DB_HOST');
+    if (!$db->real_connect($host, (string) getenv('WORDPRESS_DB_USER'), (string) getenv('WORDPRESS_DB_PASSWORD'), (string) getenv('WORDPRESS_DB_NAME'))) fail('database: cannot connect');
+    $db->set_charset('utf8mb4');
+    $out = fopen($file, 'wb') ?: fail("cannot write $file");
+    fwrite($out, "-- AnyPress database export from Dolt, " . gmdate('c') . "\nSET NAMES utf8mb4;\nSET FOREIGN_KEY_CHECKS=0;\n");
+    $tables = array_column($db->query("SHOW FULL TABLES WHERE Table_type = 'BASE TABLE'")->fetch_all(), 0);
+    $defaults = [];
+    foreach ($db->query("SELECT table_name, column_name, column_default FROM information_schema.columns WHERE table_schema = DATABASE() AND data_type IN ('enum', 'set') AND column_default IS NOT NULL")->fetch_all() as [$t, $c, $d]) $defaults[$t][$c] = $d;
+    foreach ($tables as $table) {
+        $create = (string) $db->query('SHOW CREATE TABLE `' . str_replace('`', '``', $table) . '`')->fetch_row()[1];
+        foreach ($defaults[$table] ?? [] as $column => $default) {
+            $create = preg_replace('/^(\s*`' . preg_quote($column, '/') . '` (?:enum|set)\(.*\).*DEFAULT )\'[^\']*\'/mi', '${1}' . "'" . $db->real_escape_string($default) . "'", $create);
+        }
+        fwrite($out, "\nDROP TABLE IF EXISTS `$table`;\n$create;\n");
+        $rows = $db->query('SELECT * FROM `' . str_replace('`', '``', $table) . '`', MYSQLI_USE_RESULT);
+        $batch = [];
+        $size = 0;
+        while ($row = $rows->fetch_row()) {
+            $values = '(' . implode(',', array_map(fn ($v) => $v === null ? 'NULL' : "'" . $db->real_escape_string((string) $v) . "'", $row)) . ')';
+            $batch[] = $values;
+            $size += strlen($values);
+            if ($size > 1024 * 1024) {
+                fwrite($out, "INSERT INTO `$table` VALUES " . implode(",\n", $batch) . ";\n");
+                [$batch, $size] = [[], 0];
+            }
+        }
+        if ($batch) fwrite($out, "INSERT INTO `$table` VALUES " . implode(",\n", $batch) . ";\n");
+        $rows->free();
+    }
+    fwrite($out, "\nSET FOREIGN_KEY_CHECKS=1;\n");
+    fclose($out);
+    $db->close();
+}
+
 /**
  * Loads a database.sql into the store's database. Not `wp db import`: it runs the file with SOURCE, and the client then
  * goes on past a statement that fails (a duplicate key, an unknown collation) and exits 0, so a restore or a move would
@@ -424,7 +477,10 @@ function export_notes(array $groups): array
  */
 function load_sql(string $sql, string $what): void
 {
-    $out = run('(printf "SET autocommit=0; SET unique_checks=0; SET foreign_key_checks=0;\\n"; cat ' . escapeshellarg($sql) . '; printf "\\nCOMMIT;\\n")'
+    // MariaDB dumps open with `/*M!999999\- enable the sandbox mode */`, which Dolt runs instead of skipping
+    // (dolthub/dolt#12793): a store on Dolt loads the file without those lines.
+    $cat = is_dolt() ? "sed '/^\\/\\*M!/d' " : 'cat ';
+    $out = run('(printf "SET autocommit=0; SET unique_checks=0; SET foreign_key_checks=0;\\n"; ' . $cat . escapeshellarg($sql) . '; printf "\\nCOMMIT;\\n")'
         . ' | wp --path=' . ROOT . ' --skip-plugins --skip-themes db query --max_allowed_packet=256M 2>&1; echo "::$?"', true);
     [$text, $code] = array_pad(explode('::', $out, 2), 2, '1');
     if (trim($code) !== '0') fail($what . ': ' . substr(trim(preg_replace('/^.*Deprecated program name.*$/m', '', $text)), -400));
@@ -2286,6 +2342,9 @@ switch ($op) {
         if ($sql) {
             wpMayFail('db', 'clean', '--yes');
             load_sql($sql, $import ? 'the database could not be imported' : 'the database could not be restored');
+            // On Dolt the restored database is one save point in the store's History, which AnyPress Client lists
+            // but doesn't offer to undo (its messages starting "Store ").
+            if (is_dolt()) wpMayFail('db', 'query', "CALL DOLT_COMMIT('-Am', 'Store restored', '--skip-empty')");
             if ($import) $result['rows'] = compare_rows(is_array($info['tables'] ?? null) ? $info['tables'] : []);
             if ($import) {
                 $result['tablePrefix'] = adopt_prefix(is_string($info['tablePrefix'] ?? null) ? $info['tablePrefix'] : null);
@@ -2398,7 +2457,7 @@ switch ($op) {
 
     case 'snapshot': {
         $tmp = tempDir();
-        wp('db', 'export', "$tmp/database.sql");
+        export_db("$tmp/database.sql");
         $zip = new ZipArchive();
         $zip->open("$tmp/snapshot.zip", ZipArchive::CREATE) === true || fail('cannot create zip');
         $zip->addFile("$tmp/database.sql", 'database.sql');
@@ -2415,7 +2474,7 @@ switch ($op) {
         // host: WordPress itself, wp-content, database.sql and README.txt. Not the store's wp-config.php (its database
         // login and the platform's settings) nor the platform's own must-use plugins and drop-ins, which only work here.
         $tmp = tempDir();
-        wp('db', 'export', "$tmp/database.sql");
+        export_db("$tmp/database.sql");
         $prefix = wpMayFail('config', 'get', 'table_prefix') ?: 'wp_';
         $home = wpMayFail('option', 'get', 'home') ?: '';
         $zip = new ZipArchive();

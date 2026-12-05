@@ -1334,6 +1334,21 @@ describe('Store compose file', () => {
     expect(plain.services.php.depends_on.redis).toBeUndefined();
   });
 
+  it('runs a store with History on Dolt, with WordPress and the agent told so, and keeps MariaDB for the rest', () => {
+    const compose = parse(renderCompose({ wordPressVersion: '7.1', phpVersion: '8.3', size: 'small', database: 'dolt' }));
+    expect(compose.services.db.image).toMatch(/^dolthub\/dolt-sql-server:\d+\.\d+\.\d+$/);
+    expect(compose.services.db.environment).toMatchObject({ DOLT_DATABASE: 'wordpress', DOLT_USER: 'wordpress', DOLT_USER_HOST: '%', DOLT_ROOT_HOST: 'localhost' });
+    expect(compose.services.db.volumes).toEqual(['dolt:/var/lib/dolt']);
+    expect(compose.volumes.dolt).toEqual({});
+    for (const service of [compose.services.php, compose.services.agent]) expect(service.environment.WAAS_DATABASE).toBe('dolt');
+    expect(compose.services.php.environment.ANYPRESS_HISTORY).toBe('true');
+
+    const plain = parse(renderCompose({ wordPressVersion: '7.1', phpVersion: '8.3', size: 'small' }));
+    expect(plain.services.db.image).toBe('mariadb:11');
+    expect(plain.services.php.environment.WAAS_DATABASE).toBeUndefined();
+    expect(plain.volumes.dolt).toBeUndefined();
+  });
+
   it('gives each size its CPUs, memory, PHP workers and quotas, and the database and agent the same', () => {
     const want = {
       small: { cpus: 1, mem: '768m', workers: 8, storage: '10', emails: '5000' },

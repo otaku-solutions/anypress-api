@@ -488,12 +488,12 @@
       ]
     },
     {
-      "name": "Dolt (Dolt check)",
+      "name": "Dolt (stores with History, Dolt check)",
       "source": "github:dolthub/dolt",
       "places": [
         {
-          "file": "templates/anypress-store/dolt-check/run.sh",
-          "match": "DOLT_VERSION=\\$\\{DOLT_VERSION:-(?<version>[^}]+)\\}"
+          "file": "src/provisioner/coolify/compose.ts",
+          "match": "dolthub/dolt-sql-server:(?<version>[0-9.]+)'"
         }
       ]
     }

@@ -75,7 +75,10 @@ Once the preview looks right, `POST /v1/template-content/use`. Template content 
 of the site type gets it. [Plugin choices](plugin-choices.md) live in a version, so when the production version was
 built with other choices, a new version is built from it with today's choices and becomes production once it is built
 (poll `GET /v1/versions?versionId=...`). Your existing stores stay on their version; send `{"moveStores": true}` to move
-them to the new one in the nightly window. With a partner key and no `productId` it does this for each storefront.
+them to the new one in the nightly window (while it is still building, `{"moveStores": false}` calls the move off). When
+production already has today's choices nothing is built and no store moves; move stores one by one if you want them on
+it. A storefront with no ready production version answers `versionId: null` and a `reason`. With a partner key and no
+`productId` it does this for each storefront.
 
 ```json
 { "storefronts": [{ "productId": "...", "versionId": "...", "building": true }] }

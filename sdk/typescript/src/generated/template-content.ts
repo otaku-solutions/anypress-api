@@ -285,7 +285,7 @@ export interface operations {
             content: {
                 "application/json": {
                     /**
-                     * @description Also move the existing stores to the new version
+                     * @description Also move the existing stores to the new version, tonight. Sent again while that version is still building, false calls the move off; left out keeps the earlier answer. When nothing new is built, no store moves
                      * @default false
                      */
                     moveStores?: boolean;

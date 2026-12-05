@@ -531,7 +531,6 @@ export function createWaasMcpServer(client: WaasClient, options: WaasMcpOptions 
   // type gets. The seller makes it by talking to their AI tool, tries it on Playground, then uses it for their stores.
 
   const SITE_TYPES = ['website', 'bookings', 'online-store', 'community', 'everything', 'back-office', 'highlevel'] as const;
-  const shared = (args: { shared?: boolean | undefined }) => (args.shared ? { shared: true } : {});
   const siteTypeOf = (args: { siteType?: (typeof SITE_TYPES)[number] | undefined }, action: string) => need(args.siteType, 'siteType', action);
   actionTool('store_template', {
     title: 'Store template', area: 'versions',
@@ -539,10 +538,9 @@ export function createWaasMcpServer(client: WaasClient, options: WaasMcpOptions 
       'Your own template: per site type, the look (styles), header, footer, menus and pages every new store of that type starts with, plus plugins added to your stores or switched off. ' +
       'Make it with save and the plugin actions, then give the user the preview link to try it, and use it for their stores only when they say so. ' +
       'Build pages from the AnyPress theme’s patterns and style slugs (site_patterns, read_reference). ' +
-      'Partner (reseller) connections work on the template shared by all their storefronts; with shared on a storefront connection too. A storefront’s own setting wins.',
+      'It is this storefront’s own; a reseller’s template shared by all its storefronts applies where the storefront has none for that site type.',
     input: {
       siteType: z.enum(SITE_TYPES).optional().describe('For get, save, remove and preview: the site type'),
-      shared: z.boolean().optional().describe('The reseller’s template for all its storefronts instead of this storefront’s own'),
       kit: z.string().optional().describe('For save: the kit the look started from, such as ridge'),
       content: z
         .object({
@@ -563,43 +561,43 @@ export function createWaasMcpServer(client: WaasClient, options: WaasMcpOptions 
       slug: z.string().optional().describe('For add_plugin, switch_off_plugin and remove_plugin: the plugin’s wordpress.org slug'),
       version: z.string().optional().describe('For add_plugin: a wordpress.org version; the newest when left out'),
       siteTypes: z.array(z.enum(SITE_TYPES)).optional().describe('For add_plugin and switch_off_plugin: the site types it applies to; all when left out'),
-      moveStores: z.boolean().optional().describe('For use: also move the existing stores to it that night. Only when the user asks; they stay as they are otherwise'),
+      moveStores: z.boolean().optional().describe('For use: also move the existing stores to the new version that night (only when the user asks; false calls an earlier ask off while it builds)'),
     },
     actions: {
       list: {
         access: 'read',
         does: 'what is saved for each site type (pages without their markup) and the plugin choices',
-        run: async (args) => ({ content: await client.templateContent.list(shared(args)), plugins: await client.pluginChoices.list(shared(args)) }),
+        run: async () => ({ content: await client.templateContent.list(), plugins: await client.pluginChoices.list() }),
       },
-      get: { access: 'read', does: 'one site type’s saved content in full', run: (args) => client.templateContent.get(siteTypeOf(args, 'get'), shared(args)) },
+      get: { access: 'read', does: 'one site type’s saved content in full', run: (args) => client.templateContent.get(siteTypeOf(args, 'get')) },
       preview: {
         access: 'read',
         does: 'a private link that opens a new store of siteType as the template makes it now, in WordPress Playground in the browser (nothing is made on the server); give it to the user to try. leftOut names premium plugins it can’t show',
-        run: (args) => client.templateContent.preview(siteTypeOf(args, 'preview'), shared(args)),
+        run: (args) => client.templateContent.preview(siteTypeOf(args, 'preview')),
       },
       find_plugins: { access: 'read', does: 'searches wordpress.org for query', run: ({ query }) => client.pluginChoices.search(need(query, 'query', 'find_plugins')) },
       progress: { access: 'read', does: 'the versions, to follow a version use is building (status, and production once it is done)', run: () => client.versions.list() },
       save: {
         access: 'write',
-        does: 'saves content (and kit) for siteType; new stores of that type get it at once',
-        run: (args) => client.templateContent.set(siteTypeOf(args, 'save'), { content: need(args.content, 'content', 'save'), ...(args.kit ? { kit: args.kit } : {}) }, shared(args)),
+        does: 'saves content (and kit) for siteType; new stores of that type get it from now on, so save what the user asked for, and say so',
+        run: (args) => client.templateContent.set(siteTypeOf(args, 'save'), { content: need(args.content, 'content', 'save'), ...(args.kit ? { kit: args.kit } : {}) }),
       },
-      remove: { access: 'write', destructive: true, does: 'removes siteType’s content; new stores get the template’s own look and pages again', run: (args) => client.templateContent.delete(siteTypeOf(args, 'remove'), shared(args)) },
+      remove: { access: 'write', destructive: true, does: 'removes siteType’s content; new stores get the template’s own look and pages again', run: (args) => client.templateContent.delete(siteTypeOf(args, 'remove')) },
       add_plugin: {
         access: 'write',
         does: 'adds the wordpress.org plugin slug (pinned to version) to stores of siteTypes',
-        run: (args) => client.pluginChoices.set(need(args.slug, 'slug', 'add_plugin'), { action: 'add', ...(args.version ? { version: args.version } : {}), ...(args.siteTypes ? { siteTypes: args.siteTypes } : {}) }, shared(args)),
+        run: (args) => client.pluginChoices.set(need(args.slug, 'slug', 'add_plugin'), { action: 'add', ...(args.version ? { version: args.version } : {}), ...(args.siteTypes ? { siteTypes: args.siteTypes } : {}) }),
       },
       switch_off_plugin: {
         access: 'write',
         does: 'switches off a plugin the template has (slug) on stores of siteTypes',
-        run: (args) => client.pluginChoices.set(need(args.slug, 'slug', 'switch_off_plugin'), { action: 'off', ...(args.siteTypes ? { siteTypes: args.siteTypes } : {}) }, shared(args)),
+        run: (args) => client.pluginChoices.set(need(args.slug, 'slug', 'switch_off_plugin'), { action: 'off', ...(args.siteTypes ? { siteTypes: args.siteTypes } : {}) }),
       },
-      remove_plugin: { access: 'write', does: 'drops the plugin choice for slug', run: (args) => client.pluginChoices.delete(need(args.slug, 'slug', 'remove_plugin'), shared(args)) },
+      remove_plugin: { access: 'write', does: 'drops the plugin choice for slug', run: (args) => client.pluginChoices.delete(need(args.slug, 'slug', 'remove_plugin')) },
       use: {
         access: 'write',
-        does: 'uses the template for the user’s stores once they have tried the preview and said so: when the plugins changed, a new version is built and becomes production when done (follow it with progress); existing stores move only with moveStores',
-        run: (args) => client.templateContent.use(args.moveStores === undefined ? {} : { moveStores: args.moveStores }, shared(args)),
+        does: 'uses the template for the user’s stores once they have tried the preview and said so: when the plugins changed, a new version is built and becomes production when done (follow it with progress); existing stores move only with moveStores, and only to a version built now. A null versionId comes with the reason nothing was built',
+        run: (args) => client.templateContent.use(args.moveStores === undefined ? {} : { moveStores: args.moveStores }),
       },
     },
   });

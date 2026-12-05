@@ -33,7 +33,7 @@ export function templateUseRoutes(deps: Deps) {
     return rows.map((r) => r.id);
   }
 
-  async function use(productId: string, moveStores: boolean): Promise<Outcome> {
+  async function use(productId: string, moveStores: boolean | undefined): Promise<Outcome> {
     const plugins = forVersion(await choices.effective(productId));
     const { rows } = await pool.query(
       'SELECT id, status, is_production, promote_moves_stores, plugin_choices FROM versions WHERE product_id = $1 AND (is_production OR promote_when_done) AND status IN ($2, $3) ORDER BY is_production DESC',
@@ -43,7 +43,10 @@ export function templateUseRoutes(deps: Deps) {
     const same = rows.find((v) => sameChoices(v.plugin_choices ?? [], plugins));
     if (same) {
       const building = !same.is_production;
-      if (building && moveStores && !same.promote_moves_stores) await pool.query('UPDATE versions SET promote_moves_stores = true WHERE id = $1', [same.id]);
+      // A version still building takes the latest answer; left out keeps what was asked before.
+      if (building && moveStores !== undefined && moveStores !== same.promote_moves_stores) {
+        await pool.query('UPDATE versions SET promote_moves_stores = $2 WHERE id = $1', [same.id, moveStores]);
+      }
       return { productId, versionId: same.id, building };
     }
     let source: Awaited<ReturnType<typeof versions.productionSource>>;
@@ -60,7 +63,7 @@ export function templateUseRoutes(deps: Deps) {
       await client.query(
         `INSERT INTO versions (id, product_id, name, domain, wordpress_version, php_version, status, plugin_choices, promote_when_done, promote_moves_stores)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, true, $9)`,
-        [id, productId, `${source.name} with your template`, domain, source.wordpress_version, source.php_version, Status.Pending, JSON.stringify(plugins), moveStores],
+        [id, productId, `${source.name} with your template`, domain, source.wordpress_version, source.php_version, Status.Pending, JSON.stringify(plugins), moveStores === true],
       );
       await client.query('INSERT INTO snapshots (product_id, version_id, name, group_name, source_snapshot_id, status) VALUES ($1, $2, $3, $4, $5, $6)', [
         productId,
@@ -85,7 +88,7 @@ export function templateUseRoutes(deps: Deps) {
     const ids = await storefronts(owner);
     if (!ids.length) throw new HttpError(404, 'This partner has no storefronts yet');
     const results: Outcome[] = [];
-    for (const productId of ids) results.push(await use(productId, raw.moveStores === true));
+    for (const productId of ids) results.push(await use(productId, raw.moveStores as boolean | undefined));
     return c.json({ storefronts: results });
   });
   return app;

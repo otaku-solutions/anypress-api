@@ -111,7 +111,7 @@ function blueprintSource(fetcher: typeof fetch) {
     const response = await fetcher(`${BLUEPRINTS}/${name}.json`, { signal: AbortSignal.timeout(10_000) }).catch(() => null);
     if (!response?.ok) throw new HttpError(503, "The site type's Playground blueprint can't be read right now. Try again in a minute.");
     const blueprint: unknown = await response.json().catch(() => null);
-    if (!blueprint || typeof blueprint !== 'object' || !Array.isArray((blueprint as Blueprint).steps)) {
+    if (!blueprint || typeof blueprint !== 'object' || !Array.isArray((blueprint as Blueprint).steps) || !(blueprint as Blueprint).steps!.every((s) => !!s && typeof s === 'object')) {
       throw new HttpError(503, "The site type's Playground blueprint can't be read right now. Try again in a minute.");
     }
     cache.set(name, { at: Date.now(), blueprint: blueprint as Blueprint });

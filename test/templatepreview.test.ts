@@ -18,6 +18,7 @@ const read: string[] = [];
 const blueprintFetch = (async (url: string) => {
   read.push(String(url));
   if (String(url).endsWith('/community.json')) return Response.json(null);
+  if (String(url).endsWith('/highlevel.json')) return Response.json({ steps: [null] });
   return String(url).endsWith('/website.json') ? Response.json(website) : new Response('Not found', { status: 404 });
 }) as typeof fetch;
 
@@ -95,6 +96,8 @@ describe('template previews', () => {
     // Or one that isn't a blueprint.
     const community = (await (await call('POST', '/v1/template-content/community/preview')).json()) as any;
     expect((await app.request(new URL(community.blueprintUrl).pathname)).status).toBe(503);
+    const highlevel = (await (await call('POST', '/v1/template-content/highlevel/preview')).json()) as any;
+    for (const _ of [1, 2]) expect((await app.request(new URL(highlevel.blueprintUrl).pathname)).status).toBe(503);
     expect((await app.request('/demos/templates/t_AAAAAAAAAAAAAAAA')).status).toBe(404);
     expect((await app.request('/demos/templates/nope')).status).toBe(404);
   });

@@ -29,6 +29,36 @@ paths:
               schema: { type: array, items: { $ref: '#/components/schemas/TemplateContentSummary' } }
         '400': { $ref: '#/components/responses/TemplateContentBadRequest' }
         '403': { $ref: '#/components/responses/TemplateContentForbidden' }
+  /v1/template-content/use:
+    parameters:
+      - { name: shared, in: query, description: Partner keys with a productId; use the reseller's template for all its storefronts, schema: { type: boolean } }
+    post:
+      operationId: useTemplateContent
+      summary: Use the template for the storefront's stores
+      description: >-
+        After trying the template on its Playground link. Template content needs nothing built: every new store of the
+        site type gets it once it is built. When the production version was built with other plugin choices, a new
+        version is built from it with today's choices and becomes production once it is built. Existing stores stay on
+        their version unless moveStores is true; then they move in the nightly window. A partner key without a
+        productId does this for each of its storefronts.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                moveStores: { type: boolean, default: false, description: Also move the existing stores to the new version, tonight }
+      responses:
+        '200':
+          description: What each storefront does
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TemplateUse' }
+        '400': { $ref: '#/components/responses/TemplateContentBadRequest' }
+        '403': { $ref: '#/components/responses/TemplateContentForbidden' }
+        '404': { $ref: '#/components/responses/TemplateContentNotFound' }
   /v1/template-content/{siteType}:
     parameters:
       - { name: siteType, in: path, required: true, schema: { $ref: '#/components/schemas/SiteType' } }
@@ -205,3 +235,17 @@ components:
         url: { type: string, format: uri, description: Opens the template in WordPress Playground }
         blueprintUrl: { type: string, format: uri, description: The Playground blueprint the link opens, made from what is saved each time it is read }
         leftOut: { type: array, items: { type: string }, description: Slugs of the premium plugins (uploads) the preview leaves out }
+    TemplateUse:
+      type: object
+      required: [storefronts]
+      properties:
+        storefronts:
+          type: array
+          items:
+            type: object
+            required: [productId, versionId, building]
+            properties:
+              productId: { type: string, format: uuid }
+              versionId: { type: string, format: uuid, nullable: true, description: The version that has the template's plugin choices; poll GET /v1/versions until it is Done }
+              building: { type: boolean, description: True while that version builds; it becomes production once built }
+              reason: { type: string, description: Why nothing could be built, when versionId is null }

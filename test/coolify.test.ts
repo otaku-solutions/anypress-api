@@ -54,6 +54,8 @@ class FakeCloud {
   execsDuringRestart = 0;
   private seq = 0;
 
+  /** Answers 500 to a PATCH that saves a description. */
+  failDescription = false;
   fetch: typeof fetch = async (input, init) => {
     const url = new URL(String(input));
     const method = init?.method ?? 'GET';
@@ -114,6 +116,7 @@ class FakeCloud {
         });
       }
       if (rest === '' && method === 'PATCH') {
+        if (body.description && this.failDescription) return json(500, { message: 'Server Error' });
         if (body.urls) service.urls = body.urls;
         if (body.description) service.description = body.description;
         if (body.docker_compose_raw) service.compose = Buffer.from(body.docker_compose_raw, 'base64').toString();
@@ -669,7 +672,11 @@ describe('CoolifyProvisioner', () => {
     const starts = store.started;
     cloud.agentOps = [];
     await p.setHistory({ storeId: STORE_ID, on: true });
-    expect(cloud.agentOps.map((o) => o.op)).toEqual(expect.arrayContaining(['snapshot', 'restore']));
+    // Fenced from before the snapshot until the record says where the database is.
+    const ops = cloud.agentOps.map((o) => (o.op === 'history-fence' ? `fence ${o.args.on}` : o.op));
+    expect(ops.indexOf('fence true')).toBeLessThan(ops.indexOf('snapshot'));
+    expect(ops.indexOf('restore')).toBeLessThan(ops.indexOf('fence false'));
+    expect(ops.at(-1)).toBe('fence false');
     const snapshot = cloud.agentOps.find((o) => o.op === 'snapshot')!;
     expect(String(snapshot.args.url)).toMatch(/^https:\/\/s3\.test\/waas-stores\/history\/[^?]+\.zip\?/);
     expect(parse(store.compose).services.db.image).toMatch(/^dolthub\/dolt-sql-server:/);
@@ -678,10 +685,10 @@ describe('CoolifyProvisioner', () => {
     expect(store.description).toBe(`WaaS store, version ${VERSION_ID}, setup ${STORE_SETUP}, size small, history`);
     expect([...cloud.objects.keys()].filter((k) => k.startsWith('history/'))).toEqual([]);
 
-    // Again changes nothing; a move and a new setup keep it on Dolt.
+    // Again changes nothing but lifting the fence, in case a try stopped there; a move and a new setup keep it on Dolt.
     cloud.agentOps = [];
     await p.setHistory({ storeId: STORE_ID, on: true });
-    expect(cloud.agentOps).toEqual([]);
+    expect(cloud.agentOps.map((o) => [o.op, o.args.on])).toEqual([['history-fence', false]]);
     cloud.addVersion('v9');
     await p.moveStore({ storeId: STORE_ID, targetVersionId: 'v9' });
     expect(store.description).toBe(`WaaS store, version v9, setup ${STORE_SETUP}, size small, history`);
@@ -709,6 +716,40 @@ describe('CoolifyProvisioner', () => {
     await p.setHistory({ storeId: STORE_ID, on: true });
     expect(store.started).toBe(starts + 2);
     expect(store.description).toBe(`WaaS store, version ${VERSION_ID}, setup ${STORE_SETUP}, size small, history`);
+  });
+
+  it('keeps a History move fenced when its record fails to save, and the next try goes back to the old database first', async () => {
+    await p.createStore(storeInput);
+    const store = [...cloud.services.values()].find((s) => s.name === `store-${STORE_ID}`)!;
+    cloud.failDescription = true;
+    cloud.agentOps = [];
+    await expect(p.setHistory({ storeId: STORE_ID, on: true })).rejects.toThrow(/Server Error/);
+    expect(cloud.agentOps.filter((o) => o.op === 'history-fence').map((o) => o.args.on)).toEqual([true]);
+    expect(parse(store.compose).services.db.image).toMatch(/^dolthub\/dolt-sql-server:/);
+
+    cloud.failDescription = false;
+    cloud.agentOps = [];
+    await p.setHistory({ storeId: STORE_ID, on: true });
+    expect(store.description).toBe(`WaaS store, version ${VERSION_ID}, setup ${STORE_SETUP}, size small, history`);
+    expect(cloud.agentOps.at(-1)).toMatchObject({ op: 'history-fence', args: { on: false } });
+  });
+
+  it('says why a History move failed when putting the store back fails too', async () => {
+    await p.createStore(storeInput);
+    const agent = cloud.agent;
+    cloud.agent = (op, args, service) =>
+      op === 'restore' || (op === 'history-fence' && !args.on) ? { status: 'failed', message: `WAAS_ERROR ${op} broke` } : agent(op, args, service);
+    await expect(p.setHistory({ storeId: STORE_ID, on: true })).rejects.toThrow(/restore broke; putting the store back on its own database failed too: .*history-fence broke/);
+  });
+
+  it('settles a store whose History move failed for good back on the database its record names', async () => {
+    await p.createStore(storeInput);
+    const store = [...cloud.services.values()].find((s) => s.name === `store-${STORE_ID}`)!;
+    store.compose = store.compose.replace(/mariadb:11/, 'dolthub/dolt-sql-server:2.7.9');
+    cloud.agentOps = [];
+    expect(await p.settleHistory({ storeId: STORE_ID })).toBe(false);
+    expect(parse(store.compose).services.db.image).toBe('mariadb:11');
+    expect(cloud.agentOps.at(-1)).toMatchObject({ op: 'history-fence', args: { on: false } });
   });
 
   it('keeps the object cache when a store moves', async () => {

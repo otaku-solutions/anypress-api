@@ -431,25 +431,29 @@ function is_dolt(): bool
 function export_db(string $file): void
 {
     if (!is_dolt()) {
-        wp('db', 'export', $file);
+        // One consistent view of every table while the store keeps running (InnoDB), not each table as of its own moment.
+        wp('db', 'export', $file, '--single-transaction');
         return;
     }
     $db = mysqli_init();
     $host = (string) getenv('WORDPRESS_DB_HOST');
     if (!$db->real_connect($host, (string) getenv('WORDPRESS_DB_USER'), (string) getenv('WORDPRESS_DB_PASSWORD'), (string) getenv('WORDPRESS_DB_NAME'))) fail('database: cannot connect');
     $db->set_charset('utf8mb4');
+    // Every table as of one moment: a write that commits during the export is in none of them, not in some.
+    $db->query('START TRANSACTION WITH CONSISTENT SNAPSHOT') || fail('database: ' . $db->error);
     $out = fopen($file, 'wb') ?: fail("cannot write $file");
     fwrite($out, "-- AnyPress database export from Dolt, " . gmdate('c') . "\nSET NAMES utf8mb4;\nSET FOREIGN_KEY_CHECKS=0;\n");
     $tables = array_column($db->query("SHOW FULL TABLES WHERE Table_type = 'BASE TABLE'")->fetch_all(), 0);
     $defaults = [];
     foreach ($db->query("SELECT table_name, column_name, column_default FROM information_schema.columns WHERE table_schema = DATABASE() AND data_type IN ('enum', 'set') AND column_default IS NOT NULL")->fetch_all() as [$t, $c, $d]) $defaults[$t][$c] = $d;
     foreach ($tables as $table) {
-        $create = (string) $db->query('SHOW CREATE TABLE `' . str_replace('`', '``', $table) . '`')->fetch_row()[1];
+        $name = '`' . str_replace('`', '``', $table) . '`';
+        $create = (string) $db->query("SHOW CREATE TABLE $name")->fetch_row()[1];
         foreach ($defaults[$table] ?? [] as $column => $default) {
             $create = preg_replace('/^(\s*`' . preg_quote($column, '/') . '` (?:enum|set)\(.*\).*DEFAULT )\'[^\']*\'/mi', '${1}' . "'" . $db->real_escape_string($default) . "'", $create);
         }
-        fwrite($out, "\nDROP TABLE IF EXISTS `$table`;\n$create;\n");
-        $rows = $db->query('SELECT * FROM `' . str_replace('`', '``', $table) . '`', MYSQLI_USE_RESULT);
+        fwrite($out, "\nDROP TABLE IF EXISTS $name;\n$create;\n");
+        $rows = $db->query("SELECT * FROM $name", MYSQLI_USE_RESULT);
         $batch = [];
         $size = 0;
         while ($row = $rows->fetch_row()) {
@@ -457,15 +461,16 @@ function export_db(string $file): void
             $batch[] = $values;
             $size += strlen($values);
             if ($size > 1024 * 1024) {
-                fwrite($out, "INSERT INTO `$table` VALUES " . implode(",\n", $batch) . ";\n");
+                fwrite($out, "INSERT INTO $name VALUES " . implode(",\n", $batch) . ";\n");
                 [$batch, $size] = [[], 0];
             }
         }
-        if ($batch) fwrite($out, "INSERT INTO `$table` VALUES " . implode(",\n", $batch) . ";\n");
+        if ($batch) fwrite($out, "INSERT INTO $name VALUES " . implode(",\n", $batch) . ";\n");
         $rows->free();
     }
     fwrite($out, "\nSET FOREIGN_KEY_CHECKS=1;\n");
     fclose($out);
+    $db->query('COMMIT');
     $db->close();
 }
 
@@ -2328,6 +2333,17 @@ switch ($op) {
         $cron = file_exists(CRON_FLAG);
         $hold = $import || !empty($args['hold']) || file_exists(HOLD_FLAG);
         $page = is_file(PAGE) ? file_get_contents(PAGE) : null;
+        $wasHeld = file_exists(HOLD_FLAG);
+        // A restore that fails part-way leaves the store's flags as they were (the files below go with wp-content):
+        // its cron, its suspension and its page, and a held store held.
+        $restored = false;
+        register_shutdown_function(function () use (&$restored, $suspended, $cron, $wasHeld, $page) {
+            if ($restored) return;
+            if ($suspended) @touch(FLAG);
+            if ($wasHeld) @touch(HOLD_FLAG);
+            elseif ($cron) @touch(CRON_FLAG);
+            if ($page !== null && !is_file(PAGE)) @file_put_contents(PAGE, $page);
+        });
         $result = $fetched ? ['source' => $info] : [];
         if ($content) {
             run('rm -rf ' . CONTENT . '/* ' . CONTENT . '/.[!.]*', true);
@@ -2344,7 +2360,7 @@ switch ($op) {
             load_sql($sql, $import ? 'the database could not be imported' : 'the database could not be restored');
             // On Dolt the restored database is one save point in the store's History, which AnyPress Client lists
             // but doesn't offer to undo (its messages starting "Store ").
-            if (is_dolt()) wpMayFail('db', 'query', "CALL DOLT_COMMIT('-Am', 'Store restored', '--skip-empty')");
+            if (is_dolt()) wp('db', 'query', "CALL DOLT_COMMIT('-Am', 'Store restored', '--skip-empty')");
             if ($import) $result['rows'] = compare_rows(is_array($info['tables'] ?? null) ? $info['tables'] : []);
             if ($import) {
                 $result['tablePrefix'] = adopt_prefix(is_string($info['tablePrefix'] ?? null) ? $info['tablePrefix'] : null);
@@ -2377,6 +2393,7 @@ switch ($op) {
         install_guard();
         // The copy is in the store: Reprint's files, progress and key go.
         if ($fetched) run('rm -rf ' . escapeshellarg($fetched['base']), true);
+        $restored = true;
         done(['database' => $sql !== null, 'content' => $content !== null, 'held' => $hold] + $result);
     }
 
@@ -2453,6 +2470,30 @@ switch ($op) {
         $ok = $loaded && $fatal === null && $pages['home'] >= 200 && $pages['home'] < 500 && $pages['login'] >= 200 && $pages['login'] < 500;
         // What's on the site (site_inventory): for the report after the move, not part of whether it is ok.
         done(['ok' => $ok, 'home' => $pages['home'], 'login' => $pages['login'], 'loaded' => $loaded, 'fatal' => $fatal, 'inventory' => site_inventory($home)]);
+    }
+
+    case 'history-fence': {
+        // While a store's database moves to Dolt or back (setHistory), nothing may change it after the snapshot:
+        // WordPress answers every page, wp-admin and REST call with "Briefly unavailable" (its .maintenance file;
+        // WP-CLI still runs), and cron waits (its flag is off; this operation holds WP_LOCK, so a run in progress has
+        // finished). `on` false lifts it and starts cron again if it ran before. WordPress ignores a .maintenance
+        // file ten minutes after its time, which is set 20 minutes ahead: a move that stops without lifting it
+        // leaves the site unavailable for half an hour at most.
+        $marker = ROOT . '/.waas-moving';
+        $maintenance = ROOT . '/.maintenance';
+        if (!empty($args['on'])) {
+            if (!is_file($marker)) file_put_contents($marker, json_encode(['cron' => file_exists(CRON_FLAG)])) || fail('cannot write the move marker');
+            file_put_contents($maintenance, '<?php $upgrading = ' . (time() + 1200) . ";\n") || fail('cannot write .maintenance');
+            @unlink(CRON_FLAG);
+            // Pages already being served when the file appeared finish.
+            sleep(max(0, min(30, (int) ($args['drain'] ?? 5))));
+            done(['fenced' => true]);
+        }
+        $state = is_file($marker) ? json_decode((string) file_get_contents($marker), true) : null;
+        @unlink($maintenance);
+        if (is_array($state) && !empty($state['cron']) && !file_exists(HOLD_FLAG)) touch(CRON_FLAG) || fail('cannot write the cron flag');
+        @unlink($marker);
+        done(['fenced' => false]);
     }
 
     case 'snapshot': {

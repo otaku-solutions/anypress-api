@@ -141,7 +141,7 @@ export async function startBoss(databaseUrl: string, { retryDelaySeconds = 10 } 
 /** Jobs that leave a store Done when they finish (or Removing, for a delete). */
 const STATUS_JOBS = new Set<JobData['type']>([
   'tenant.create', 'tenant.update', 'tenant.move', 'tenant.domains', 'tenant.delete', 'tenant.suspend', 'tenant.resume',
-  'tenant.go-live', 'tenant.restore', 'tenant.rollback',
+  'tenant.go-live', 'tenant.restore', 'tenant.rollback', 'tenant.history',
 ]);
 
 /**

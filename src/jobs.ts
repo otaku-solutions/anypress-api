@@ -69,9 +69,13 @@ async function sendHistory(pool: Pool, provisioner: Provisioner, tenantId: strin
   return !!rows[0];
 }
 
-/** setHistory puts a store whose move failed back on the database it had, so it runs as before: say so, and that it failed. */
-async function historyFailed(pool: Pool, tenantId: string, asked: boolean): Promise<void> {
-  await pool.query('UPDATE tenants SET history = $2 WHERE id = $1 AND history = $3', [tenantId, !asked, asked]);
+/**
+ * A History move that failed for good: the store on the database its record names, running again, and the tenant
+ * saying which one that is (the old one, unless the move got as far as recording the new) and that it failed.
+ */
+async function historyFailed(pool: Pool, provisioner: Provisioner, tenantId: string, asked: boolean): Promise<void> {
+  const runs = await provisioner.settleHistory({ storeId: tenantId }).catch(() => !asked);
+  await pool.query('UPDATE tenants SET history = $2 WHERE id = $1', [tenantId, runs]);
   await pool.query('UPDATE tenants SET status = $2, date_changed = now() WHERE id = $1 AND status = $3', [tenantId, Status.Failed, Status.Pending]);
 }
 
@@ -403,7 +407,7 @@ export function createJobHandlers(
           await setTenantStatus(data.tenantId, Status.Failed, Status.Pending);
           return;
         case 'tenant.history':
-          await historyFailed(pool, data.tenantId, data.history);
+          await historyFailed(pool, provisioner, data.tenantId, data.history);
           return;
         case 'storefront.crm-prospects':
         case 'storefront.crm-prospects-host':

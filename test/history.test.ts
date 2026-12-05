@@ -66,6 +66,24 @@ describe('History', () => {
     expect((await getTenant(tenant.externalId)).history).toBeUndefined();
   });
 
+  it('keeps a store with History a website store: its site type changes only once History is off', async () => {
+    const tenant = await newTenant('Steady Studio', 'website');
+    expect((await setHistory(`tenantId=${tenant.id}`, { history: true })).status).toBe(200);
+    await waitFor(async () => (await getTenant(tenant.externalId)).statusCode === Status.Done);
+    const retype = (value: string) => t.call('PUT', `/v1/tenants?tenantId=${tenant.id}`, { body: { phpConstants: { ANYPRESS_TENANT_ROLES: { value, isPrivate: false } } } });
+    const refused = await retype('online-store');
+    expect(refused.status).toBe(400);
+    expect(await refused.text()).toMatch(/turn History off/);
+    expect((await getTenant(tenant.externalId)).statusCode).toBe(Status.Done);
+    // Other changes go ahead.
+    expect((await t.call('PUT', `/v1/tenants?tenantId=${tenant.id}`, { body: { wpOptions: { blogname: 'Steady' } } })).status).toBe(200);
+    await waitFor(async () => (await getTenant(tenant.externalId)).statusCode === Status.Done);
+
+    expect((await setHistory(`tenantId=${tenant.id}`, { history: false })).status).toBe(200);
+    await waitFor(async () => (await getTenant(tenant.externalId)).statusCode === Status.Done);
+    expect((await retype('online-store')).status).toBe(200);
+  });
+
   it('is for website stores only, and refuses a busy store and bad bodies', async () => {
     const shop = await newTenant('Gadget Shop', 'online-store');
     const res = await setHistory(`tenantId=${shop.id}`, { history: true });

@@ -109,11 +109,19 @@ jobs:
           for run in $(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$sha&status=action_required" -q '.workflow_runs[].id'); do
             gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$run/approve" >/dev/null
           done
+          # A workflow that skips itself for the bot's pull request (PR standards, Dependabot auto-merge) ends as
+          # skipped, which `gh run watch --exit-status` counts as a failure. GitHub counts skipped and neutral as passing
+          # for required checks, so only another conclusion fails the pin update.
           for run in $(gh run list --branch "$BRANCH" --event pull_request --commit "$sha" --json databaseId -q '.[].databaseId'); do
-            if ! gh run watch "$run" --exit-status --interval 30 >/dev/null; then
-              echo "::error::A pull request check failed on the pin update: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"
-              exit 1
-            fi
+            gh run watch "$run" --interval 30 >/dev/null || true
+            conclusion=$(gh run view "$run" --json conclusion -q .conclusion)
+            case "$conclusion" in
+              success|skipped|neutral) ;;
+              *)
+                echo "::error::A pull request check ended as '$conclusion' on the pin update: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"
+                exit 1
+                ;;
+            esac
           done
           if [ "$MERGE" = true ]; then
             changed=$(git show --name-only --format= HEAD)

@@ -91,6 +91,8 @@ it. A storefront with no ready production version answers `versionId: null` and 
 
 A reseller's content applies to all its storefronts. A partner key without a `productId`, or with
 `?productId=…&shared=true`, works on it; with a `productId`, on that storefront's own. When both have content for the
-same site type, the storefront's wins; `shared` in the answer says which one a storefront gets.
+same site type, the storefront's wins once it is used; until then its stores keep getting the reseller's. `shared` in
+the answer says which one a storefront gets. Using the reseller's template (a partner key without a `productId`) makes
+its content what all its storefronts' new stores get.
 
 The calls are described in [`openapi/template-content.yaml`](../openapi/template-content.yaml).

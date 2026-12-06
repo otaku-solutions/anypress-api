@@ -4,6 +4,7 @@ import { parse } from 'yaml';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.ts';
 import { createApiKey } from '../src/keys.ts';
+import { templateContentService } from '../src/templatecontent.ts';
 import { createAjv } from '../src/openapi.ts';
 import { basic, setup, type TestContext } from './helpers.ts';
 
@@ -114,5 +115,21 @@ describe('template content', () => {
 
     // Another storefront's key sees none of the reseller's.
     expect(((await (await call('GET', '/v1/template-content')).json()) as any[]).some((c) => c.shared)).toBe(false);
+
+    // What the storefront's new stores get: nothing until the template is used.
+    const live = async () => (await templateContentService(t.deps).effective(productId, { live: true })).map((c) => [c.siteType, c.shared, c.content.pages[0].slug]);
+    expect(await live()).toEqual([]);
+    // Used for all the reseller's storefronts: its content reaches them, and the storefront's own website draft waits
+    // for its own use, so until then its stores get the reseller's.
+    expect((await call('POST', '/v1/template-content/use', {}, auth)).status).toBe(200);
+    expect(await live()).toEqual([
+      ['bookings', true, 'home'],
+      ['website', true, 'home'],
+    ]);
+    expect((await call('POST', `/v1/template-content/use?productId=${productId}`, {}, auth)).status).toBe(200);
+    expect(await live()).toEqual([
+      ['bookings', true, 'home'],
+      ['website', false, 'own'],
+    ]);
   });
 });

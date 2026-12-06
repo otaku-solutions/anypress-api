@@ -161,7 +161,14 @@ describe('demo drafts', () => {
       await waitFor(async () => ((await (await t.call('GET', `/v1/tenants?tenantId=${created.body.id}`)).json()) as { statusCode: number }[])[0]?.statusCode === Status.Done);
       return calls.filter((c) => c.storeId === created.body.id).map((c) => `${c.request.method} ${c.request.path}`);
     };
+    // Saved content is a draft until the template is used.
+    expect(await asked('draft-store')).toEqual([]);
+    expect((await t.call('POST', '/v1/template-content/use', { body: {} })).status).toBe(200);
     expect(await asked('template-store')).toEqual(['PUT /parts/footer', 'GET /pages', 'PUT /pages/11']);
+    // A later change waits for the next use; stores keep getting what was used.
+    const changed = { pages: templateContent.pages };
+    expect(((await (await t.call('PUT', '/v1/template-content/website', { body: { content: changed } })).json()) as { inUse: boolean }).inUse).toBe(false);
+    expect(await asked('used-store')).toEqual(['PUT /parts/footer', 'GET /pages', 'PUT /pages/11']);
     // Another site type has none; a demo draft wins over it.
     expect(await asked('bookings-store', { phpConstants: { ANYPRESS_TENANT_ROLES: { value: 'bookings', isPrivate: false } } })).toEqual([]);
     const saved = await save({ siteType: 'website', content: content({ menus: [], business: undefined, styles: undefined, header: undefined }) });

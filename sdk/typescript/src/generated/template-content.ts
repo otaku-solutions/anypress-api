@@ -38,7 +38,7 @@ export interface paths {
         put?: never;
         /**
          * Use the template for the storefront's stores
-         * @description After trying the template on its Playground link. Template content needs nothing built: every new store of the site type gets it once it is built. When the production version was built with other plugin choices, a new version is built from it with today's choices and becomes production once it is built. Existing stores stay on their version unless moveStores is true; then they move in the nightly window. A partner key without a productId does this for each of its storefronts.
+         * @description After trying the template on its Playground link. Template content needs nothing built: what is saved becomes what every new store of the site type gets (until then it is a draft only the preview shows). When the production version was built with other plugin choices, a new version is built from it with today's choices and becomes production once it is built. Existing stores stay on their version unless moveStores is true; then they move in the nightly window. A partner key without a productId does this for each of its storefronts.
          */
         post: operations["useTemplateContent"];
         delete?: never;
@@ -66,7 +66,7 @@ export interface paths {
         get: operations["getTemplateContent"];
         /**
          * Save one site type's template content
-         * @description Replaces this site type's content. Every page needs its own slug; a page with the slug of one the template already has replaces it, any other is added.
+         * @description Replaces this site type's content. Every page needs its own slug; a page with the slug of one the template already has replaces it, any other is added. Saved content is a draft: the preview shows it, and new stores get it once the template is used (POST /v1/template-content/use); until then they get what was last used.
          */
         put: operations["setTemplateContent"];
         post?: never;
@@ -158,6 +158,8 @@ export interface components {
             content: components["schemas"]["Content"];
             /** @description The reseller's content */
             shared: boolean;
+            /** @description Whether new stores get this content: it was used (POST /v1/template-content/use) after its last change. Until then it is a draft the preview shows */
+            inUse: boolean;
             /** Format: date-time */
             dateChanged: string;
         };
@@ -176,6 +178,7 @@ export interface components {
             /** @description Menu titles */
             menus: string[];
             shared: boolean;
+            inUse: boolean;
             /** Format: date-time */
             dateChanged: string;
         };
@@ -195,6 +198,8 @@ export interface components {
             leftOut: string[];
         };
         TemplateUse: {
+            /** @description The site types whose saved content new stores get from now on */
+            contentInUse: components["schemas"]["SiteType"][];
             storefronts: {
                 /** Format: uuid */
                 productId: string;

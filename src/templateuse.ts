@@ -5,6 +5,7 @@ import { withTransaction } from './db.ts';
 import { badRequest, HttpError } from './errors.ts';
 import { readJson } from './http.ts';
 import { choiceOwner, forVersion, pluginChoiceService, sameChoices, type ChoiceOwner } from './pluginchoices.ts';
+import { templateContentService } from './templatecontent.ts';
 import { enqueue } from './queue.ts';
 import { versionService } from './routes/versions.ts';
 import { Status } from './status.ts';
@@ -12,8 +13,8 @@ import { dnsSafeLabel } from './tenants.ts';
 
 /**
  * "Use it for my stores" (docs/template-content.md): after the seller has tried the template on its Playground link
- * (src/templatepreview.ts), the storefront takes it up. Template content needs nothing built: every new store of the
- * site type gets it once it is built. Plugin choices live in a version, so when the production version was built with
+ * (src/templatepreview.ts), the storefront takes it up. Template content needs nothing built: what is saved becomes what
+ * every new store of the site type gets (until now it was a draft only the preview showed). Plugin choices live in a version, so when the production version was built with
  * other choices, a new version is built from it with today's choices and becomes production once it is built. The
  * storefront's existing stores stay on their version unless `moveStores` is true, then they move in the nightly window.
  * A reseller's call does this for each of its storefronts.
@@ -25,6 +26,7 @@ export function templateUseRoutes(deps: Deps) {
   const { pool, boss, config } = deps;
   const choices = pluginChoiceService(deps);
   const versions = versionService(deps);
+  const content = templateContentService(deps);
   const app = new Hono<AppEnv>();
 
   async function storefronts(owner: ChoiceOwner): Promise<string[]> {
@@ -87,9 +89,11 @@ export function templateUseRoutes(deps: Deps) {
     const owner = choiceOwner(c);
     const ids = await storefronts(owner);
     if (!ids.length) throw new HttpError(404, 'This partner has no storefronts yet');
+    // The saved content is a draft until now: from here on new stores of each site type get it.
+    const contentInUse = await content.use(owner);
     const results: Outcome[] = [];
     for (const productId of ids) results.push(await use(productId, raw.moveStores as boolean | undefined));
-    return c.json({ storefronts: results });
+    return c.json({ contentInUse, storefronts: results });
   });
   return app;
 }

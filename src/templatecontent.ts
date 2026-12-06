@@ -40,8 +40,15 @@ function toContent(row: any, shared: boolean) {
     kit: row.kit as string | null,
     content: row.content,
     shared,
+    // Whether new stores get what is saved now: it was used after its last change.
+    inUse: row.date_used !== null && row.date_used >= row.date_changed,
     dateChanged: row.date_changed.toISOString(),
   };
+}
+
+/** What new stores get: the content as it was last used, or nothing before the first use. */
+function toLive(row: any, shared: boolean) {
+  return row.live_content === null ? null : { ...toContent(row, shared), kit: row.live_kit as string | null, content: row.live_content };
 }
 
 type TemplateContent = ReturnType<typeof toContent>;
@@ -55,13 +62,28 @@ export function templateContentService({ pool }: Pick<Deps, 'pool'>) {
     return (await pool.query(`SELECT * FROM template_content WHERE ${where} ORDER BY site_type`, [id])).rows;
   }
 
-  /** A storefront's content with its reseller's under it (its own win per site type), or a reseller's own. */
-  async function effective(owner: ChoiceOwner): Promise<TemplateContent[]> {
-    if (typeof owner !== 'string') return (await rows(owner)).map((r) => toContent(r, true));
+  /**
+   * A storefront's content with its reseller's under it (its own win per site type), or a reseller's own: as saved
+   * (what the preview shows), or with `live` as last used (what new stores get).
+   */
+  async function effective(owner: ChoiceOwner, { live = false } = {}): Promise<TemplateContent[]> {
+    const read = (r: any, shared: boolean) => (live ? toLive(r, shared) : toContent(r, shared));
+    const of = async (o: ChoiceOwner, shared: boolean) => (await rows(o)).map((r) => read(r, shared)).filter((c): c is TemplateContent => c !== null);
+    if (typeof owner !== 'string') return of(owner, true);
     const reseller = (await pool.query('SELECT reseller_id FROM products WHERE id = $1', [owner])).rows[0]?.reseller_id;
-    const own = (await rows(owner)).map((r) => toContent(r, false));
-    const shared = reseller ? (await rows({ resellerId: reseller })).map((r) => toContent(r, true)) : [];
+    const own = await of(owner, false);
+    const shared = reseller ? await of({ resellerId: reseller }, true) : [];
     return [...own, ...shared.filter((s) => !own.some((o) => o.siteType === s.siteType))].sort((a, b) => a.siteType.localeCompare(b.siteType));
+  }
+
+  /** Makes what is saved the content new stores get (POST /v1/template-content/use). Answers the site types now in use. */
+  async function use(owner: ChoiceOwner): Promise<string[]> {
+    const [where, id] = ownerWhere(owner);
+    const { rows: used } = await pool.query<{ site_type: string }>(
+      `UPDATE template_content SET live_content = content, live_kit = kit, date_used = now() WHERE ${where} RETURNING site_type`,
+      [id],
+    );
+    return used.map((r) => r.site_type).sort();
   }
 
   /** What list answers: each site type without its pages' markup, which can be large. */
@@ -105,7 +127,7 @@ export function templateContentService({ pool }: Pick<Deps, 'pool'>) {
     return { siteType };
   }
 
-  return { effective, list, get, set, remove };
+  return { effective, list, get, set, remove, use };
 }
 
 /**
@@ -116,7 +138,7 @@ export function templateContentService({ pool }: Pick<Deps, 'pool'>) {
  */
 export async function applyTemplateContent(pool: Pool, tenantId: string, productId: string, siteTypes: string[], call: CallSite): Promise<boolean> {
   if (siteTypes.length !== 1) return false;
-  const found = (await templateContentService({ pool }).effective(productId)).find((c) => c.siteType === siteTypes[0]);
+  const found = (await templateContentService({ pool }).effective(productId, { live: true })).find((c) => c.siteType === siteTypes[0]);
   if (!found) return false;
   try {
     await putContent(call, found.content as DemoContent);

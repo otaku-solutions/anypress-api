@@ -13,7 +13,7 @@ Plugins are listed in the order AnyPress shows them everywhere.
 | Plugin | Slug | Version |
 |---|---|---|
 | FluentAuth | `fluent-security` | 3.2.0 |
-| FluentSMTP | `fluent-smtp` | 2.4.5 |
+| FluentSMTP | `fluent-smtp` | 2.5.0 |
 | FluentCRM | `fluent-crm` | 3.3.5 |
 | Fluent Forms | `fluentform` | 6.2.18 |
 | FluentBooking | `fluent-booking` | 2.6.0 |

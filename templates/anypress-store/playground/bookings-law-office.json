@@ -47,7 +47,7 @@
 			"step": "installPlugin",
 			"pluginData": {
 				"resource": "url",
-				"url": "https://downloads.wordpress.org/plugin/fluent-smtp.2.4.5.zip",
+				"url": "https://downloads.wordpress.org/plugin/fluent-smtp.2.5.0.zip",
 				"caption": "Installing fluent-smtp"
 			},
 			"options": {

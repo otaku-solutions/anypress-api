@@ -42,7 +42,7 @@ wp-fusion-lite 3.48.3 2fe6655ab3f8718628495d1c84fd93f8fcc3484397dba98be9ddca96c2
 OFF_PLUGINS="
 mcp-adapter 0.7.2 0c1fe70c25006a75cb91c1f23cb3abc8cbdced1dfa8b2c665c1919b98e2ac4e4
 leadconnector 4.0.7 03854dce113adde9f792a0b2bd397eb139902c16d08328bcd9c57d6c96a41dbc
-polylang 3.9.2 90d695711f642efd942d9b7ce25698827b7332a7b26222dfd21719c300e5f9cb
+polylang 3.9.3 7174182164b6a1cbedf19f961af733c11342b252c5d9de82b19245c92e8554f6
 redis-cache 3.0.2 89dc9553b5014d2f752b8cc6d945a5117974eb92225f6cfe15618b7f275ec31f
 "
 # Plugins that aren't on wordpress.org: slug version sha256, zipped in plugins/<slug>-<version>.zip (GPL, from the vendor).

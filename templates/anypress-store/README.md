@@ -71,7 +71,7 @@ Your plan → AI apps (MCP) shows the address. It is pinned in [`build.sh`](buil
 `roles.json`. FluentHub carries its own copy of the MCP Adapter; `mu-plugins/anypress-store.php` keeps that copy off
 (`FLUENT_TOOLKIT_DISABLE_BUNDLED_MCP_ADAPTER`), so the standalone plugin is the only one and a new store doesn't load both.
 
-And [Polylang](https://wordpress.org/plugins/polylang/) 3.9.2 (`polylang`), installed off. It is on only while the site's
+And [Polylang](https://wordpress.org/plugins/polylang/) 3.9.3 (`polylang`), installed off. It is on only while the site's
 owner has **Languages** on (Dashboard → Your plan → Languages, the AnyPress dashboard, or the connector's `site_languages`):
 AnyPress Client then sets it up once with the site's own language as the default, addresses like `/es/` for the others,
 WordPress's translation files and a language switcher in the menus. It is pinned in [`build.sh`](build.sh)

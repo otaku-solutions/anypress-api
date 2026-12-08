@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.ts';
 import { createApiKey } from '../src/keys.ts';
 import { createAjv } from '../src/openapi.ts';
-import { basic, setup, type TestContext } from './helpers.ts';
+import { basic, setup, TEST_ADMIN_TOKEN, type TestContext } from './helpers.ts';
 
 const spec: any = parse(readFileSync(new URL('../openapi/template-content.yaml', import.meta.url), 'utf8'));
 const ajv = createAjv();
@@ -74,6 +74,12 @@ describe('template previews', () => {
     expect(steps.filter((s) => s.step === 'installPlugin').at(-1).pluginData.url).toBe('https://downloads.wordpress.org/plugin/simple-custom-post-order.2.5.10.zip');
     expect(template(blueprint)).toEqual({ type: 'website', add: ['simple-custom-post-order'], off: ['seo-by-rank-math'], content: { ...content, pages: [{ ...content.pages[0], status: 'publish' }] } });
     expect(steps.at(-1).code).toContain('AnyPressClient\\Api\\SiteController');
+
+    // The dashboard's admin routes answer the same link and list.
+    const admin = `Bearer ${TEST_ADMIN_TOKEN}`;
+    expect(((await (await call('POST', `/admin/products/${t.productId}/template-content/website/preview`, undefined, admin)).json()) as any).url).toBe(preview.url);
+    const listed = (await (await call('GET', `/admin/products/${t.productId}/template-content`, undefined, admin)).json()) as any[];
+    expect(listed).toEqual([expect.objectContaining({ siteType: 'website', inUse: false, pages: [{ title: 'Home', slug: 'home', status: 'publish' }] })]);
 
     // Saved changes show the next time the link opens.
     await call('PUT', '/v1/template-content/website', { content: { pages: [{ title: 'About', slug: 'about' }] } });

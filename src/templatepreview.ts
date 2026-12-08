@@ -144,26 +144,34 @@ function previewBlueprint(base: Blueprint, siteType: string, content: DemoConten
 
 const ownerColumns = (owner: ChoiceOwner) => (typeof owner === 'string' ? [owner, null] : [null, owner.resellerId]);
 
+/**
+ * The private Playground link for one site type's template: made once per storefront (or reseller) and site type,
+ * with the premium plugins the preview leaves out. `base` is the API's public address.
+ */
+export async function templatePreview(deps: Deps, owner: ChoiceOwner, rawSiteType: string, base: string) {
+  const siteType = parseSiteType(rawSiteType);
+  if (!BLUEPRINT_OF[siteType]) throw badRequest(`${siteType} sites have no Playground preview`);
+  const [productId, resellerId] = ownerColumns(owner);
+  const conflict = productId ? '(product_id, site_type) WHERE product_id IS NOT NULL' : '(reseller_id, site_type) WHERE reseller_id IS NOT NULL';
+  const { rows } = await deps.pool.query<{ code: string }>(
+    `INSERT INTO template_previews (code, product_id, reseller_id, site_type) VALUES ($1, $2, $3, $4)
+     ON CONFLICT ${conflict} DO UPDATE SET site_type = EXCLUDED.site_type RETURNING code`,
+    [`t_${randomBytes(12).toString('base64url')}`, productId, resellerId, siteType],
+  );
+  const blueprintUrl = `${base}/demos/templates/${rows[0]!.code}`;
+  // What the preview leaves out: premium plugins are the seller's own uploads, which aren't public.
+  const leftOut = (await pluginChoiceService(deps).effective(owner))
+    .filter((p) => p.action === 'add' && p.source === 'upload' && applies(p.siteTypes, siteType))
+    .map((p) => p.slug);
+  return { siteType, url: `${PLAYGROUND_SITE}/?mode=seamless&blueprint-url=${encodeURIComponent(blueprintUrl)}`, blueprintUrl, leftOut };
+}
+
 /** POST /v1/template-content/:siteType/preview: the private Playground link for one site type's template. */
 export function templatePreviewRoutes(deps: Deps) {
   const app = new Hono<AppEnv>();
-  const plugins = pluginChoiceService(deps);
-  app.post('/:siteType/preview', async (c) => {
-    const owner = choiceOwner(c);
-    const siteType = parseSiteType(c.req.param('siteType'));
-    if (!BLUEPRINT_OF[siteType]) throw badRequest(`${siteType} sites have no Playground preview`);
-    const [productId, resellerId] = ownerColumns(owner);
-    const conflict = productId ? '(product_id, site_type) WHERE product_id IS NOT NULL' : '(reseller_id, site_type) WHERE reseller_id IS NOT NULL';
-    const { rows } = await deps.pool.query<{ code: string }>(
-      `INSERT INTO template_previews (code, product_id, reseller_id, site_type) VALUES ($1, $2, $3, $4)
-       ON CONFLICT ${conflict} DO UPDATE SET site_type = EXCLUDED.site_type RETURNING code`,
-      [`t_${randomBytes(12).toString('base64url')}`, productId, resellerId, siteType],
-    );
-    const blueprintUrl = `${publicBase(c, deps.config.publicUrl)}/demos/templates/${rows[0]!.code}`;
-    // What the preview leaves out: premium plugins are the seller's own uploads, which aren't public.
-    const leftOut = (await plugins.effective(owner)).filter((p) => p.action === 'add' && p.source === 'upload' && applies(p.siteTypes, siteType)).map((p) => p.slug);
-    return c.json({ siteType, url: `${PLAYGROUND_SITE}/?mode=seamless&blueprint-url=${encodeURIComponent(blueprintUrl)}`, blueprintUrl, leftOut });
-  });
+  app.post('/:siteType/preview', async (c) =>
+    c.json(await templatePreview(deps, choiceOwner(c), c.req.param('siteType'), publicBase(c, deps.config.publicUrl))),
+  );
   return app;
 }
 

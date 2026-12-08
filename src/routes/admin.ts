@@ -34,6 +34,8 @@ import { createStorefront, getStorefront, type NewStorefront } from '../storefro
 import { baseSnapshotService } from './basesnapshots.ts';
 import { askStore, reachableStore, siteLanguageRoutes } from './sitelanguages.ts';
 import { pluginChoiceService } from '../pluginchoices.ts';
+import { templateContentService } from '../templatecontent.ts';
+import { templatePreview } from '../templatepreview.ts';
 import { storeDomainConnect } from './domainconnect.ts';
 import { websiteSetup } from '../domainconnect.ts';
 import { buyDomain, listBoughtDomains, searchDomains, setAutoRenew, transferCode } from '../domainsales.ts';
@@ -1392,6 +1394,14 @@ export function adminRoutes(deps: Deps, { session = false } = {}) {
   app.delete('/products/:productId/plugin-choices/uploads/:id', async (c) => c.json(await pluginChoices.removeUpload(await product(c), c.req.param('id'))));
   app.put('/products/:productId/plugin-choices/:slug', async (c) => c.json(await pluginChoices.set(await product(c), c.req.param('slug'), await readJson(c))));
   app.delete('/products/:productId/plugin-choices/:slug', async (c) => c.json(await pluginChoices.remove(await product(c), c.req.param('slug'))));
+  // Template content (docs/template-content.md): what each site type's new stores start with, shown in the dashboard,
+  // and the private Playground link to try it. It is made and used through the API or the connector, not here.
+  app.get('/products/:productId/template-content', async (c) =>
+    c.json(await templateContentService(deps).list(await product(c)), 200, { 'Cache-Control': 'no-store' }),
+  );
+  app.post('/products/:productId/template-content/:siteType/preview', async (c) =>
+    c.json(await templatePreview(deps, await product(c), c.req.param('siteType'), publicBase(c, config.publicUrl))),
+  );
   // A reseller's shared choices, for all its storefronts (the /resellers routes are the platform admin's only).
   const reseller = async (c: Context) => {
     const resellerId = c.req.param('resellerId')!;

@@ -142,6 +142,40 @@ paths:
               schema: { $ref: '#/components/schemas/ProspectUsage' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /admin/products/{productId}/template-content:
+    parameters:
+      - $ref: '#/components/parameters/productId'
+    get:
+      operationId: adminListTemplateContent
+      summary: The storefront's template content, by site type
+      description: >-
+        As GET /v1/template-content (docs/template-content.md): its own and its reseller's, without the pages' markup,
+        with inUse saying whether new stores get it yet. The dashboard's Store Template page.
+      responses:
+        '200':
+          description: One entry per site type that has content
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '../template-content.yaml#/components/schemas/TemplateContentSummary' } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /admin/products/{productId}/template-content/{siteType}/preview:
+    parameters:
+      - $ref: '#/components/parameters/productId'
+      - { name: siteType, in: path, required: true, schema: { $ref: '../template-content.yaml#/components/schemas/SiteType' } }
+    post:
+      operationId: adminPreviewTemplateContent
+      summary: A Playground link to try one site type's template
+      description: As POST /v1/template-content/{siteType}/preview. Back-office sites have no preview.
+      responses:
+        '200':
+          description: The link
+          content:
+            application/json:
+              schema: { $ref: '../template-content.yaml#/components/schemas/TemplatePreview' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /admin/products/{productId}/prospects/crm:
     parameters:
       - $ref: '#/components/parameters/productId'

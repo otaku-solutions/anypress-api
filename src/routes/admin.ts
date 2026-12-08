@@ -735,7 +735,8 @@ export function adminRoutes(deps: Deps, { session = false } = {}) {
     return c.json({ tenantId: tenant.id, externalId: tenant.external_id, backupId: null });
   });
 
-  // History and Undo (docs/history.md), as PUT /v1/tenants/history: for any store the caller may change.
+  // History and Undo (docs/history.md), as PUT /v1/tenants/history: for any store the caller may change. The
+  // platform's own admins (no product scope) may turn it on for any store, such as one with no site type.
   app.put('/tenants/:id/history', async (c) => {
     const id = c.req.param('id');
     if (!isUuid(id)) throw notFound(`Tenant ${id} not found`);
@@ -748,7 +749,7 @@ export function adminRoutes(deps: Deps, { session = false } = {}) {
     const tenant = rows[0];
     if (!tenant) throw notFound(`Tenant ${id} not found`);
     assertChangeable(tenant);
-    await setTenantHistory(pool, boss, tenant, body.history);
+    await setTenantHistory(pool, boss, tenant, body.history, { anyStore: scopedProduct(c) === null });
     return c.json({ tenantId: tenant.id, externalId: tenant.external_id, history: body.history });
   });
 

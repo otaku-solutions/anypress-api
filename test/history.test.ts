@@ -114,4 +114,18 @@ describe('History', () => {
 
     for (const bad of [{}, { history: 'yes' }, { history: null }]) expect((await setHistory(`tenantId=${site.id}`, bad)).status).toBe(400);
   });
+
+  it("lets the platform's own admins turn History on for any store, such as one with no site type", async () => {
+    const store = await newTenant('Own Shop', '');
+    expect((await setHistory(`tenantId=${store.id}`, { history: true })).status).toBe(400);
+    const auth = `Bearer ${TEST_ADMIN_TOKEN}`;
+    const res = await t.call('PUT', `/admin/tenants/${store.id}/history`, { auth, body: { history: true } });
+    expect(res.status).toBe(200);
+    await waitFor(async () => (await getTenant(store.externalId)).statusCode === Status.Done);
+    expect(t.provisioner.stores.get(store.id)!.history).toBe(true);
+    // Sending what it has, or its (empty) site type again, still goes ahead.
+    expect((await setHistory(`tenantId=${store.id}`, { history: true })).status).toBe(200);
+    const same = await t.call('PUT', `/v1/tenants?tenantId=${store.id}`, { body: { phpConstants: { ANYPRESS_TENANT_ROLES: { value: '', isPrivate: false } }, wpOptions: { blogname: 'Own' } } });
+    expect(same.status).toBe(200);
+  });
 });

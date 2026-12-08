@@ -294,7 +294,7 @@ function triggerEvents(filters: unknown): string[] {
 /**
  * Makes the storefront a HighLevel agency's (or not). Its new sites made without a site type get the HighLevel one
  * (src/routes/tenants.ts), and turning it on gives its existing sites that have none (every plugin on) the HighLevel
- * type too, written to each site. Sites moved in keep their own code. Answers how many sites it retyped.
+ * type too, written to each site. Sites moved in keep their own code, and a site with History keeps its type. Answers how many sites it retyped.
  */
 export async function setHighLevelAgency(pool: Pool, boss: PgBoss, productId: string, on: boolean): Promise<number> {
   return withTransaction(pool, async (client) => {
@@ -303,7 +303,7 @@ export async function setHighLevelAgency(pool: Pool, boss: PgBoss, productId: st
     const { rows } = await client.query<{ id: string }>(
       `UPDATE tenants SET php_constants = php_constants || jsonb_build_object('ANYPRESS_TENANT_ROLES', jsonb_build_object('value', $2::text, 'isPrivate', false)),
          status = $3, date_changed = now()
-       WHERE product_id = $1 AND NOT own_code AND status = $4 AND NOT (php_constants ? 'ANYPRESS_TENANT_ROLES')
+       WHERE product_id = $1 AND NOT own_code AND NOT history AND status = $4 AND NOT (php_constants ? 'ANYPRESS_TENANT_ROLES')
        RETURNING id`,
       [productId, HIGHLEVEL_SITE_TYPE, Status.Pending, Status.Done],
     );

@@ -123,5 +123,9 @@ describe('History', () => {
     expect(res.status).toBe(200);
     await waitFor(async () => (await getTenant(store.externalId)).statusCode === Status.Done);
     expect(t.provisioner.stores.get(store.id)!.history).toBe(true);
+    // Sending what it has, or its (empty) site type again, still goes ahead.
+    expect((await setHistory(`tenantId=${store.id}`, { history: true })).status).toBe(200);
+    const same = await t.call('PUT', `/v1/tenants?tenantId=${store.id}`, { body: { phpConstants: { ANYPRESS_TENANT_ROLES: { value: '', isPrivate: false } }, wpOptions: { blogname: 'Own' } } });
+    expect(same.status).toBe(200);
   });
 });

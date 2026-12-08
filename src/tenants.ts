@@ -293,7 +293,11 @@ export async function keepHistoryAllowed(client: Client, tenantId: string, chang
     [tenantId],
   );
   const row = rows[0];
-  if (row?.history && !historyAllowed({ ...row, php_constants: { ...row.php_constants, ...change } })) {
+  const after = { ...row?.php_constants, ...change };
+  // Sending the site type the store already has changes nothing, so it goes ahead (a store an admin put on History
+  // may have none).
+  const same = (c: StoredPhpConstants | null | undefined) => JSON.stringify(siteTypesOf(c)) + String(!!c?.ANYPRESS_TENANT_ROLES?.isPrivate);
+  if (row?.history && same(row.php_constants) !== same(after) && !historyAllowed({ ...row, php_constants: after })) {
     throw badRequest('This store has History on, which is for website and Back Office stores only: turn History off before changing its site type');
   }
 }
@@ -312,8 +316,8 @@ export async function setTenantHistory(
       [tenant.id],
     );
     const now = rows[0] ?? tenant;
-    if (history && !anyStore && !historyAllowed(now)) throw badRequest('History is for website and Back Office stores built by AnyPress for now');
     if (now.history === history) return;
+    if (history && !anyStore && !historyAllowed(now)) throw badRequest('History is for website and Back Office stores built by AnyPress for now');
     if (now.status === Status.Pending) throw conflict(`Tenant ${tenant.external_id} is busy with another change; try again when it is done`);
     await client.query('UPDATE tenants SET history = $2, status = $3, date_changed = now() WHERE id = $1', [tenant.id, history, Status.Pending]);
     await enqueue(boss, client, { type: 'tenant.history', tenantId: tenant.id, history });

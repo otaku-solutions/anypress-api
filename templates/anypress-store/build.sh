@@ -29,7 +29,7 @@ easy-code-manager 10.58 39bfd2fe29b099147949086c42dfe715cedd4ddce3631c9ef3316547
 ninja-tables 5.5.3 5ec0d9f5b85c313364875fb268331577c4d70c56bef9b919e1f23c4e3650b11c
 ninja-charts 3.6.0 3c9121c8de74f01f3b009193bde7d52d6ab637a1847564b5efd0a6d222ad711f
 wp-social-reviews 4.5.2 4a38b9f4512cc1fe175045003dcbf2d1b384d9cdadcd27ab3a8cfa1fce88f2db
-seo-by-rank-math 1.0.283 873f3df9496b1ade5f684b866f9bb8c1eddc900838e4aed983b38d298b116088
+seo-by-rank-math 1.0.284 dc007614914c91bd929328fb654e6d4590174dceb6be25324fa599ddb88d44c1
 automatorwp 6.1.6 45ab44e052c16ecd021bc34345f30b4cd3f5cb57fcd4e6fe463cd05fa8fcbb30
 wp-fusion-lite 3.48.3 2fe6655ab3f8718628495d1c84fd93f8fcc3484397dba98be9ddca96c2fda95d
 "
@@ -43,7 +43,7 @@ OFF_PLUGINS="
 mcp-adapter 0.7.2 0c1fe70c25006a75cb91c1f23cb3abc8cbdced1dfa8b2c665c1919b98e2ac4e4
 leadconnector 4.0.7 03854dce113adde9f792a0b2bd397eb139902c16d08328bcd9c57d6c96a41dbc
 polylang 3.9.3 7174182164b6a1cbedf19f961af733c11342b252c5d9de82b19245c92e8554f6
-redis-cache 3.0.2 89dc9553b5014d2f752b8cc6d945a5117974eb92225f6cfe15618b7f275ec31f
+redis-cache 3.1.0 6483d55036582175e76002ea12ad25bd406067602b23749f534245233d79249a
 "
 # Plugins that aren't on wordpress.org: slug version sha256, zipped in plugins/<slug>-<version>.zip (GPL, from the vendor).
 # FluentToolkit (WPManageNinja's "FluentHub": one dashboard for the Fluent plugins) updates itself from the vendor afterwards.

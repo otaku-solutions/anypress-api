@@ -190,7 +190,7 @@
 			"step": "installPlugin",
 			"pluginData": {
 				"resource": "url",
-				"url": "https://downloads.wordpress.org/plugin/seo-by-rank-math.1.0.283.zip",
+				"url": "https://downloads.wordpress.org/plugin/seo-by-rank-math.1.0.284.zip",
 				"caption": "Installing seo-by-rank-math"
 			},
 			"options": {

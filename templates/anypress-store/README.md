@@ -27,7 +27,7 @@ Plugins are listed in the order AnyPress shows them everywhere.
 | Ninja Charts | `ninja-charts` | 3.6.0 |
 | WP Social Ninja | `wp-social-reviews` | 4.5.2 |
 | Rank Math SEO | `seo-by-rank-math` | 1.0.284 |
-| AutomatorWP | `automatorwp` | 6.1.6 |
+| AutomatorWP | `automatorwp` | 6.1.7 |
 | WP Fusion Lite | `wp-fusion-lite` | 3.48.3 |
 
 Plus FluentToolkit 2.1.4 (`fluent-toolkit`, shown in wp-admin as FluentHub: one dashboard for the Fluent plugins). It isn't

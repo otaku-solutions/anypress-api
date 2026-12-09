@@ -30,7 +30,7 @@ ninja-tables 5.5.3 5ec0d9f5b85c313364875fb268331577c4d70c56bef9b919e1f23c4e3650b
 ninja-charts 3.6.0 3c9121c8de74f01f3b009193bde7d52d6ab637a1847564b5efd0a6d222ad711f
 wp-social-reviews 4.5.2 4a38b9f4512cc1fe175045003dcbf2d1b384d9cdadcd27ab3a8cfa1fce88f2db
 seo-by-rank-math 1.0.284 dc007614914c91bd929328fb654e6d4590174dceb6be25324fa599ddb88d44c1
-automatorwp 6.1.6 45ab44e052c16ecd021bc34345f30b4cd3f5cb57fcd4e6fe463cd05fa8fcbb30
+automatorwp 6.1.7 00262eb3011068e1c3a4e435b53069f51ced51ee81c350075d8f032fa77e5f29
 wp-fusion-lite 3.48.3 2fe6655ab3f8718628495d1c84fd93f8fcc3484397dba98be9ddca96c2fda95d
 "
 # wordpress.org plugins installed but left off: slug version sha256. AnyPress Client turns the MCP Adapter on on every

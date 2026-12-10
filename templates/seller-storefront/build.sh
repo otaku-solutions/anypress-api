@@ -26,11 +26,11 @@ fluentform 6.2.18 d21b235ef72e20c8a914fc5255c4dcc78269a6a158d3623ed5d77e50502220
 wp-fusion-lite 3.48.3 2fe6655ab3f8718628495d1c84fd93f8fcc3484397dba98be9ddca96c2fda95d
 fluent-security 3.2.0 02df13567404a5647a68a22a0521eb10569ff97e50f62ad6756486187a28824f
 fluent-booking 2.7.0 52ac919cab164c5b8dd26672b106b779c83f1950ae4ec78dc3ef1b409c3ef2e1
-fluent-support 2.5.1 f2ab94c53f05946469e9885b9f1f50e885ec176748c17ba4f0509d9a521a462b
+fluent-support 2.5.2 5ff77305c11c99e1d83203c589de06742da63c5dbdf20fb993f7b2239a2fc2e4
 fluent-affiliate 1.8.0 662b695303754ebfaa6402c97c699002b3d4ab325c52fb5e2f9148967aeaa2ee
 easy-code-manager 10.58 39bfd2fe29b099147949086c42dfe715cedd4ddce3631c9ef33165470ed25667
 betterdocs 4.9.8 256947caa1646de435a5439bdb68a6fabf68a5797efc45cd96d68b199c4b84ce
-mcp-adapter 0.7.2 0c1fe70c25006a75cb91c1f23cb3abc8cbdced1dfa8b2c665c1919b98e2ac4e4
+mcp-adapter 0.7.3 54706fd2f73d6e2fa3eef02172f8bf699633eeb3f75aeb30bd563c9d1cc9a0f6
 "
 # Plugins that aren't on wordpress.org: slug version sha256, the zip shared with the store template
 # (../anypress-store/plugins/<slug>-<version>.zip). FluentKit puts the Fluent plugins and AnyPress in one dashboard.

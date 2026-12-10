@@ -135,7 +135,7 @@
 			"step": "installPlugin",
 			"pluginData": {
 				"resource": "url",
-				"url": "https://downloads.wordpress.org/plugin/fluent-support.2.5.1.zip",
+				"url": "https://downloads.wordpress.org/plugin/fluent-support.2.5.2.zip",
 				"caption": "Installing fluent-support"
 			},
 			"options": {
@@ -223,7 +223,7 @@
 			"step": "installPlugin",
 			"pluginData": {
 				"resource": "url",
-				"url": "https://downloads.wordpress.org/plugin/mcp-adapter.0.7.2.zip",
+				"url": "https://downloads.wordpress.org/plugin/mcp-adapter.0.7.3.zip",
 				"caption": "Installing mcp-adapter"
 			},
 			"options": {

@@ -17,9 +17,9 @@ WP_SHA256=${WP_SHA256:-cd44160a3fcce179fe170331132fcfc05e84e2f9284e2aad38df2aea6
 PLUGINS="
 fluent-security 3.2.0 02df13567404a5647a68a22a0521eb10569ff97e50f62ad6756486187a28824f
 fluent-smtp 2.5.0 42ba4c0072420fcfe5e83fc2aa25ae866b387d69a623ce72bffaaa586c7f30b8
-fluent-crm 3.3.5 0a5d84e669d842fb6e3373f8ec72f592b3d693c61812c9123500ff602ad9e54a
+fluent-crm 3.3.7 cb0c83c6af896bf9f18abd66a36cce150dc4270ac3667644ee329713cf96f403
 fluentform 6.2.18 d21b235ef72e20c8a914fc5255c4dcc78269a6a158d3623ed5d77e5050222050
-fluent-booking 2.6.0 83eb315ddb562532ca38a362abae4bc787bd83c3d549e1736739ccb525ddcc34
+fluent-booking 2.7.0 52ac919cab164c5b8dd26672b106b779c83f1950ae4ec78dc3ef1b409c3ef2e1
 fluent-cart 2.3.4 a35189ade1dd25d125518862bd4dcf36a9cf72f67297ed9adeed39cf79efca15
 fluent-community 2.17.0 ec0ecddfef792689319bd16aee9dadac423146b4326e53ac2d9d52fb50b45c1a
 fluent-player 1.5.0 02cabfe8570094552f26f56f60f56672162258bb09cfb1f3dc940b50588c2d0d
@@ -43,7 +43,7 @@ OFF_PLUGINS="
 mcp-adapter 0.7.2 0c1fe70c25006a75cb91c1f23cb3abc8cbdced1dfa8b2c665c1919b98e2ac4e4
 leadconnector 4.0.7 03854dce113adde9f792a0b2bd397eb139902c16d08328bcd9c57d6c96a41dbc
 polylang 3.9.3 7174182164b6a1cbedf19f961af733c11342b252c5d9de82b19245c92e8554f6
-redis-cache 3.1.0 6483d55036582175e76002ea12ad25bd406067602b23749f534245233d79249a
+redis-cache 3.1.1 551121b940085387596361b389c255bb1a08f3f69766f6ef6bb2decaa6d9c387
 "
 # Plugins that aren't on wordpress.org: slug version sha256, zipped in plugins/<slug>-<version>.zip (GPL, from the vendor).
 # FluentToolkit (WPManageNinja's "FluentHub": one dashboard for the Fluent plugins) updates itself from the vendor afterwards.

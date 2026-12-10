@@ -58,7 +58,7 @@
 			"step": "installPlugin",
 			"pluginData": {
 				"resource": "url",
-				"url": "https://downloads.wordpress.org/plugin/fluent-crm.3.3.5.zip",
+				"url": "https://downloads.wordpress.org/plugin/fluent-crm.3.3.7.zip",
 				"caption": "Installing fluent-crm"
 			},
 			"options": {
@@ -80,7 +80,7 @@
 			"step": "installPlugin",
 			"pluginData": {
 				"resource": "url",
-				"url": "https://downloads.wordpress.org/plugin/fluent-booking.2.6.0.zip",
+				"url": "https://downloads.wordpress.org/plugin/fluent-booking.2.7.0.zip",
 				"caption": "Installing fluent-booking"
 			},
 			"options": {

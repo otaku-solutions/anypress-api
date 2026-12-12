@@ -257,6 +257,11 @@ if (class_exists(\\FluentCommunity\\Modules\\Integrations\\Integrations::class) 
         ['enable_fluent_event' => 'yes']
     ));
 }
+// FluentHub: every Fluent plugin opens in its one workspace, as on stores (mu-plugins/anypress-store.php).
+if (is_plugin_active('fluent-toolkit/fluent-toolkit.php')) {
+    $kit = get_option('_fluent_kit_settings', []);
+    update_option('_fluent_kit_settings', array_merge(is_array($kit) ? $kit : [], ['uinified_ui' => 'yes', 'merge_admin_menus' => 'yes', 'hide_app_headers' => 'yes']));
+}
 `,
         progress: { caption: 'Finishing plugin setup' },
       },

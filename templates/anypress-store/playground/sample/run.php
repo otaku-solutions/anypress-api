@@ -217,6 +217,8 @@ $parts = [
     // demo's 'routing').
     'routing' => defined('FLUENTFORM') && defined('FLUENT_BOOKING_VERSION') && !empty($sample['routing']),
     'support' => defined('FLUENT_SUPPORT_VERSION') && !empty($sample['tickets']),
+    // The agent, mailbox and portal page, in an earlier step than the tickets (support-setup.php says why).
+    'support-setup' => defined('FLUENT_SUPPORT_VERSION') && !empty($sample['tickets']),
     'affiliates' => defined('FLUENT_AFFILIATE_VERSION') && !empty($sample['affiliates']),
     'community' => defined('FLUENT_COMMUNITY_PLUGIN_VERSION') && !empty($sample['community']),
     // After the community: its events are posted in its spaces.

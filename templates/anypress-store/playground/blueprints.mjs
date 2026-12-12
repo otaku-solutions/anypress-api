@@ -36,7 +36,7 @@ const roles = JSON.parse(readFileSync(resolve(TEMPLATE, 'roles.json'), 'utf8'));
  * adding while the visitor waits. More runs would say more but each boots WordPress again, which costs seconds.
  */
 const SAMPLE_STEPS = [
-  { parts: ['mail', 'look', 'blog', 'forms'], caption: 'Writing six months of blog posts' },
+  { parts: ['mail', 'look', 'blog', 'forms', 'support-setup'], caption: 'Writing six months of blog posts' },
   {
     parts: ['shop', 'bookings', 'routing', 'support', 'affiliates', 'community', 'events'],
     types: ['bookings', 'online-store', 'community', 'everything'],

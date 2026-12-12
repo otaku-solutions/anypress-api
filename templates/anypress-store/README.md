@@ -242,6 +242,8 @@ After the set-up, each demo becomes a sample business running for about six mont
 
 Rank Math is set up for the business and there is an example snippet. The loader says what it is adding while it works ("Taking six months of orders"). A real store never gets any of this. "Make this my site" carries only pages, styles and menus to the store, and leaves behind the sample pages and menu the visitor did not change, so the store starts from its own.
 
+**Plain sites** (`playground/plain/<site type>.json`, every type but highlevel) are the same sample business on WordPress with only the free WPManageNinja plugins the type has and WordPress's own theme: no AnyPress theme, plugins, settings or pages. The Fluent Personas skills for Claude (`otaku-solutions/fluentsuite`) open them for anyone testing the Fluent plugins.
+
 The files are made from `build.sh`, `theme.sh` and `roles.json` by `node templates/anypress-store/playground/blueprints.mjs`; CI fails when one is out of date, and the Update pins workflow remakes them when it moves a pin.
 
 ## Build and publish

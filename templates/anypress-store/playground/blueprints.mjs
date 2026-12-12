@@ -225,7 +225,15 @@ foreach (['hello-world' => 'post', 'sample-page' => 'page'] as $slug => $type) {
     if ($post) wp_delete_post($post->ID, true);
 }
 foreach (get_comments(['fields' => 'ids']) as $id) wp_delete_comment($id, true);
-if (class_exists('\\\\FluentCart\\\\App\\\\CPT\\\\Pages')) (new \\FluentCart\\App\\CPT\\Pages())->createPages();
+if (class_exists('\\\\FluentCart\\\\App\\\\CPT\\\\Pages')) {
+    (new \\FluentCart\\App\\CPT\\Pages())->createPages();
+    // FluentCart's first admin visit would blank the store name and open its setup wizard; the pages above and
+    // the sample shop do what that wizard does.
+    update_option('fluent_cart_plugin_once_activated', '1');
+    delete_option('fluent_cart_do_activation_redirect');
+}
+// FluentCRM's setup wizard: the sample business stands in for what it asks.
+if (function_exists('fluentcrm_update_option')) fluentcrm_update_option('fluentcrm_setup_wizard_ran', 'yes');
 foreach (['timezone_string' => 'UTC', 'date_format' => 'F j, Y', 'time_format' => 'H:i', 'blog_public' => 0] as $option => $value) update_option($option, $value);
 flush_rewrite_rules();
 `,

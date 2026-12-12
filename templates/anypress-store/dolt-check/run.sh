@@ -82,7 +82,7 @@ summary() { awk '{n++; if ($1 >= 500 || $1 == "000") e++; s += $2} END {printf "
 result "crawl on MariaDB: $(summary mariadb)"
 result "crawl on Dolt $DOLT_VERSION: $(summary dolt)"
 failing() { awk '$1 >= 500 || $1 == "000" {print $3}' "$WORK/crawl-$1.txt" | sort -u; }
-known() { grep -v '^#' "$HERE/known.txt" | awk 'NF {print $1}' | sort -u; }
+known() { { grep -v '^#' "$HERE/known.txt" || true; } | awk 'NF {print $1}' | sort -u; }
 while read -r path; do
     [ -n "$path" ] || continue
     if known | grep -qxF "$path"; then result "known Dolt gap: $path ($(grep -F "$path " "$HERE/known.txt" | awk '{print $2}'))"

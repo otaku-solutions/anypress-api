@@ -36,7 +36,7 @@ const roles = JSON.parse(readFileSync(resolve(TEMPLATE, 'roles.json'), 'utf8'));
  * adding while the visitor waits. More runs would say more but each boots WordPress again, which costs seconds.
  */
 const SAMPLE_STEPS = [
-  { parts: ['mail', 'look', 'blog', 'forms'], caption: 'Writing six months of blog posts' },
+  { parts: ['mail', 'look', 'blog', 'forms', 'support-setup'], caption: 'Writing six months of blog posts' },
   {
     parts: ['shop', 'bookings', 'routing', 'support', 'affiliates', 'community', 'events'],
     types: ['bookings', 'online-store', 'community', 'everything'],
@@ -173,21 +173,138 @@ export function blueprint(type, variant = null) {
   };
 }
 
+/**
+ * Not AnyPress: WordPress with only the free WPManageNinja plugins this site type has, and the same sample business,
+ * for anyone learning or testing the Fluent plugins (the Fluent Playground plugin in otaku-solutions/fluentsuite). WordPress's own
+ * theme; no AnyPress theme, plugins, settings or starter pages. Written to plain/<type>.json.
+ */
+const NOT_FLUENT = ['anypress-blocks', 'seo-by-rank-math', 'automatorwp', 'wp-fusion-lite', 'leadconnector'];
+const PLAIN_SKIP_PARTS = ['look', 'pages', 'prospect'];
+
+export function plainBlueprint(type, variant = null) {
+  const slugs = roles[type].plugins.map((file) => file.split('/')[0]).filter((slug) => !NOT_FLUENT.includes(slug));
+  const install = (url, slug) => ({ step: 'installPlugin', pluginData: { resource: 'url', url, caption: `Installing ${slug}` }, options: { activate: false } });
+  const org = new Map([...PLUGINS, ...OFF_PLUGINS].map(([slug, version]) => [slug, version]));
+  const vendored = new Map(VENDORED.map(([slug, version]) => [slug, version]));
+  // FluentHub (fluent-toolkit) loads its own copy of the MCP Adapter unless the plugin is on first.
+  const withAdapter = slugs.includes('fluent-toolkit') ? ['mcp-adapter', ...slugs] : slugs;
+  const name = sampleName(type, variant);
+  return {
+    $schema: 'https://playground.wordpress.net/blueprint-schema.json',
+    meta: {
+      title: `${name}: free Fluent plugins with sample data`,
+      author: 'otaku-solutions',
+      description: `WordPress with the free Fluent plugins of a ${roles[type].title.toLowerCase()} site, filled with a made-up business. Runs in your browser; nothing is saved.`,
+      categories: ['Fluent'],
+    },
+    landingPage: '/wp-admin/',
+    preferredVersions: { php: '8.3', wp: 'latest' },
+    features: { networking: true },
+    steps: [
+      { step: 'login' },
+      ...withAdapter.map((slug) =>
+        vendored.has(slug)
+          ? install(`${RAW}/plugins/${slug}-${vendored.get(slug)}.zip`, slug)
+          : install(`https://downloads.wordpress.org/plugin/${slug}.${org.get(slug)}.zip`, slug),
+      ),
+      {
+        step: 'runPHP',
+        code: `<?php
+require '/wordpress/wp-load.php';
+require_once ABSPATH . 'wp-admin/includes/plugin.php';
+wp_set_current_user(1);
+global $wp_rewrite;
+$wp_rewrite->set_permalink_structure('/%postname%/');
+foreach (${JSON.stringify(withAdapter)} as $slug) {
+    foreach (get_plugins() as $file => $data) {
+        if (dirname($file) === $slug) activate_plugin($file);
+    }
+}
+foreach (['hello-world' => 'post', 'sample-page' => 'page'] as $slug => $type) {
+    $post = get_page_by_path($slug, OBJECT, $type);
+    if ($post) wp_delete_post($post->ID, true);
+}
+foreach (get_comments(['fields' => 'ids']) as $id) wp_delete_comment($id, true);
+if (class_exists('\\\\FluentCart\\\\App\\\\CPT\\\\Pages')) {
+    (new \\FluentCart\\App\\CPT\\Pages())->createPages();
+    // FluentCart's first admin visit would blank the store name and open its setup wizard; the pages above and
+    // the sample shop do what that wizard does.
+    update_option('fluent_cart_plugin_once_activated', '1');
+    delete_option('fluent_cart_do_activation_redirect');
+}
+foreach (['timezone_string' => 'UTC', 'date_format' => 'F j, Y', 'time_format' => 'H:i', 'blog_public' => 0] as $option => $value) update_option($option, $value);
+flush_rewrite_rules();
+`,
+        progress: { caption: 'Turning on the Fluent plugins' },
+      },
+      {
+        // A new request, so the plugins turned on above have loaded their own functions.
+        step: 'runPHP',
+        code: `<?php
+require '/wordpress/wp-load.php';
+require_once ABSPATH . 'wp-admin/includes/plugin.php';
+wp_set_current_user(1);
+// FluentCRM's setup wizard: the sample business stands in for what it asks. The sample newsletter and its
+// subscribers need the Newsletter list (on stores crm/setup.php makes it).
+if (function_exists('fluentcrm_update_option')) {
+    fluentcrm_update_option('fluentcrm_setup_wizard_ran', 'yes');
+    \\FluentCrm\\App\\Models\\Lists::firstOrCreate(['slug' => 'newsletter'], ['title' => 'Newsletter']);
+}
+// FluentCommunity's FluentEvent feature is off by default; the sample events need it on (as presets.php does).
+if (class_exists(\\FluentCommunity\\Modules\\Integrations\\Integrations::class) && is_plugin_active('fluent-event/fluent-event.php')) {
+    \\FluentCommunity\\App\\Functions\\Utility::updateOption('_fluent_event_settings', array_merge(
+        \\FluentCommunity\\Modules\\Integrations\\Integrations::getFluentEventSettings(),
+        ['enable_fluent_event' => 'yes']
+    ));
+}
+// FluentHub: every Fluent plugin opens in its one workspace, as on stores (mu-plugins/anypress-store.php).
+if (is_plugin_active('fluent-toolkit/fluent-toolkit.php')) {
+    $kit = get_option('_fluent_kit_settings', []);
+    update_option('_fluent_kit_settings', array_merge(is_array($kit) ? $kit : [], ['uinified_ui' => 'yes', 'merge_admin_menus' => 'yes', 'hide_app_headers' => 'yes']));
+}
+`,
+        progress: { caption: 'Finishing plugin setup' },
+      },
+      // run.php adds a must-use plugin (SQLite functions some plugins' queries need).
+      { step: 'mkdir', path: '/wordpress/wp-content/mu-plugins' },
+      // WordPress's own theme doesn't place FluentComments; this puts its block after the Comments block, as the AnyPress theme does.
+      ...(slugs.includes('fluent-comments') ? [{ step: 'writeFile', path: '/wordpress/wp-content/mu-plugins/fluent-comments-in-templates.php', data: readFileSync(resolve(HERE, 'plain-mu', 'fluent-comments.php'), 'utf8') }] : []),
+      { step: 'mkdir', path: '/wordpress/anypress-sample' },
+      ...sample,
+      ...SAMPLE_STEPS.filter((s) => !s.types || s.types.includes(type)).map((s) => ({
+        step: 'runPHP',
+        code: `<?php define('ANYPRESS_TENANT_ROLES', '${type}'); define('ANYPRESS_SAMPLE_PARTS', ${JSON.stringify(s.parts.filter((part) => !PLAIN_SKIP_PARTS.includes(part)))});${variant ? ` define('ANYPRESS_SAMPLE_VARIANT', '${variant.variant}');` : ''} require '/wordpress/anypress-sample/run.php';`,
+        progress: { caption: (s.types && variant?.booking) || (typeof s.caption === 'function' ? s.caption(type) : s.caption).replace(' and building the pages', '') },
+      })),
+    ],
+  };
+}
+
+/** The sample business's name, as sample/business-<type>[-<variant>].php gives it. */
+function sampleName(type, variant) {
+  const source = readFileSync(resolve(SAMPLE, `business-${type}${variant ? `-${variant.variant}` : ''}.php`), 'utf8');
+  return source.match(/'name' => '([^']+)'/)?.[1] ?? roles[type].title;
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   const check = process.argv.includes('--check');
   let stale = 0;
   for (const [name, type, variant] of [...SOLD_TYPES.map((t) => [t, t, null]), ...VARIANTS.map((v) => [`${v.type}-${v.variant}`, v.type, v])]) {
-    const path = resolve(HERE, `${name}.json`);
-    const json = `${JSON.stringify(blueprint(type, variant), null, '\t')}\n`;
-    let current = '';
-    try {
-      current = readFileSync(path, 'utf8');
-    } catch {}
-    if (current === json) continue;
-    if (check) {
-      console.error(`${name}.json is out of date: run node templates/anypress-store/playground/blueprints.mjs`);
-      stale++;
-    } else writeFileSync(path, json);
+    for (const [path, made] of [
+      [resolve(HERE, `${name}.json`), blueprint(type, variant)],
+      ...(type === 'highlevel' ? [] : [[resolve(HERE, 'plain', `${name}.json`), plainBlueprint(type, variant)]]),
+    ]) {
+      const json = `${JSON.stringify(made, null, '\t')}\n`;
+      let current = '';
+      try {
+        current = readFileSync(path, 'utf8');
+      } catch {}
+      if (current === json) continue;
+      if (check) {
+        console.error(`${path} is out of date: run node templates/anypress-store/playground/blueprints.mjs`);
+        stale++;
+      } else writeFileSync(path, json);
+    }
   }
   process.exit(stale ? 1 : 0);
 }

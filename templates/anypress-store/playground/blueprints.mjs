@@ -267,6 +267,8 @@ if (is_plugin_active('fluent-toolkit/fluent-toolkit.php')) {
       },
       // run.php adds a must-use plugin (SQLite functions some plugins' queries need).
       { step: 'mkdir', path: '/wordpress/wp-content/mu-plugins' },
+      // WordPress's own theme doesn't place FluentComments; this puts its block after the Comments block, as the AnyPress theme does.
+      ...(slugs.includes('fluent-comments') ? [{ step: 'writeFile', path: '/wordpress/wp-content/mu-plugins/fluent-comments-in-templates.php', data: readFileSync(resolve(HERE, 'plain-mu', 'fluent-comments.php'), 'utf8') }] : []),
       { step: 'mkdir', path: '/wordpress/anypress-sample' },
       ...sample,
       ...SAMPLE_STEPS.filter((s) => !s.types || s.types.includes(type)).map((s) => ({

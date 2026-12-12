@@ -15,6 +15,18 @@ if (!\FluentSupport\App\Services\Helper::getAgentByUserId($admin->ID)) {
         'user_id' => $admin->ID,
     ]);
 }
+// Its first mailbox and portal page, through Fluent Support's own setup screen (stores get both from presets.php and
+// the store's first boot). Without a mailbox wp-admin shows that setup screen instead of the tickets.
+if (!\FluentSupport\App\Models\MailBox::first()) {
+    $portalPage = (int) ((new \FluentSupport\App\Services\EmailNotification\Settings())->globalBusinessSettings()['portal_page_id'] ?? 0);
+    [$status, $setup] = anypress_sample_api('POST', '/fluent-support/v2/settings/setup', [
+        'mailbox' => ['name' => get_bloginfo('name'), 'email' => get_option('admin_email'), 'box_type' => 'web'],
+        'global_settings' => $portalPage ? ['portal_page_id' => $portalPage] : ['create_portal_page' => 'yes'],
+    ]);
+    if ($status !== 200) {
+        echo 'Sample support: setup ' . $status . ' ' . wp_json_encode($setup) . "\n";
+    }
+}
 
 foreach ($sample['tickets'] as $n => [$who, $title, $question, $answers, $state, $daysAgo]) {
     $when = anypress_sample_when($daysAgo, 9 + $n % 8);

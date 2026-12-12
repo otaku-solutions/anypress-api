@@ -175,7 +175,7 @@ export function blueprint(type, variant = null) {
 
 /**
  * Not AnyPress: WordPress with only the free WPManageNinja plugins this site type has, and the same sample business,
- * for anyone testing the Fluent plugins (the Fluent Personas skills in otaku-solutions/fluentsuite). WordPress's own
+ * for anyone learning or testing the Fluent plugins (the Fluent Playground plugin in otaku-solutions/fluentsuite). WordPress's own
  * theme; no AnyPress theme, plugins, settings or starter pages. Written to plain/<type>.json.
  */
 const NOT_FLUENT = ['anypress-blocks', 'seo-by-rank-math', 'automatorwp', 'wp-fusion-lite', 'leadconnector'];

@@ -1,5 +1,2 @@
 # Requests that fail on Dolt and not on MariaDB, each with the Dolt issue that will fix it. run.sh reports a listed
 # request as fixed once it passes; take it out then.
-/wp-json/fluent-cart/v2/reports/coupons https://github.com/dolthub/dolt/issues/12791
-/wp-json/fluent-cart/v2/reports/locations https://github.com/dolthub/dolt/issues/12791
-/wp-json/fluent-cart/v2/reports/subscription-retention https://github.com/dolthub/dolt/issues/12792

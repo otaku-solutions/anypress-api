@@ -6,16 +6,6 @@
 use FluentSupport\App\Models\Conversation;
 use FluentSupport\App\Models\Ticket;
 
-$admin = wp_get_current_user();
-if (!\FluentSupport\App\Services\Helper::getAgentByUserId($admin->ID)) {
-    FluentSupportApi('agents')->createAgentWithOrWithoutWpUser([
-        'email' => $admin->user_email,
-        'first_name' => $admin->first_name ?: 'Site',
-        'last_name' => $admin->last_name ?: 'Owner',
-        'user_id' => $admin->ID,
-    ]);
-}
-
 foreach ($sample['tickets'] as $n => [$who, $title, $question, $answers, $state, $daysAgo]) {
     $when = anypress_sample_when($daysAgo, 9 + $n % 8);
     $p = $sample['people'][$who];

@@ -232,12 +232,33 @@ if (class_exists('\\\\FluentCart\\\\App\\\\CPT\\\\Pages')) {
     update_option('fluent_cart_plugin_once_activated', '1');
     delete_option('fluent_cart_do_activation_redirect');
 }
-// FluentCRM's setup wizard: the sample business stands in for what it asks.
-if (function_exists('fluentcrm_update_option')) fluentcrm_update_option('fluentcrm_setup_wizard_ran', 'yes');
 foreach (['timezone_string' => 'UTC', 'date_format' => 'F j, Y', 'time_format' => 'H:i', 'blog_public' => 0] as $option => $value) update_option($option, $value);
 flush_rewrite_rules();
 `,
         progress: { caption: 'Turning on the Fluent plugins' },
+      },
+      {
+        // A new request, so the plugins turned on above have loaded their own functions.
+        step: 'runPHP',
+        code: `<?php
+require '/wordpress/wp-load.php';
+require_once ABSPATH . 'wp-admin/includes/plugin.php';
+wp_set_current_user(1);
+// FluentCRM's setup wizard: the sample business stands in for what it asks. The sample newsletter and its
+// subscribers need the Newsletter list (on stores crm/setup.php makes it).
+if (function_exists('fluentcrm_update_option')) {
+    fluentcrm_update_option('fluentcrm_setup_wizard_ran', 'yes');
+    \\FluentCrm\\App\\Models\\Lists::firstOrCreate(['slug' => 'newsletter'], ['title' => 'Newsletter']);
+}
+// FluentCommunity's FluentEvent feature is off by default; the sample events need it on (as presets.php does).
+if (class_exists(\\FluentCommunity\\Modules\\Integrations\\Integrations::class) && is_plugin_active('fluent-event/fluent-event.php')) {
+    \\FluentCommunity\\App\\Functions\\Utility::updateOption('_fluent_event_settings', array_merge(
+        \\FluentCommunity\\Modules\\Integrations\\Integrations::getFluentEventSettings(),
+        ['enable_fluent_event' => 'yes']
+    ));
+}
+`,
+        progress: { caption: 'Finishing plugin setup' },
       },
       // run.php adds a must-use plugin (SQLite functions some plugins' queries need).
       { step: 'mkdir', path: '/wordpress/wp-content/mu-plugins' },

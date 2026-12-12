@@ -590,3 +590,21 @@ add_action('update_option_site_logo', 'anypress_sync_fluentcart_logo');
 add_action('add_option_site_logo', 'anypress_sync_fluentcart_logo');
 add_action('delete_option_site_logo', 'anypress_sync_fluentcart_logo');
 add_action('customize_save_after', 'anypress_sync_fluentcart_logo');
+
+/*
+ * FluentComments' emails (reply and approval notices) open with its template's logo: the site's own logo too, or none.
+ * Runs only when the logo changes.
+ */
+function anypress_sync_fluent_comments_logo(): void {
+    if (!class_exists('\FluentComments\App\Services\EmailService')) {
+        return;
+    }
+    $id = (int) (get_option('site_logo') ?: get_theme_mod('custom_logo'));
+    $template = \FluentComments\App\Services\EmailService::getTemplateSettings();
+    $template['logo'] = $id ? (string) wp_get_attachment_image_url($id, 'medium') : '';
+    \FluentComments\App\Services\EmailService::saveTemplateSettings($template);
+}
+add_action('update_option_site_logo', 'anypress_sync_fluent_comments_logo');
+add_action('add_option_site_logo', 'anypress_sync_fluent_comments_logo');
+add_action('delete_option_site_logo', 'anypress_sync_fluent_comments_logo');
+add_action('customize_save_after', 'anypress_sync_fluent_comments_logo');

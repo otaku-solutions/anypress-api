@@ -25,7 +25,7 @@ const LIMITS = { web: { mem: '128m' }, db: { mem: '384m' }, agent: { mem: '384m'
  * keeps every saved point of the store's data, so AnyPress Client can undo one change (its History feature). The
  * Update pins workflow moves the version (.github/pins.json), and the Dolt check runs on each new one.
  */
-const DOLT_IMAGE = 'dolthub/dolt-sql-server:2.8.2';
+const DOLT_IMAGE = 'dolthub/dolt-sql-server:2.8.3';
 /**
  * Dolt's server settings, written where its image reads them (Coolify can't mount a file). Packets as big as MariaDB's
  * (one big row is one packet), and statements that run on autocommit, as WordPress expects.

@@ -20,9 +20,9 @@ WP_VERSION=${WP_VERSION:-7.1.5}
 WP_SHA256=${WP_SHA256:-cd44160a3fcce179fe170331132fcfc05e84e2f9284e2aad38df2aea6edaeab1}
 # wordpress.org plugins: slug version sha256. All installed and active.
 PLUGINS="
-fluent-cart 2.3.4 a35189ade1dd25d125518862bd4dcf36a9cf72f67297ed9adeed39cf79efca15
+fluent-cart 2.3.5 8bac975bb1ed896783827764cdbbe9a0fe531e11bf3dc11991b0d0d6ed3d56a7
 fluent-crm 3.3.7 cb0c83c6af896bf9f18abd66a36cce150dc4270ac3667644ee329713cf96f403
-fluentform 6.2.18 d21b235ef72e20c8a914fc5255c4dcc78269a6a158d3623ed5d77e5050222050
+fluentform 7.0.0 f36facd61dae2958cafb9e2b03c75951914122336916bf3c9ce903e571eddbf5
 wp-fusion-lite 3.48.3 2fe6655ab3f8718628495d1c84fd93f8fcc3484397dba98be9ddca96c2fda95d
 fluent-security 3.2.0 02df13567404a5647a68a22a0521eb10569ff97e50f62ad6756486187a28824f
 fluent-booking 2.7.0 52ac919cab164c5b8dd26672b106b779c83f1950ae4ec78dc3ef1b409c3ef2e1

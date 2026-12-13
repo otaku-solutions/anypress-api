@@ -22,6 +22,7 @@ Plugins are listed in the order AnyPress shows them everywhere.
 | FluentPlayer | `fluent-player` | 1.5.0 |
 | FluentAffiliate | `fluent-affiliate` | 1.8.0 |
 | Fluent Support | `fluent-support` | 2.5.2 |
+| FluentComments | `fluent-comments` | 2.1.1 |
 | FluentSnippets | `easy-code-manager` | 10.58 |
 | Ninja Tables | `ninja-tables` | 5.5.3 |
 | Ninja Charts | `ninja-charts` | 3.6.0 |
@@ -29,6 +30,13 @@ Plugins are listed in the order AnyPress shows them everywhere.
 | Rank Math SEO | `seo-by-rank-math` | 1.0.284 |
 | AutomatorWP | `automatorwp` | 6.1.7 |
 | WP Fusion Lite | `wp-fusion-lite` | 3.48.3 |
+
+FluentComments runs the comment form on posts: comments post without a page reload, spam is stopped without a CAPTCHA,
+and commenters are emailed when their comment is approved or someone replies to them ([`presets.php`](presets.php)
+saves these settings and its email colours; [`mu-plugins/anypress-store.php`](mu-plugins/anypress-store.php) keeps its
+email logo the site's logo). New posts are open for comments. It doesn't place itself on block themes, so the AnyPress
+theme (0.25.0 or later) puts its block in the post templates. It is on for every site type with a public blog, so not
+for `back-office` or `highlevel`.
 
 Plus FluentToolkit 2.1.4 (`fluent-toolkit`, shown in wp-admin as FluentHub: one dashboard for the Fluent plugins). It isn't
 on wordpress.org, so its GPL zip from WPManageNinja is kept in [`plugins/`](plugins/) and checked by SHA-256 like the others;
@@ -195,12 +203,12 @@ owner sees it in WordPress on Dashboard > Your plan, and the AnyPress dashboard 
 
 | Role | Site type | Plugins on |
 |---|---|---|
-| `website` | Website | FluentAuth, FluentSMTP, FluentCRM, Fluent Forms, FluentPlayer, FluentSnippets, Ninja Tables and Ninja Charts (tables and charts for pages), WP Social Ninja (Google reviews, social feeds and a chat button), Rank Math, AutomatorWP, WP Fusion Lite, FluentToolkit |
+| `website` | Website | FluentAuth, FluentSMTP, FluentCRM, Fluent Forms, FluentPlayer, FluentComments (the comment form on posts, with spam protection and reply emails), FluentSnippets, Ninja Tables and Ninja Charts (tables and charts for pages), WP Social Ninja (Google reviews, social feeds and a chat button), Rank Math, AutomatorWP, WP Fusion Lite, FluentToolkit |
 | `bookings` | Bookings | Website's, plus FluentBooking, FluentCart (to take payment for bookings, with no Shop or Cart page) with Customer Rights, and Fluent Support |
 | `online-store` | Online store | Website's, plus FluentCart with Customer Rights, Fluent Support and FluentAffiliate |
 | `community` | Community & courses | Website's, plus FluentCommunity, FluentEvent (events and RSVPs) and FluentCart with Customer Rights (to sell memberships and courses) |
 | `everything` | Everything | all of them |
-| `back-office` | Back Office, behind a website or app that isn't built on WordPress | Website's, plus Fluent Support. The business's own site or app sends contacts to FluentCRM (its incoming webhooks or REST API) and opens tickets in Fluent Support (its REST API); the store holds the CRM, the emails, the support desk and its help pages |
+| `back-office` | Back Office, behind a website or app that isn't built on WordPress | Website's except FluentComments (the store has no public blog), plus Fluent Support. The business's own site or app sends contacts to FluentCRM (its incoming webhooks or REST API) and opens tickets in Fluent Support (its REST API); the store holds the CRM, the emails, the support desk and its help pages |
 | `highlevel` | HighLevel site, for a HighLevel agency's sites | FluentAuth (login protection), FluentPlayer (video), FluentSnippets (code snippets and shortcodes), Rank Math, AutomatorWP, WP Fusion Lite, LeadConnector, FluentHub (FluentToolkit). HighLevel is the CRM, forms, calendars, payments and email, so no Fluent business plugin. Owners may add plugins of their own (`ownPlugins`) |
 | `store` | Everything, for stores bought before site types | all of them |
 
@@ -222,7 +230,7 @@ then.
 
 After the set-up, each demo becomes a sample business running for about six months, made by `playground/sample/run.php` with each plugin's own functions and routes, for the plugins the type has on. Each business is written in `playground/sample/business-<site type>.php`: a food blog that earns from its newsletter and sponsors (Website), a massage and coaching studio (Bookings), a clothing brand (Online store), a makers' community with a course (Community), a design studio that does all of these (Everything) and a roofing company that works in HighLevel.
 
-- **Blog:** about 18 posts by the business's two or three writers, with photos (CC0, from StockSnap, in `playground/sample/images/`), categories, tags, threaded comments with replies, a few comments waiting for approval, a draft and a scheduled post.
+- **Blog:** about 18 posts by the business's two or three writers, with photos (CC0, from StockSnap, in `playground/sample/images/`), categories, tags, threaded comments with replies (each reply emails the reader it answers, in FluentSMTP's log), a few comments waiting for approval, a draft and a scheduled post.
 - **Newsletter:** six to twelve months of sent issues in FluentCRM with opens, clicks and unsubscribes, the list growing from the sign-up form over that time (about 100 contacts), the next issue scheduled, one in draft, and a welcome series automation with recent sign-ups in it.
 - **Email log:** FluentSMTP keeps a log in simulation mode, so every email the business sent (receipts, shipping notices, booking confirmations, ticket replies, welcome emails) is listed on the day it went out, and none leaves the demo.
 - **Forms:** the contact form, the newsletter sign-up and the business's own form (sponsorship enquiries, a client intake form, a member survey or an order problem form), each with entries.

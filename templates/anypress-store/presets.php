@@ -238,6 +238,28 @@ $referral = \FluentAffiliate\App\Helper\Utility::getReferralSettings(false);
     'enabled_integrations' => array_values(array_unique(array_merge((array) ($referral['enabled_integrations'] ?? []), ['fluent_cart']))),
 ]);
 
+// FluentComments. Comments → FluentComments: it runs the comment form on posts and turns away comments that skip it
+// (spam bots post straight to wp-comments-post.php). Commenters hear when their held comment goes live and when someone
+// replies to them; the post author's own notice stays WordPress's. Saving these is what its settings screen does, so
+// its "set me up" notice doesn't show. On the AnyPress theme its block sits in the post templates (theme 0.25.0).
+update_option('_fluent_comments_settings', array_merge(\FluentComments\App\Services\Helper::getCommentSettings(), [
+    'post_types' => ['post'],
+    'reject_native_comments' => 'yes',
+    'email_on_comment_approval' => 'yes',
+    'email_on_reply' => 'yes',
+    'email_to_author' => 'no',
+]));
+// Its email design: the same calm look as FluentCRM's above. The logo follows the site logo (mu-plugins/anypress-store.php).
+\FluentComments\App\Services\EmailService::saveTemplateSettings(array_merge(\FluentComments\App\Services\EmailService::getTemplateSettings(), [
+    'body_bg' => '#f6f5f2',
+    'content_bg' => '#ffffff',
+    'content_color' => '#1f1f1f',
+    'accent_color' => '#141414',
+    'highlight_bg' => '#f6f5f2',
+    'highlight_color' => '#1f1f1f',
+    'footer_content_color' => '#6b6b6b',
+]));
+
 // AutomatorWP. Settings: clear its logs after 30 days (they hold form entries and email recipients) and
 // hide the Pro suggestions; no review nag.
 $merge('automatorwp_settings', ['auto_logs_cleanup_days' => '30', 'disable_pro_recommendations' => 'on']);

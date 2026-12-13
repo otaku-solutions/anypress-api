@@ -25,6 +25,7 @@ fluent-community 2.18.0 e32469d4eef7d095b509917ae83b954e52867d9275f2ff4b92211afd
 fluent-player 1.5.0 02cabfe8570094552f26f56f60f56672162258bb09cfb1f3dc940b50588c2d0d
 fluent-affiliate 1.8.0 662b695303754ebfaa6402c97c699002b3d4ab325c52fb5e2f9148967aeaa2ee
 fluent-support 2.5.2 5ff77305c11c99e1d83203c589de06742da63c5dbdf20fb993f7b2239a2fc2e4
+fluent-comments 2.1.1 c574611e935247a3ba05f9cd2c8a42e6f733e250a7622efda8161b8351006fd1
 easy-code-manager 10.58 39bfd2fe29b099147949086c42dfe715cedd4ddce3631c9ef33165470ed25667
 ninja-tables 5.5.3 5ec0d9f5b85c313364875fb268331577c4d70c56bef9b919e1f23c4e3650b11c
 ninja-charts 3.6.0 3c9121c8de74f01f3b009193bde7d52d6ab637a1847564b5efd0a6d222ad711f
@@ -195,8 +196,8 @@ wp option update timezone_string UTC
 wp option update gmt_offset 0
 wp option update date_format 'F j, Y'
 wp option update time_format 'H:i'
-# Comments and pingbacks off for new content.
-wp option update default_comment_status closed
+# Comments open on new posts (FluentComments keeps spam out; WordPress keeps them closed on new pages); pingbacks off.
+wp option update default_comment_status open
 wp option update default_ping_status closed
 wp option update default_pingback_flag 0
 # The store owner turns this on at launch.

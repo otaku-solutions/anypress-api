@@ -43,3 +43,26 @@ describe('HighLevel site type', () => {
     for (const plugin of highlevel.plugins) expect(highlevel.about?.[plugin], plugin).toBeTruthy();
   });
 });
+
+describe('FluentComments', () => {
+  const store = new URL('../templates/anypress-store/', import.meta.url);
+  const build = readFileSync(new URL('build.sh', store), 'utf8');
+  const theme = readFileSync(new URL('theme.sh', store), 'utf8');
+  const BLOG_TYPES = ['website', 'bookings', 'online-store', 'community', 'everything', 'store'];
+
+  it('is on for every site type with a public blog, and not for back-office or HighLevel', () => {
+    for (const role of BLOG_TYPES) expect(roles[role]!.plugins, role).toContain('fluent-comments/fluent-comments.php');
+    for (const role of ['back-office', 'highlevel']) expect(roles[role]!.plugins, role).not.toContain('fluent-comments/fluent-comments.php');
+  });
+
+  // FluentComments doesn't place itself on block themes and turns away comments from WordPress's own form; the
+  // AnyPress theme puts its block in the post templates from 0.25.0. An older theme would leave posts with a comment
+  // form whose comments are all refused.
+  it('ships with an AnyPress theme that places its block', () => {
+    expect(build).toMatch(/^fluent-comments \S+ [0-9a-f]{64}$/m);
+    const version = /^THEME_VERSION=\$\{THEME_VERSION:-(\d+)\.(\d+)\.(\d+)\}$/m.exec(theme);
+    expect(version, 'THEME_VERSION in theme.sh').not.toBeNull();
+    const [major, minor] = [Number(version![1]), Number(version![2])];
+    expect(major > 0 || minor >= 25, `AnyPress theme ${version![0]} is older than 0.25.0`).toBe(true);
+  });
+});

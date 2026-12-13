@@ -8,8 +8,8 @@
 #
 # build.sh sources this file for THEME_VERSION and anypress_theme_fetch.
 THEME_REPO=otaku-solutions/anypress-theme
-THEME_VERSION=${THEME_VERSION:-0.25.0}
-THEME_SHA256=${THEME_SHA256:-3705cc00b6b8ced8610b1820ca9265ee47c108f4e9aef029ddb67920975582a1}
+THEME_VERSION=${THEME_VERSION:-0.25.1}
+THEME_SHA256=${THEME_SHA256:-0f364d457bcb67e195d88753baf265d956b4440826f4702d7dfe8a5476b1093f}
 
 # Downloads <url> to <file>. A GitHub release link that keeps failing (github.com answers 504 at times) is fetched
 # through GitHub's API instead, which serves the same file; GITHUB_TOKEN is sent there when set.

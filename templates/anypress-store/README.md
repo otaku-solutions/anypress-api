@@ -27,7 +27,7 @@ Plugins are listed in the order AnyPress shows them everywhere.
 | Ninja Tables | `ninja-tables` | 5.5.3 |
 | Ninja Charts | `ninja-charts` | 3.6.0 |
 | WP Social Ninja | `wp-social-reviews` | 4.5.2 |
-| Rank Math SEO | `seo-by-rank-math` | 1.0.284 |
+| Rank Math SEO | `seo-by-rank-math` | 1.0.285 |
 | AutomatorWP | `automatorwp` | 6.1.7 |
 | WP Fusion Lite | `wp-fusion-lite` | 3.48.3 |
 

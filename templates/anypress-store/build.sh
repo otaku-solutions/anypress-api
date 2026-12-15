@@ -42,7 +42,7 @@ wp-fusion-lite 3.48.3 2fe6655ab3f8718628495d1c84fd93f8fcc3484397dba98be9ddca96c2
 # agent installs, on stores that have their own Redis (community and everything; not in roles.json).
 OFF_PLUGINS="
 mcp-adapter 0.7.3 54706fd2f73d6e2fa3eef02172f8bf699633eeb3f75aeb30bd563c9d1cc9a0f6
-leadconnector 4.0.7 03854dce113adde9f792a0b2bd397eb139902c16d08328bcd9c57d6c96a41dbc
+leadconnector 4.0.8 6822a99e7e648b2666e8b061e66f4c5e2f785b963a96065a6d6227ee30070214
 polylang 3.9.3 7174182164b6a1cbedf19f961af733c11342b252c5d9de82b19245c92e8554f6
 redis-cache 3.1.1 551121b940085387596361b389c255bb1a08f3f69766f6ef6bb2decaa6d9c387
 "

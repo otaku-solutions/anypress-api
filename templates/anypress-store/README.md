@@ -68,7 +68,7 @@ for signups, offers and booking forms, and Carousel, Counter, Map, Countdown, Be
 Phone Bar, Location Finder and Age Check blocks (0.4.3). A release is pinned by version and checksum in [`build.sh`](build.sh)
 (`BLOCKS_VERSION`, `BLOCKS_SHA256`) and it is active on every site type.
 
-And HighLevel's [LeadConnector](https://wordpress.org/plugins/leadconnector/) 4.0.7 (`leadconnector`): HighLevel forms,
+And HighLevel's [LeadConnector](https://wordpress.org/plugins/leadconnector/) 4.0.8 (`leadconnector`): HighLevel forms,
 chat widget and calendars on the site. It is installed **off** (`OFF_PLUGINS` in [`build.sh`](build.sh)) and only the
 `highlevel` site type turns it on.
 

@@ -157,7 +157,7 @@
 			"step": "installPlugin",
 			"pluginData": {
 				"resource": "url",
-				"url": "https://downloads.wordpress.org/plugin/easy-code-manager.10.58.zip",
+				"url": "https://downloads.wordpress.org/plugin/easy-code-manager.10.60.zip",
 				"caption": "Installing easy-code-manager"
 			},
 			"options": {
@@ -234,7 +234,7 @@
 			"step": "installPlugin",
 			"pluginData": {
 				"resource": "url",
-				"url": "https://downloads.wordpress.org/plugin/mcp-adapter.0.7.3.zip",
+				"url": "https://downloads.wordpress.org/plugin/mcp-adapter.0.7.4.zip",
 				"caption": "Installing mcp-adapter"
 			},
 			"options": {

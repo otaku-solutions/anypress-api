@@ -26,7 +26,7 @@ fluent-player 1.5.0 02cabfe8570094552f26f56f60f56672162258bb09cfb1f3dc940b50588c
 fluent-affiliate 1.8.0 662b695303754ebfaa6402c97c699002b3d4ab325c52fb5e2f9148967aeaa2ee
 fluent-support 2.5.2 5ff77305c11c99e1d83203c589de06742da63c5dbdf20fb993f7b2239a2fc2e4
 fluent-comments 2.1.1 c574611e935247a3ba05f9cd2c8a42e6f733e250a7622efda8161b8351006fd1
-easy-code-manager 10.58 39bfd2fe29b099147949086c42dfe715cedd4ddce3631c9ef33165470ed25667
+easy-code-manager 10.60 eb8564ad126e795cd416f88aba260cbf94f3a95894946cb969ff4a460f40812a
 ninja-tables 5.5.3 5ec0d9f5b85c313364875fb268331577c4d70c56bef9b919e1f23c4e3650b11c
 ninja-charts 3.6.0 3c9121c8de74f01f3b009193bde7d52d6ab637a1847564b5efd0a6d222ad711f
 wp-social-reviews 4.5.2 4a38b9f4512cc1fe175045003dcbf2d1b384d9cdadcd27ab3a8cfa1fce88f2db
@@ -41,7 +41,7 @@ wp-fusion-lite 3.48.3 2fe6655ab3f8718628495d1c84fd93f8fcc3484397dba98be9ddca96c2
 # Redis Object Cache stays off: only its object-cache.php and Predis client are used, by the drop-in the provisioner's
 # agent installs, on stores that have their own Redis (community and everything; not in roles.json).
 OFF_PLUGINS="
-mcp-adapter 0.7.3 54706fd2f73d6e2fa3eef02172f8bf699633eeb3f75aeb30bd563c9d1cc9a0f6
+mcp-adapter 0.7.4 60d0b724a97690823324cb2251259dfa855bfeb51edc3f97c8a4e2eefc310cc9
 leadconnector 4.0.8 6822a99e7e648b2666e8b061e66f4c5e2f785b963a96065a6d6227ee30070214
 polylang 3.9.3 7174182164b6a1cbedf19f961af733c11342b252c5d9de82b19245c92e8554f6
 redis-cache 3.1.1 551121b940085387596361b389c255bb1a08f3f69766f6ef6bb2decaa6d9c387

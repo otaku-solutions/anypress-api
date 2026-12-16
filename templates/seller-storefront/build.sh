@@ -28,9 +28,9 @@ fluent-security 3.2.0 02df13567404a5647a68a22a0521eb10569ff97e50f62ad6756486187a
 fluent-booking 2.7.0 52ac919cab164c5b8dd26672b106b779c83f1950ae4ec78dc3ef1b409c3ef2e1
 fluent-support 2.5.2 5ff77305c11c99e1d83203c589de06742da63c5dbdf20fb993f7b2239a2fc2e4
 fluent-affiliate 1.8.0 662b695303754ebfaa6402c97c699002b3d4ab325c52fb5e2f9148967aeaa2ee
-easy-code-manager 10.58 39bfd2fe29b099147949086c42dfe715cedd4ddce3631c9ef33165470ed25667
+easy-code-manager 10.60 eb8564ad126e795cd416f88aba260cbf94f3a95894946cb969ff4a460f40812a
 betterdocs 4.9.9 a546315bfba66b7fcc73e64e488b62effe595cd3fdee6870f01e570cee850bf6
-mcp-adapter 0.7.3 54706fd2f73d6e2fa3eef02172f8bf699633eeb3f75aeb30bd563c9d1cc9a0f6
+mcp-adapter 0.7.4 60d0b724a97690823324cb2251259dfa855bfeb51edc3f97c8a4e2eefc310cc9
 "
 # Plugins that aren't on wordpress.org: slug version sha256, the zip shared with the store template
 # (../anypress-store/plugins/<slug>-<version>.zip). FluentKit puts the Fluent plugins and AnyPress in one dashboard.

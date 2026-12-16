@@ -23,7 +23,7 @@ Plugins are listed in the order AnyPress shows them everywhere.
 | FluentAffiliate | `fluent-affiliate` | 1.8.0 |
 | Fluent Support | `fluent-support` | 2.5.2 |
 | FluentComments | `fluent-comments` | 2.1.1 |
-| FluentSnippets | `easy-code-manager` | 10.58 |
+| FluentSnippets | `easy-code-manager` | 10.60 |
 | Ninja Tables | `ninja-tables` | 5.5.3 |
 | Ninja Charts | `ninja-charts` | 3.6.0 |
 | WP Social Ninja | `wp-social-reviews` | 4.5.2 |
@@ -72,7 +72,7 @@ And HighLevel's [LeadConnector](https://wordpress.org/plugins/leadconnector/) 4.
 chat widget and calendars on the site. It is installed **off** (`OFF_PLUGINS` in [`build.sh`](build.sh)) and only the
 `highlevel` site type turns it on.
 
-And WordPress's [MCP Adapter](https://wordpress.org/plugins/mcp-adapter/) 0.7.3 (`mcp-adapter`), installed off and turned on by
+And WordPress's [MCP Adapter](https://wordpress.org/plugins/mcp-adapter/) 0.7.4 (`mcp-adapter`), installed off and turned on by
 AnyPress Client on every site type (it is always on, with no switch). AI apps that speak MCP can work on the site's
 pages and design, and set up AutomatorWP automations through AutomatorWP's own abilities, at `/wp-json/mcp/anypress`, signed in as a WordPress user with an application password; Dashboard →
 Your plan → AI apps (MCP) shows the address. It is pinned in [`build.sh`](build.sh) (`OFF_PLUGINS`) and isn't in

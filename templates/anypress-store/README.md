@@ -15,7 +15,7 @@ Plugins are listed in the order AnyPress shows them everywhere.
 | FluentAuth | `fluent-security` | 3.2.0 |
 | FluentSMTP | `fluent-smtp` | 2.5.0 |
 | FluentCRM | `fluent-crm` | 3.3.7 |
-| Fluent Forms | `fluentform` | 7.0.0 |
+| Fluent Forms | `fluentform` | 7.0.1 |
 | FluentBooking | `fluent-booking` | 2.7.0 |
 | FluentCart | `fluent-cart` | 2.3.5 |
 | FluentCommunity | `fluent-community` | 2.18.0 |

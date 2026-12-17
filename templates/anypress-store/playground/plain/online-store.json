@@ -167,7 +167,7 @@
 			"step": "installPlugin",
 			"pluginData": {
 				"resource": "url",
-				"url": "https://downloads.wordpress.org/plugin/ninja-tables.5.5.3.zip",
+				"url": "https://downloads.wordpress.org/plugin/ninja-tables.5.5.4.zip",
 				"caption": "Installing ninja-tables"
 			},
 			"options": {

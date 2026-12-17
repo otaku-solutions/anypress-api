@@ -168,7 +168,7 @@
 			"step": "installPlugin",
 			"pluginData": {
 				"resource": "url",
-				"url": "https://downloads.wordpress.org/plugin/ninja-tables.5.5.3.zip",
+				"url": "https://downloads.wordpress.org/plugin/ninja-tables.5.5.4.zip",
 				"caption": "Installing ninja-tables"
 			},
 			"options": {
@@ -245,7 +245,7 @@
 			"step": "installPlugin",
 			"pluginData": {
 				"resource": "url",
-				"url": "https://downloads.wordpress.org/plugin/leadconnector.4.0.8.zip",
+				"url": "https://downloads.wordpress.org/plugin/leadconnector.4.0.9.zip",
 				"caption": "Installing leadconnector"
 			},
 			"options": {

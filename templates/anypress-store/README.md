@@ -24,7 +24,7 @@ Plugins are listed in the order AnyPress shows them everywhere.
 | Fluent Support | `fluent-support` | 2.5.2 |
 | FluentComments | `fluent-comments` | 2.1.1 |
 | FluentSnippets | `easy-code-manager` | 10.60 |
-| Ninja Tables | `ninja-tables` | 5.5.3 |
+| Ninja Tables | `ninja-tables` | 5.5.4 |
 | Ninja Charts | `ninja-charts` | 3.6.0 |
 | WP Social Ninja | `wp-social-reviews` | 4.5.2 |
 | Rank Math SEO | `seo-by-rank-math` | 1.0.285 |
@@ -68,7 +68,7 @@ for signups, offers and booking forms, and Carousel, Counter, Map, Countdown, Be
 Phone Bar, Location Finder and Age Check blocks (0.4.3). A release is pinned by version and checksum in [`build.sh`](build.sh)
 (`BLOCKS_VERSION`, `BLOCKS_SHA256`) and it is active on every site type.
 
-And HighLevel's [LeadConnector](https://wordpress.org/plugins/leadconnector/) 4.0.8 (`leadconnector`): HighLevel forms,
+And HighLevel's [LeadConnector](https://wordpress.org/plugins/leadconnector/) 4.0.9 (`leadconnector`): HighLevel forms,
 chat widget and calendars on the site. It is installed **off** (`OFF_PLUGINS` in [`build.sh`](build.sh)) and only the
 `highlevel` site type turns it on.
 

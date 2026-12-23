@@ -44,7 +44,7 @@ OFF_PLUGINS="
 mcp-adapter 0.7.4 60d0b724a97690823324cb2251259dfa855bfeb51edc3f97c8a4e2eefc310cc9
 leadconnector 4.0.10 a5ba22cf2f2f75d50104d999344daa958fa14fe2eabc144c01e636fbbf6ec50b
 polylang 3.9.3 7174182164b6a1cbedf19f961af733c11342b252c5d9de82b19245c92e8554f6
-redis-cache 3.1.1 551121b940085387596361b389c255bb1a08f3f69766f6ef6bb2decaa6d9c387
+redis-cache 3.1.2 3bb0655d810ade7d9f09bc5c59ba790ad9bc16619a042b5b97036d7747a9d26b
 "
 # Plugins that aren't on wordpress.org: slug version sha256, zipped in plugins/<slug>-<version>.zip (GPL, from the vendor).
 # FluentToolkit (WPManageNinja's "FluentHub": one dashboard for the Fluent plugins) updates itself from the vendor afterwards.

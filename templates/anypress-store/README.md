@@ -28,7 +28,7 @@ Plugins are listed in the order AnyPress shows them everywhere.
 | Ninja Charts | `ninja-charts` | 3.6.0 |
 | WP Social Ninja | `wp-social-reviews` | 4.5.2 |
 | Rank Math SEO | `seo-by-rank-math` | 1.0.285 |
-| AutomatorWP | `automatorwp` | 6.1.7 |
+| AutomatorWP | `automatorwp` | 6.1.8 |
 | WP Fusion Lite | `wp-fusion-lite` | 3.48.3 |
 
 FluentComments runs the comment form on posts: comments post without a page reload, spam is stopped without a CAPTCHA,

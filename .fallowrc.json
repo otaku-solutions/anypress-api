@@ -11,7 +11,8 @@
     "mcp/skills/**/scripts/*.mjs",
     ".github/pins/pins.mjs",
     "templates/anypress-store/playground/blueprints.mjs",
-    "templates/anypress-store/dolt-check/*.mjs"
+    "templates/anypress-store/dolt-check/*.mjs",
+    "playground/mcp-check.mjs"
   ],
   // Installed for the packages that run from the root (npm run mcp), for build tools named in config files rather
   // imported (shadcn's CSS, Tailwind's PostCSS plugin, release-it, the Zapier CLI), and Playwright, which the agent's
@@ -32,7 +33,8 @@
   // Postgres tools in the API image, and the CLI the Zapier package installs.
   "ignoreBinaries": ["pg_dump", "pg_restore", "zapier-platform"],
   // shadcn/ui and AI Elements components are copied in whole; the panel uses only some of each.
-  "ignoreFindings": ["agent/panel/src/components/ui/**", "agent/panel/src/components/ai-elements/**"],
+  // playground/mcp-check.mjs runs in the Build Playground workflow with its own packages, matched to the Playground build.
+  "ignoreFindings": ["agent/panel/src/components/ui/**", "agent/panel/src/components/ai-elements/**", "playground/mcp-check.mjs"],
   "rules": {
     // Same-named types in unrelated modules (a store's Brand, a DNS record) are fine.
     "duplicate-exports": "off",

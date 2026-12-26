@@ -56,3 +56,15 @@ Most site tools take an `action`; read actions need the `site:read` scope and wr
 | `site_languages` | `read`, `on`, `off`: the site in more than one language (Polylang). When on, each page has a copy per language, visitors pick a language in the menu, and addresses look like `/es/`. Plugins' buttons and screens follow the visitor's language; text typed into the shop, forms and emails is not translated. AnyPress Client 2.25.0 or newer |
 
 The read-only server (`/mcp/read-only`) offers only the actions that read.
+
+## Try the abilities on a demo
+
+The same site tools are WordPress abilities in AnyPress Client (category `anypress`), so an agent can try them on a demo website in its own browser, with no store and no AnyPress account, through WordPress Playground's MCP server ([`@wp-playground/mcp`](https://www.npmjs.com/package/@wp-playground/mcp)):
+
+1. Open a site type's demo on demo.anypress.site, for example `https://demo.anypress.site/?blueprint-url=https://raw.githubusercontent.com/otaku-solutions/anypress-api/main/templates/anypress-store/playground/website.json`, and let it finish building.
+2. Save it in the browser (Playground's **Save** button, then **Save in browser storage**). Playground then opens it at `?site-slug=<name>`.
+3. Add Playground's MCP server to the agent, pointed at demo.anypress.site. In Claude Code: `claude mcp add --transport stdio wordpress-playground -- npx -y @wp-playground/mcp --url=https://demo.anypress.site/ --port=9777`. The port is fixed here so the address in the next step stays the same.
+4. Open the saved demo again with the MCP port added: `https://demo.anypress.site/?site-slug=<name>&mcp-port=9777`. The page connects to the MCP server on your computer.
+5. The agent lists the abilities with `playground_request` `GET /wp-json/wp-abilities/v1/abilities?category=anypress` and runs one with `GET` (read-only) or `POST` (changes) on `/wp-json/wp-abilities/v1/abilities/<name>/run`, for example `anypress/get-site`.
+
+Playground refuses to build from a Blueprint while the MCP server is connected (`blueprint-url` together with `mcp-port`), to keep an agent's tools away from a Blueprint someone else wrote. That is why the demo is built and saved first. The demo lives only in that browser; nothing reaches a real store. The Build Playground workflow checks this route on each Playground build (`playground/mcp-check.mjs`).

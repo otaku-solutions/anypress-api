@@ -85,7 +85,8 @@ jobs:
           tools: composer
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          # Playground's CLI needs Node 24.18 or newer.
+          node-version: 24
       - name: Playground check (${{ matrix.site_type }})
         env:
           API_REPO: ${{ github.workspace }}/api

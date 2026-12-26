@@ -15,7 +15,7 @@ WP_SHA256=${WP_SHA256:-cd44160a3fcce179fe170331132fcfc05e84e2f9284e2aad38df2aea6
 # wordpress.org plugins: slug version sha256, in the order AnyPress lists them. All installed and active (roles.json
 # switches them per site type).
 PLUGINS="
-fluent-security 3.2.0 02df13567404a5647a68a22a0521eb10569ff97e50f62ad6756486187a28824f
+fluent-security 3.2.1 8a2f2cc323b62f9a5b69641ba1e6302f9d9fdd71d9377e5d84c7d7a2fc36ed0c
 fluent-smtp 2.6.0 c1b824effe1468c8bbba5b666a2780b42c72eff8d0f91275cd38e2003f7166c6
 fluent-crm 3.3.7 cb0c83c6af896bf9f18abd66a36cce150dc4270ac3667644ee329713cf96f403
 fluentform 7.0.1 37de7df97b754a8b78c64a95b03926e591111b8bcfe1e8cbe134c2acb6510b82

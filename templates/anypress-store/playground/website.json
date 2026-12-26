@@ -36,7 +36,7 @@
 			"step": "installPlugin",
 			"pluginData": {
 				"resource": "url",
-				"url": "https://downloads.wordpress.org/plugin/fluent-security.3.2.1.zip",
+				"url": "https://downloads.wordpress.org/plugin/fluent-security.3.2.2.zip",
 				"caption": "Installing fluent-security"
 			},
 			"options": {

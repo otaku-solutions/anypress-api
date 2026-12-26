@@ -13,6 +13,8 @@ on:
   push:
     branches: ['claude/demo-playground-*']
     paths: ['playground/**', '.github/workflows/playground.yml']
+  pull_request:
+    paths: ['playground/**', '.github/workflows/playground.yml']
 
 permissions:
   contents: write
@@ -60,6 +62,19 @@ jobs:
           tar -C upstream/dist/packages/playground/wasm-wordpress-net -czf playground.tar.gz .
           ls -l playground.tar.gz
           sha256sum playground.tar.gz | tee playground.tar.gz.sha256
+      # An agent can use a demo's abilities through Playground's own MCP server (docs/site-editing.md): open the Website
+      # demo on this build, save it in the browser, reopen it with the MCP server and run a read-only ability.
+      - name: Check abilities through Playground's MCP server
+        run: |
+          cp -r upstream/dist/packages/playground/wasm-wordpress-net /tmp/site
+          mkdir /tmp/site/bp && cp templates/anypress-store/playground/website.json /tmp/site/bp/
+          (cd /tmp/site && python3 -m http.server 8099 --bind 127.0.0.1 > /tmp/serve.log 2>&1 &)
+          mkdir /tmp/check && cp playground/mcp-check.mjs /tmp/check/
+          cd /tmp/check
+          npm init -y > /dev/null
+          npm install --no-audit --no-fund "@wp-playground/mcp@${VERSION#v}" @modelcontextprotocol/client@2 playwright
+          npx playwright install --with-deps chromium
+          node mcp-check.mjs http://localhost:8099 http://localhost:8099/bp/website.json
       - uses: actions/upload-artifact@v7
         with:
           name: playground-${{ env.VERSION }}

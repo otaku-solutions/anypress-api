@@ -14,7 +14,12 @@ import { TEST_SECRETS_KEY } from '../../test/helpers.ts';
 import { startHarness, type Harness, type Store } from './harness.ts';
 
 const CLIENT = process.env.ANYPRESS_CLIENT_DIR ? resolve(process.env.ANYPRESS_CLIENT_DIR) : '';
-const WP = process.env.PLAYGROUND_WP || '7.1.4';
+// The WordPress stores run: the store template's pinned version, which the Update pins workflow moves.
+const WP =
+  process.env.PLAYGROUND_WP ||
+  readFileSync(new URL('../../templates/anypress-store/build.sh', import.meta.url), 'utf8').match(
+    /WP_VERSION=\$\{WP_VERSION:-([0-9.]+)\}/,
+  )![1];
 const STARTER_PAGES = new URL('../../templates/anypress-store/mu-plugins/anypress-patterns.php', import.meta.url);
 
 let h: Harness;

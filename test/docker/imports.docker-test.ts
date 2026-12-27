@@ -74,6 +74,8 @@ interface Fixture {
   info?: Record<string, unknown>;
   /** The old site's address in anypress.json. */
   home?: string;
+  /** Files beside the old site's WordPress, packed under root/ as the plugin packs robots.txt and the like. */
+  root?: Record<string, string>;
 }
 
 /** Packs an export archive as the plugin does, and answers the URL the agent downloads it from. */
@@ -93,6 +95,10 @@ function archive(name: string, f: Fixture = {}): string {
   for (const [path, body] of Object.entries(f.files ?? {})) {
     mkdirSync(dirname(join(dir, 'wp-content', path)), { recursive: true });
     writeFileSync(join(dir, 'wp-content', path), body);
+  }
+  for (const [file, body] of Object.entries(f.root ?? {})) {
+    mkdirSync(join(dir, 'root'), { recursive: true });
+    writeFileSync(join(dir, 'root', file), body);
   }
   execFileSync('tar', ['-czf', join(fixtures, `${name}.tar.gz`), '-C', dir, '.']);
   chmodSync(join(fixtures, `${name}.tar.gz`), 0o644);
@@ -479,5 +485,50 @@ describe('a site moved in is held until it goes live', () => {
     const broken = inAgent('sh', '-c', "cd /tmp && rm -rf r && mkdir r && wp --path=/var/www/html --skip-plugins --skip-themes db export r/database.sql >/dev/null && printf \"INSERT INTO wp_options (option_name, option_value) VALUES ('siteurl', 'twice');\\n\" >> r/database.sql && cd r && tar -czf /tmp/broken.tar.gz . && echo ok");
     expect(broken.trim()).toBe('ok');
     expect(() => agent('restore', { url: 'file:///tmp/broken.tar.gz', home: HOME })).toThrow(/the database could not be restored: .*Duplicate entry 'siteurl'/);
+  });
+});
+
+describe("the files a moved site kept beside WordPress", () => {
+  /** What the store answers at a path, as a visitor on its own address gets it: status, type and body. */
+  const fetchPath = (path: string) =>
+    JSON.parse(
+      inAgent(
+        'php', '-r',
+        `$c = curl_init('http://wordpress${path}'); curl_setopt_array($c, [CURLOPT_HTTPHEADER => ['Host: store.example.test', 'X-Forwarded-Proto: https'], CURLOPT_RETURNTRANSFER => true]); $b = curl_exec($c); echo json_encode(['status' => curl_getinfo($c, CURLINFO_RESPONSE_CODE), 'to' => curl_getinfo($c, CURLINFO_REDIRECT_URL), 'type' => curl_getinfo($c, CURLINFO_CONTENT_TYPE), 'body' => $b]);`,
+      ),
+    );
+  const robots = 'User-agent: *\nDisallow: /private/\nSitemap: https://old.example.com/sitemap_index.xml\n';
+
+  it('answers ads.txt and the ownership files as they were, and robots.txt once live, with the sitemap on the new address', () => {
+    const { restored } = moveIn('rooted', {
+      root: {
+        'robots.txt': robots,
+        'ads.txt': 'google.com, pub-123, DIRECT, f08c47fec0942fa0\n',
+        'google1a2b3c4d5e6f7a8b.html': 'google-site-verification: google1a2b3c4d5e6f7a8b.html',
+        'BingSiteAuth.xml': '<?xml version="1.0"?><users><user>ABC123</user></users>',
+        // Not one of the names: never kept, whatever an archive holds.
+        'wp-config.php': '<?php // the old host',
+        'notes.html': 'private',
+      },
+    });
+    expect(restored.rootFiles).toEqual(['BingSiteAuth.xml', 'ads.txt', 'google1a2b3c4d5e6f7a8b.html', 'robots.txt']);
+    expect(fileExists('/var/www/html/wp-content/.anypress-root/wp-config.php')).toBe(false);
+    expect(fetchPath('/ads.txt')).toMatchObject({ status: 200, type: 'text/plain; charset=utf-8', body: 'google.com, pub-123, DIRECT, f08c47fec0942fa0\n' });
+    expect(fetchPath('/google1a2b3c4d5e6f7a8b.html')).toMatchObject({ status: 200, type: 'text/html; charset=utf-8', body: 'google-site-verification: google1a2b3c4d5e6f7a8b.html' });
+    expect(fetchPath('/BingSiteAuth.xml')).toMatchObject({ status: 200, type: 'application/xml; charset=utf-8' });
+    expect(fetchPath('/notes.html')).not.toMatchObject({ status: 200, body: 'private' });
+    // Held: search engines are still told to stay out.
+    const held = fetchPath('/robots.txt');
+    expect(held, JSON.stringify(held)).toMatchObject({ body: 'User-agent: *\nDisallow: /\n' });
+    agent('go-live');
+    expect(fetchPath('/robots.txt').body).toBe('User-agent: *\nDisallow: /private/\nSitemap: https://store.example.test/sitemap_index.xml\n');
+    // A backup carries them: they live in wp-content.
+    expect(fileExists('/var/www/html/wp-content/.anypress-root/ads.txt')).toBe(true);
+  });
+
+  it('keeps none from a site moved in without them, and drops what an earlier move kept', () => {
+    expect(moveIn('unrooted').restored.rootFiles).toEqual([]);
+    expect(fileExists('/var/www/html/wp-content/.anypress-root')).toBe(false);
+    expect(fetchPath('/ads.txt').status).not.toBe(200);
   });
 });

@@ -174,6 +174,10 @@ describe('Sign in with your website', () => {
       expect(JSON.parse(sent[0]?.body ?? '')).toEqual({ redirects });
       const refused = await client.callTool({ name: 'site_redirects', arguments: { action: 'add', redirects: [{ from: '/a', to: 'https://elsewhere.example/' }] } });
       expect(refused.isError).toBe(true);
+      for (const to of ['//elsewhere.example/x', '/\\elsewhere.example/x', '/\t/elsewhere.example/x']) {
+        const other = await client.callTool({ name: 'site_redirects', arguments: { action: 'add', redirects: [{ from: '/a', to }] } });
+        expect(other.isError, to).toBe(true);
+      }
       expect(sent).toHaveLength(1);
     } finally {
       t.deps.siteFetch = before;

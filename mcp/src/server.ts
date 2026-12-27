@@ -981,7 +981,7 @@ export function createWaasMcpServer(client: WaasClient, options: WaasMcpOptions 
         .array(
           z.object({
             from: z.string().min(1).describe('The old page’s address: a path such as /about-us, or its full link on the old site'),
-            to: z.union([z.number().int().positive(), z.string().startsWith('/')]).describe('The new page: its id (site_pages list) or a path on this site, such as /about'),
+            to: z.union([z.number().int().positive(), z.string().refine((to) => /^\/(?![/\\])/.test(to.replace(/[\t\r\n]/g, '')), 'a path on this site, starting with one /')]).describe('The new page: its id (site_pages list) or a path on this site, such as /about'),
           }),
         )
         .min(1)

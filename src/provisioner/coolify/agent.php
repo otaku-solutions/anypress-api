@@ -272,17 +272,30 @@ function reprint_fetch(array $source): array
 function set_home(string $home): void
 {
     $old = wpMayFail('option', 'get', 'home');
-    if ($old && rtrim($old, '/') !== rtrim($home, '/')) replace_urls(url_pairs($old, $home));
+    if ($old && rtrim($old, '/') !== rtrim($home, '/')) replace_urls(url_pairs($old, $home), true);
     wp('option', 'update', 'home', $home);
     wp('option', 'update', 'siteurl', $home);
 }
 
-/** Runs each search-replace pair over the site's tables, longest first: a path goes before the bare host it starts with. GUIDs keep the old address, as WordPress wants. */
-function replace_urls(array $pairs): void
+/**
+ * Runs each search-replace pair over the site's tables, longest first: a path goes before the bare host it starts with.
+ * GUIDs keep the old address, as WordPress wants. With `$whole` (a store's own domain changing), or when one pair's
+ * address is part of another's new address (www.example.com and example.com moving to example.com.au), an address
+ * only matches where its host ends (https://example.com is not the start of https://example.com.au), so no pair
+ * rewrites another's result; WP-CLI's regex mode reads every row, so plain pairs keep the faster search otherwise.
+ */
+function replace_urls(array $pairs, bool $whole = false): void
 {
     uksort($pairs, fn ($a, $b) => strlen($b) <=> strlen($a) ?: strcmp($a, $b));
+    foreach (array_keys($pairs) as $from) {
+        foreach ($pairs as $to) $whole = $whole || strpos($to, $from) !== false;
+    }
     foreach ($pairs as $from => $to) {
-        wp('search-replace', $from, $to, '--all-tables-with-prefix', '--skip-columns=guid', '--quiet');
+        if (!$whole) {
+            wp('search-replace', $from, $to, '--all-tables-with-prefix', '--skip-columns=guid', '--quiet');
+            continue;
+        }
+        wp('search-replace', preg_quote($from, '#') . '(?![\\w.-])', strtr($to, ['\\' => '\\\\', '$' => '\\$']), '--regex', '--regex-delimiter=#', '--all-tables-with-prefix', '--skip-columns=guid', '--quiet');
     }
 }
 
@@ -523,6 +536,8 @@ function clean_import_db(string $prefix, string $home): array
         $cleared[] = 'anypress_export_state';
     }
     if (wpMayFail('cron', 'event', 'delete', 'anypress_export_cleanup') !== null) $cleared[] = 'anypress_export_cleanup';
+    // A site moved in from an AnyPress store that never launched brings the template's launch flag: its own blog_public stays.
+    if (wpMayFail('option', 'get', 'anypress_index_at_launch') !== null && wpMayFail('option', 'delete', 'anypress_index_at_launch') !== null) $cleared[] = 'anypress_index_at_launch';
     // Reprint's access settings from the old site (the store's own key among them); the plugin itself is left behind (IMPORT_DROP).
     foreach (['reprint_server_public_keys', 'reprint_server_connection_token', 'reprint_server_push_authorized_token_fingerprint'] as $option) {
         if (wpMayFail('option', 'get', $option) !== null && wpMayFail('option', 'delete', $option) !== null) $cleared[] = $option;
@@ -2404,14 +2419,15 @@ switch ($op) {
     case 'configure': {
         install_guard();
         if (!empty($args['home'])) set_home($args['home']);
-        foreach ($args['options'] ?? [] as $name => $value) wp('option', 'update', (string) $name, (string) $value);
         // A store from a template is hidden from search engines while it is on its temporary address (the template's
         // build sets anypress_index_at_launch). The first time it has its own domain they are let in, once: a site moved
-        // in keeps its own setting, and an owner who hides the site again later keeps it hidden.
+        // in keeps its own setting (clean_import_db drops the flag), an owner who hides the site again later keeps it
+        // hidden, and a blog_public sent in options below wins.
         if (!empty($args['launch']) && wpMayFail('option', 'get', 'anypress_index_at_launch') === '1') {
             wp('option', 'update', 'blog_public', '1');
             wp('option', 'delete', 'anypress_index_at_launch');
         }
+        foreach ($args['options'] ?? [] as $name => $value) wp('option', 'update', (string) $name, (string) $value);
         // Who still gets email while the store is held (mu-plugins/waas-hold.php), besides its administration address.
         if (isset($args['holdAllow']) && is_array($args['holdAllow'])) {
             $allow = array_values(array_filter(array_map('strval', $args['holdAllow']), fn ($e) => filter_var($e, FILTER_VALIDATE_EMAIL)));

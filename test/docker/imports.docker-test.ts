@@ -262,6 +262,23 @@ describe('moving a site in, on MariaDB', () => {
     expect([option('home'), option('siteurl')]).toEqual([domain, domain]);
   });
 
+  it('matches whole hosts on a domain switch, so a new domain that starts with the old one is not rewritten twice', () => {
+    moveIn('overlap', { sql: post(903, 'page', '') });
+    const set = (home: string, content: string) => {
+      wp('option', 'update', 'home', home);
+      wp('option', 'update', 'siteurl', home);
+      wp('db', 'query', `UPDATE wp_posts SET post_content = '${content}' WHERE ID = 903`);
+    };
+    // www.example.test moving to example.test.au: the www pair runs first, then the bare host must not match its result.
+    set('https://www.example.test', 'https://www.example.test/page https://example.test/a https%3A%2F%2Fwww.example.test%2Fb https://example.test.au/kept');
+    agent('configure', { home: 'https://example.test.au' });
+    expect(sql('SELECT post_content FROM wp_posts WHERE ID = 903')).toBe('https://example.test.au/page https://example.test.au/a https%3A%2F%2Fexample.test.au%2Fb https://example.test.au/kept');
+    // shop.test moving to shop.test.au, with a link to another site whose name starts the same.
+    set('https://shop.test', 'https://www.shop.test/about http://shop.test https://shop.testing.example/x');
+    agent('configure', { home: 'https://shop.test.au' });
+    expect(sql('SELECT post_content FROM wp_posts WHERE ID = 903')).toBe('https://shop.test.au/about https://shop.test.au https://shop.testing.example/x');
+  });
+
   it('lets search engines in the first time a store from the template has its own domain, and only once', () => {
     moveIn('launch');
     // A site moved in has no mark from the template: it keeps its own setting.
@@ -276,6 +293,20 @@ describe('moving a site in, on MariaDB', () => {
     // An owner who hides the site again keeps it hidden through later domain changes.
     wp('option', 'update', 'blog_public', '0');
     agent('configure', { home: 'https://three.example.test', launch: true });
+    expect(option('blog_public')).toBe('0');
+    // A blog_public sent with the launch wins over it, and the mark is used up.
+    wp('option', 'update', 'anypress_index_at_launch', '1');
+    agent('configure', { home: 'https://four.example.test', launch: true, options: { blog_public: '0' } });
+    expect(option('blog_public')).toBe('0');
+    expect(sql("SELECT COUNT(*) FROM wp_options WHERE option_name = 'anypress_index_at_launch'")).toBe('0');
+  });
+
+  it('drops the launch mark a site moved in from an unlaunched AnyPress store brings, so its own setting stays', () => {
+    const { restored } = moveIn('marked', {
+      sql: "UPDATE `{p}options` SET option_value = '0' WHERE option_name = 'blog_public'; INSERT INTO `{p}options` (option_name, option_value, autoload) VALUES ('anypress_index_at_launch', '1', 'no');",
+    });
+    expect(restored.cleared).toEqual(expect.arrayContaining(['anypress_index_at_launch']));
+    agent('configure', { home: 'https://marked.example.test', launch: true });
     expect(option('blog_public')).toBe('0');
   });
 });

@@ -254,8 +254,15 @@ export const STORE_SETUP = 26;
 const storeName = (storeId: string) => `store-${storeId}`;
 const versionName = (versionId: string) => `version-${versionId}`;
 const https = (domain: string) => `https://${domain}`;
-/** Whether `domain` is the store's own, not the address it starts at (t-<id8>.<stores domain>, routes/tenants.ts). */
-const ownDomain = (storeId: string, domain: string) => !domain.toLowerCase().startsWith(`t-${storeId.slice(0, 8).toLowerCase()}.`);
+/**
+ * Whether `domain` is the store's own, not the address it starts at: t-<id8>.<stores domain>, or t-<id8>-s.<stores
+ * domain> when the id starts with eight digits (dnsSafeLabel in tenants.ts, routes/tenants.ts).
+ */
+const ownDomain = (storeId: string, domain: string) => {
+  const label = domain.toLowerCase().split('.')[0];
+  const id8 = storeId.slice(0, 8).toLowerCase();
+  return label !== `t-${id8}` && label !== `t-${id8}-s`;
+};
 const urlsFor = (domains: string[]) => [{ name: 'wordpress', url: domains.map(https).join(',') }];
 const assistantFor = (storeId: string, domains: string[]) => ({ router: `${storeName(storeId)}-assistant`, domains });
 const b64 = (s: string) => Buffer.from(s).toString('base64');

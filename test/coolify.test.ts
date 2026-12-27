@@ -1312,6 +1312,16 @@ describe('CoolifyProvisioner', () => {
     expect(cloud.agentOps.at(-1)).toEqual(expect.objectContaining({ op: 'configure', args: { home: 'https://t-0b8f6a0e.stores.example.com' } }));
   });
 
+  it('keeps search engines out on a temporary address whose id starts with eight digits (t-<id8>-s)', async () => {
+    const storeId = '12345678-6f43-4a51-9d0a-3f5d6a1e2c11';
+    await p.createStore({ ...storeInput, storeId, mainDomain: 't-12345678-s.stores.example.com', redirectDomains: [] });
+    expect(cloud.agentOps.find((o) => o.op === 'configure')!.args).not.toHaveProperty('launch');
+    await p.setDomains({ storeId, mainDomain: 't-12345678-s.stores.example.com', redirectDomains: [] });
+    expect(cloud.agentOps.at(-1)).toEqual(expect.objectContaining({ op: 'configure', args: { home: 'https://t-12345678-s.stores.example.com' } }));
+    await p.setDomains({ storeId, mainDomain: 'bakery.example.com', redirectDomains: [] });
+    expect(cloud.agentOps.at(-1)).toMatchObject({ op: 'configure', args: { home: 'https://bakery.example.com', launch: true } });
+  });
+
   it('after a restart, waits for Coolify to show it before waiting for healthy (statuses lag the call)', async () => {
     await p.createStore(storeInput);
     cloud.addVersion('v9');

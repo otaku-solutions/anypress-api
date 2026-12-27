@@ -72,8 +72,10 @@ export function siteRoutes(deps: Deps) {
     const body = validateBody<{ name: string; email: string; role: 'editor' | 'administrator' }>('InviteParams', await readJson(c));
     const answer = await siteOf(tenant)({ method: 'POST', path: '/users', body });
     if (answer.status === 201) return c.json(answer.body as object, 201);
-    if (answer.status === 404 || answer.status === 401) throw new HttpError(502, "The website's AnyPress Client is older than 2.59.0: it can't invite people yet");
-    const message = (answer.body as { message?: string } | null)?.message ?? `The website answered ${answer.status}`;
+    if (answer.status === 401) throw new HttpError(502, 'The store refused the request: it has no site key yet (it gets one on its next setup)');
+    if (answer.status === 404) throw new HttpError(502, "The website's AnyPress Client is older than 2.59.0: it can't invite people yet");
+    const said = (answer.body as { message?: unknown } | null)?.message;
+    const message = typeof said === 'string' && said ? said : `The website answered ${answer.status}`;
     if (answer.status === 409) throw new HttpError(409, message);
     if (answer.status >= 400 && answer.status < 500) throw badRequest(message);
     throw new HttpError(502, message);

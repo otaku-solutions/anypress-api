@@ -471,6 +471,14 @@ describe('POST /v1/tenants/invite', () => {
     const old = await invite({ name: 'Ana', email: 'ana@example.com', role: 'editor' });
     expect(old.status).toBe(502);
     expect((await old.json()).message).toMatch(/older than 2\.59\.0/);
+    storeAnswer = { status: 401, body: { code: 'waas_site_unauthorized' } };
+    const refused = await invite({ name: 'Ana', email: 'ana@example.com', role: 'editor' });
+    expect(refused.status).toBe(502);
+    expect((await refused.json()).message).toMatch(/no site key yet/);
+    storeAnswer = { status: 400, body: { message: { not: 'text' } } };
+    const odd = await invite({ name: 'Ana', email: 'ana@example.com', role: 'editor' });
+    expect(odd.status).toBe(400);
+    expect((await odd.json()).message).toBe('The website answered 400');
     storeAnswer = { status: 200, body: { ok: true } };
   });
 

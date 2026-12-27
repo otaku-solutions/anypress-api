@@ -40,6 +40,7 @@ function fakeNet(templates: string[]): DomainConnectNet & { fetched: string[]; t
     async resolveNs(name) {
       if (name === 'example.com') return ['Dee.NS.Cloudflare.com.', 'ada.ns.cloudflare.com'];
       if (name === 'other.example') return ['ns2.some-dns.example', 'ns1.some-dns.example'];
+      if (name === 'wix.example') return ['ns1.wix.com', 'ns2.wix.com'];
       throw new Error('ENODATA');
     },
     fetch: (async (url: string) => {
@@ -195,6 +196,9 @@ describe('store Domain Connect routes', () => {
     expect(body.connect).toMatchObject({ supported: false, url: null });
     // An unknown DNS host is named by its nameservers' domain.
     expect(body.dnsHost).toEqual({ name: 'some-dns.example', nameservers: ['ns1.some-dns.example', 'ns2.some-dns.example'] });
+    // Wix runs DNS on wix.com nameservers as well as wixdns.net ones.
+    body = await (await setup('wix.example')).json();
+    expect(body.dnsHost).toEqual({ name: 'Wix', nameservers: ['ns1.wix.com', 'ns2.wix.com'] });
 
     // Pointing here once its only A is the server's; a stale AAAA beside it still counts as not.
     const resolve4 = net.resolve4, resolve6 = net.resolve6;

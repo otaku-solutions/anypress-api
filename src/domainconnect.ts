@@ -186,7 +186,7 @@ const DNS_HOSTS: [RegExp, string][] = [
   [/(^|\.)name\.com$/, 'Name.com'],
   [/(^|\.)(ui-dns\.\w+|ionos\.\w+)$/, 'IONOS'],
   [/(^|\.)hover\.com$/, 'Hover'],
-  [/(^|\.)wixdns\.net$/, 'Wix'],
+  [/(^|\.)wixdns\.net$|^ns\d*\.wix\.com$/, 'Wix'],
   [/(^|\.)dnsimple(-edge)?\.\w+$/, 'DNSimple'],
   [/(^|\.)linode\.com$/, 'Akamai (Linode)'],
   [/(^|\.)bluehost\.com$/, 'Bluehost'],

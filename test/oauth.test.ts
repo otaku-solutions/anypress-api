@@ -55,6 +55,7 @@ const TOOLS: Record<string, { area: string; access?: Access; actions?: Record<st
   site_menus: { area: 'site', actions: { list: 'read', update: 'write' } },
   add_image: { area: 'site', access: 'write' },
   site_languages: { area: 'site', actions: { read: 'read', on: 'write', off: 'write' } },
+  site_redirects: { area: 'site', actions: { list: 'read', add: 'write' } },
   business_profile: { area: 'site', actions: { read: 'read', save: 'write', undo: 'write' } },
   support: { area: 'stores', actions: { list: 'read', show: 'read', open: 'write', reply: 'write', close: 'write' } },
   read_reference: { area: 'site', actions: { start: 'write', wait: 'read', get: 'read', usage: 'read', check: 'read', add_products: 'write' } },

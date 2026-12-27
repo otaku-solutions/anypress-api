@@ -212,7 +212,7 @@
 			"step": "installPlugin",
 			"pluginData": {
 				"resource": "url",
-				"url": "https://downloads.wordpress.org/plugin/automatorwp.6.1.8.zip",
+				"url": "https://downloads.wordpress.org/plugin/automatorwp.6.1.9.zip",
 				"caption": "Installing automatorwp"
 			},
 			"options": {

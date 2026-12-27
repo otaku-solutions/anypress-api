@@ -11,6 +11,10 @@ An AI agent connected to the API's MCP server (`/mcp`, or `/mcp/site` for a webs
 
 The routes AnyPress Client answers, the signature format and its safety rules are in anypress-plugins' [docs/site-editing-api.md](https://github.com/otaku-solutions/anypress-plugins/blob/main/docs/site-editing-api.md).
 
+## Inviting people
+
+`POST /v1/tenants/invite?externalId=store-1042` with `{ "name", "email", "role": "editor" | "administrator" }` gives a person a WordPress login on the store and has the store send WordPress's own email with a link to set their password (AnyPress Client 2.59.0 or newer). It answers 201 with the login and `emailed` (false when the store made the login but could not send the email; the person can then use "Lost your password?" on its sign-in page), and 409 when the email already has one. Adding people goes only through this route: `POST /v1/tenants/site` refuses the store's `/users` path, so an AI app connected to the site can't add people.
+
 ## Site keys
 
 Each store's key is derived from `SECRETS_KEY` and the store's id (HKDF, then HMAC-SHA256), so the API stores no keys and can always derive one again. The Coolify provisioner gives each store its key as the `WAAS_SITE_KEY` variable: new stores when they are created, existing stores on the API's next start (store setup 4, which re-renders the store's compose file and restarts it once).

@@ -221,6 +221,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/invite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Invite a person to edit the website
+         * @description Added for AnyPress.
+         *
+         *     Gives a person a WordPress login on the store with the role picked (Editor runs pages and posts, Administrator runs everything) and has the store send WordPress's own email with a link to set their password. For the owner's account page on the shop. Needs AnyPress Client 2.59.0 or newer on the store; the tenant must be Done and not suspended.
+         */
+        post: operations["inviteTenantUser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/site/sign-in": {
         parameters: {
             query?: never;
@@ -3360,6 +3382,34 @@ export interface components {
             remaining: number;
             notes: string[];
         };
+        InviteParams: {
+            /** @description The person's name, shown in WordPress */
+            name: string;
+            /**
+             * Format: email
+             * @description Where the set-password email goes
+             */
+            email: string;
+            /**
+             * @description Editor runs pages and posts; Administrator runs everything
+             * @enum {string}
+             */
+            role: "editor" | "administrator";
+        };
+        InviteResult: {
+            /** @description The person's WordPress user id */
+            id: number;
+            /** @description Their WordPress username, also in the email */
+            login: string;
+            name: string;
+            email: string;
+            role: string;
+            /**
+             * @description False when the website made the login but could not send WordPress's email; the person can use "Lost your password?" on the sign-in page
+             * @enum {boolean}
+             */
+            emailed?: "editor" | "administrator";
+        };
         SiteRequestParams: {
             /**
              * @example POST
@@ -4036,6 +4086,86 @@ export interface operations {
                 content?: never;
             };
             /** @description The store did not answer, or refused the signature */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExceptionResult"];
+                };
+            };
+        };
+    };
+    inviteTenantUser: {
+        parameters: {
+            query?: {
+                /** @description The Id of the Tenant (required if externalId is omitted) */
+                tenantId?: string;
+                /**
+                 * @description The ExternalId of the Tenant (required if tenantId is omitted)
+                 * @example store-1042
+                 */
+                externalId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "name": "Ana Reyes",
+                 *       "email": "ana@example.com",
+                 *       "role": "editor"
+                 *     }
+                 */
+                "application/json": components["schemas"]["InviteParams"];
+            };
+        };
+        responses: {
+            /** @description The login was made and the email sent */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InviteResult"];
+                };
+            };
+            /** @description The validation of the request failed. See the message in the response to see why */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExceptionResult"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description That email already has a login on the website */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExceptionResult"];
+                };
+            };
+            /** @description The store did not answer, or its AnyPress Client is too old to invite people */
             502: {
                 headers: {
                     [name: string]: unknown;

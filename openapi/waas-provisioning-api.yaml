@@ -688,6 +688,68 @@ paths:
               schema:
                 $ref: '#/components/schemas/ExceptionResult'
       operationId: editTenantSite
+  /v1/tenants/invite:
+    post:
+      tags:
+      - TenantSite
+      summary: Invite a person to edit the website
+      description: 'Added for AnyPress.
+
+
+        Gives a person a WordPress login on the store with the role picked (Editor runs pages and posts, Administrator runs everything) and has the store send WordPress''s own email with a link to set their password. For the owner''s account page on the shop. Needs AnyPress Client 2.59.0 or newer on the store; the tenant must be Done and not suspended.'
+      operationId: inviteTenantUser
+      parameters:
+      - name: tenantId
+        in: query
+        description: The Id of the Tenant (required if externalId is omitted)
+        schema:
+          type: string
+          format: uuid
+      - name: externalId
+        in: query
+        description: The ExternalId of the Tenant (required if tenantId is omitted)
+        schema:
+          type: string
+        example: store-1042
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InviteParams'
+            example:
+              name: Ana Reyes
+              email: ana@example.com
+              role: editor
+      responses:
+        '201':
+          description: The login was made and the email sent
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InviteResult'
+        '400':
+          description: The validation of the request failed. See the message in the response to see why
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExceptionResult'
+        '401':
+          description: Unauthorized
+        '403':
+          description: Forbidden
+        '409':
+          description: That email already has a login on the website
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExceptionResult'
+        '502':
+          description: The store did not answer, or its AnyPress Client is too old to invite people
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExceptionResult'
   /v1/tenants/site/sign-in:
     post:
       tags:
@@ -6154,6 +6216,56 @@ components:
               images: { type: integer, description: Photos brought into the store for it }
         remaining: { type: integer, description: Products after this part; call again with offset + limit while above 0 }
         notes: { type: array, items: { type: string } }
+    InviteParams:
+      type: object
+      additionalProperties: false
+      required:
+      - name
+      - email
+      - role
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: The person's name, shown in WordPress
+        email:
+          type: string
+          format: email
+          description: Where the set-password email goes
+        role:
+          type: string
+          enum:
+          - editor
+          - administrator
+          description: Editor runs pages and posts; Administrator runs everything
+    InviteResult:
+      type: object
+      required:
+      - id
+      - login
+      - name
+      - email
+      - role
+      properties:
+        id:
+          type: integer
+          description: The person's WordPress user id
+        login:
+          type: string
+          description: Their WordPress username, also in the email
+        name:
+          type: string
+        email:
+          type: string
+        role:
+          type: string
+        emailed:
+          type: boolean
+          description: False when the website made the login but could not send WordPress's email; the person can use "Lost your password?" on the sign-in page
+          enum:
+          - editor
+          - administrator
     SiteRequestParams:
       type: object
       required:

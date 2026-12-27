@@ -427,3 +427,59 @@ describe('a store\'s languages from the dashboard', () => {
     expect((await old.json()).message).toContain('older AnyPress Client');
   });
 });
+
+describe('POST /v1/tenants/invite', () => {
+  const invite = (body: unknown, externalId = 'site-1') => t.call('POST', `/v1/tenants/invite?externalId=${externalId}`, { auth, body });
+
+  it("has the store make the person's login, signed, and answers it", async () => {
+    seen = [];
+    storeRoutes = { '/users': (body: { name: string; email: string; role: string }) => ({ id: 7, login: 'ana', ...body }) };
+    const fakeCreated = storeFetch;
+    // The store answers 201 for a new login.
+    t.deps.siteFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const res = await fakeCreated(input, init);
+      return new Response(await res.text(), { status: res.status === 200 ? 201 : res.status, headers: { 'content-type': 'application/json' } });
+    }) as typeof fetch;
+    try {
+      const response = await invite({ name: 'Ana Reyes', email: 'ana@example.com', role: 'editor' });
+      expect(response.status).toBe(201);
+      expect(await response.json()).toEqual({ id: 7, login: 'ana', name: 'Ana Reyes', email: 'ana@example.com', role: 'editor' });
+      expect(seen).toHaveLength(1);
+      expect(seen[0]!.url).toBe(`https://${mainDomain}/wp-json/anypress-client/v1/site/users`);
+      expect(seen[0]!.method).toBe('POST');
+      expect(seen[0]!.signatureOk).toBe(true);
+    } finally {
+      t.deps.siteFetch = storeFetch;
+      storeRoutes = null;
+    }
+  });
+
+  it('refuses a role other than editor or administrator, and a bad email, before asking the store', async () => {
+    seen = [];
+    expect((await invite({ name: 'Ana', email: 'ana@example.com', role: 'subscriber' })).status).toBe(400);
+    expect((await invite({ name: 'Ana', email: 'not an email', role: 'editor' })).status).toBe(400);
+    expect((await invite({ name: '', email: 'ana@example.com', role: 'editor' })).status).toBe(400);
+    expect(seen).toHaveLength(0);
+  });
+
+  it("passes on the store's 409 for an email it has, and says so when the store is too old", async () => {
+    storeAnswer = { status: 409, body: { code: 'anypress_user_exists', message: 'That email already has a login on this website.' } };
+    const taken = await invite({ name: 'Ana', email: 'ana@example.com', role: 'editor' });
+    expect(taken.status).toBe(409);
+    expect((await taken.json()).message).toBe('That email already has a login on this website.');
+    storeAnswer = { status: 404, body: { code: 'rest_no_route' } };
+    const old = await invite({ name: 'Ana', email: 'ana@example.com', role: 'editor' });
+    expect(old.status).toBe(502);
+    expect((await old.json()).message).toMatch(/older than 2\.59\.0/);
+    storeAnswer = { status: 200, body: { ok: true } };
+  });
+
+  it('keeps /users out of the general site route, so AI apps cannot add people', async () => {
+    seen = [];
+    for (const path of ['/users', '/users/3']) {
+      const response = await t.call('POST', '/v1/tenants/site?externalId=site-1', { auth, body: { method: 'POST', path, body: { name: 'X', email: 'x@example.com', role: 'administrator' } } });
+      expect(response.status).toBe(403);
+    }
+    expect(seen).toHaveLength(0);
+  });
+});

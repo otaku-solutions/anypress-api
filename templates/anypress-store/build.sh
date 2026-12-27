@@ -32,7 +32,7 @@ ninja-charts 3.6.0 3c9121c8de74f01f3b009193bde7d52d6ab637a1847564b5efd0a6d222ad7
 wp-social-reviews 4.5.2 4a38b9f4512cc1fe175045003dcbf2d1b384d9cdadcd27ab3a8cfa1fce88f2db
 seo-by-rank-math 1.0.285 ff732a4a30c3947122bbe83417573a5c48d39c26b6c627e46f955abba46dbbc4
 automatorwp 6.1.9 6a594c0b191787e4b4540e8db4e8e5d6d2c4ebf48663181490ebe097f2fba72c
-wp-fusion-lite 3.48.3 2fe6655ab3f8718628495d1c84fd93f8fcc3484397dba98be9ddca96c2fda95d
+wp-fusion-lite 3.48.4 5acca1ef093677f99d90d7106a6774a62cde1686243f68c042124ad9aece48c0
 "
 # wordpress.org plugins installed but left off: slug version sha256. AnyPress Client turns the MCP Adapter on on every
 # store (always on since AnyPress Client 2.18.0; not in roles.json).

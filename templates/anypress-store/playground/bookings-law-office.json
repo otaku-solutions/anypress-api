@@ -223,7 +223,7 @@
 			"step": "installPlugin",
 			"pluginData": {
 				"resource": "url",
-				"url": "https://downloads.wordpress.org/plugin/wp-fusion-lite.3.48.3.zip",
+				"url": "https://downloads.wordpress.org/plugin/wp-fusion-lite.3.48.4.zip",
 				"caption": "Installing wp-fusion-lite"
 			},
 			"options": {

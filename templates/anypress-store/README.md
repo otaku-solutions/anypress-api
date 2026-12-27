@@ -29,7 +29,7 @@ Plugins are listed in the order AnyPress shows them everywhere.
 | WP Social Ninja | `wp-social-reviews` | 4.5.2 |
 | Rank Math SEO | `seo-by-rank-math` | 1.0.285 |
 | AutomatorWP | `automatorwp` | 6.1.9 |
-| WP Fusion Lite | `wp-fusion-lite` | 3.48.3 |
+| WP Fusion Lite | `wp-fusion-lite` | 3.48.4 |
 
 FluentComments runs the comment form on posts: comments post without a page reload, spam is stopped without a CAPTCHA,
 and commenters are emailed when their comment is approved or someone replies to them ([`presets.php`](presets.php)

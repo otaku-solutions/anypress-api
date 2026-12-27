@@ -233,7 +233,7 @@ const VERIFICATION_TAGS: Record<string, string> = {
 };
 
 /** The ownership checks the home page shows search engines. Firecrawl puts every named meta tag into the metadata. */
-export function verificationOf(doc: Document): Record<string, string> {
+function verificationOf(doc: Document): Record<string, string> {
   const m = (doc.metadata ?? {}) as Record<string, unknown>;
   const out: Record<string, string> = {};
   for (const [engine, tag] of Object.entries(VERIFICATION_TAGS)) {

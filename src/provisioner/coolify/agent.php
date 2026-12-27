@@ -264,18 +264,26 @@ function reprint_fetch(array $source): array
     ];
 }
 
+/**
+ * Moves the store to `$home` (a new main domain, or a backup restored at another address): the old address in every
+ * form pages keep it (url_pairs: JSON-escaped in block attributes and page builders, URL-encoded in links) becomes the
+ * new one, then home and siteurl are set.
+ */
 function set_home(string $home): void
 {
     $old = wpMayFail('option', 'get', 'home');
-    if ($old && rtrim($old, '/') !== rtrim($home, '/')) {
-        $oldHost = parse_url($old, PHP_URL_HOST);
-        $newHost = parse_url($home, PHP_URL_HOST);
-        foreach (['https://', 'http://'] as $scheme) {
-            wp('search-replace', $scheme . $oldHost, 'https://' . $newHost, '--all-tables-with-prefix', '--skip-columns=guid', '--quiet');
-        }
-    }
+    if ($old && rtrim($old, '/') !== rtrim($home, '/')) replace_urls(url_pairs($old, $home));
     wp('option', 'update', 'home', $home);
     wp('option', 'update', 'siteurl', $home);
+}
+
+/** Runs each search-replace pair over the site's tables, longest first: a path goes before the bare host it starts with. GUIDs keep the old address, as WordPress wants. */
+function replace_urls(array $pairs): void
+{
+    uksort($pairs, fn ($a, $b) => strlen($b) <=> strlen($a) ?: strcmp($a, $b));
+    foreach ($pairs as $from => $to) {
+        wp('search-replace', $from, $to, '--all-tables-with-prefix', '--skip-columns=guid', '--quiet');
+    }
 }
 
 /**
@@ -323,11 +331,7 @@ function set_import_home(string $oldHome, array $oldSiteurls, ?string $contentUr
         if (rtrim($oldSiteurl, '/') !== rtrim($oldHome, '/')) $pairs += url_pairs($oldSiteurl, $home);
     }
     if ($contentUrl && rtrim($contentUrl, '/') !== rtrim($oldHome, '/') . '/wp-content') $pairs += url_pairs($contentUrl, "$home/wp-content");
-    // Longest first: a path or content address goes before the bare host it starts with.
-    uksort($pairs, fn ($a, $b) => strlen($b) <=> strlen($a) ?: strcmp($a, $b));
-    foreach ($pairs as $from => $to) {
-        wp('search-replace', $from, $to, '--all-tables-with-prefix', '--skip-columns=guid', '--quiet');
-    }
+    replace_urls($pairs);
     wp('option', 'update', 'home', $home);
     wp('option', 'update', 'siteurl', $home);
 }
@@ -2401,6 +2405,13 @@ switch ($op) {
         install_guard();
         if (!empty($args['home'])) set_home($args['home']);
         foreach ($args['options'] ?? [] as $name => $value) wp('option', 'update', (string) $name, (string) $value);
+        // A store from a template is hidden from search engines while it is on its temporary address (the template's
+        // build sets anypress_index_at_launch). The first time it has its own domain they are let in, once: a site moved
+        // in keeps its own setting, and an owner who hides the site again later keeps it hidden.
+        if (!empty($args['launch']) && wpMayFail('option', 'get', 'anypress_index_at_launch') === '1') {
+            wp('option', 'update', 'blog_public', '1');
+            wp('option', 'delete', 'anypress_index_at_launch');
+        }
         // Who still gets email while the store is held (mu-plugins/waas-hold.php), besides its administration address.
         if (isset($args['holdAllow']) && is_array($args['holdAllow'])) {
             $allow = array_values(array_filter(array_map('strval', $args['holdAllow']), fn ($e) => filter_var($e, FILTER_VALIDATE_EMAIL)));

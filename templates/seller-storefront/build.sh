@@ -160,8 +160,10 @@ wp option update time_format 'H:i'
 wp option update default_comment_status closed
 wp option update default_ping_status closed
 wp option update default_pingback_flag 0
-# The seller turns this on at launch.
+# Hidden from search engines while the store is on its temporary address.
 wp option update blog_public 0
+# Search engines are let in the first time the store has its own domain (configure's launch in agent.php).
+wp option update anypress_index_at_launch 1
 wp option update users_can_register 0
 
 echo "== Presets"

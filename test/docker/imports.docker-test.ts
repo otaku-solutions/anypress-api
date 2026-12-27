@@ -251,6 +251,33 @@ describe('moving a site in, on MariaDB', () => {
     // Nothing of that kind was there, so nothing is reported cleared.
     expect(restored.cleared).toEqual([]);
   });
+
+  it('a new main domain later rewrites every form of the store address, as the move in did', () => {
+    const forms = 'https://old.example.com/a https:\\\\/\\\\/old.example.com\\\\/b https%3A%2F%2Fold.example.com%2Fc';
+    moveIn('domain', { sql: post(902, 'page', forms) });
+    expect(sql('SELECT post_content FROM wp_posts WHERE ID = 902')).toBe(`${HOME}/a https:\\/\\/store.example.test\\/b https%3A%2F%2Fstore.example.test%2Fc`);
+    const domain = 'https://www.bakery.example.test';
+    agent('configure', { home: domain });
+    expect(sql('SELECT post_content FROM wp_posts WHERE ID = 902')).toBe(`${domain}/a https:\\/\\/www.bakery.example.test\\/b https%3A%2F%2Fwww.bakery.example.test%2Fc`);
+    expect([option('home'), option('siteurl')]).toEqual([domain, domain]);
+  });
+
+  it('lets search engines in the first time a store from the template has its own domain, and only once', () => {
+    moveIn('launch');
+    // A site moved in has no mark from the template: it keeps its own setting.
+    wp('option', 'update', 'blog_public', '0');
+    agent('configure', { home: 'https://one.example.test', launch: true });
+    expect(option('blog_public')).toBe('0');
+    // A store from the template (build.sh marks it) is let in on its first own domain.
+    wp('option', 'update', 'anypress_index_at_launch', '1');
+    agent('configure', { home: 'https://two.example.test', launch: true });
+    expect(option('blog_public')).toBe('1');
+    expect(sql("SELECT COUNT(*) FROM wp_options WHERE option_name = 'anypress_index_at_launch'")).toBe('0');
+    // An owner who hides the site again keeps it hidden through later domain changes.
+    wp('option', 'update', 'blog_public', '0');
+    agent('configure', { home: 'https://three.example.test', launch: true });
+    expect(option('blog_public')).toBe('0');
+  });
 });
 
 /** A post row with the columns WordPress requires, under an id of our own. */

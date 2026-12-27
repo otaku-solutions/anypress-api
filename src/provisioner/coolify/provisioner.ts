@@ -254,6 +254,8 @@ export const STORE_SETUP = 26;
 const storeName = (storeId: string) => `store-${storeId}`;
 const versionName = (versionId: string) => `version-${versionId}`;
 const https = (domain: string) => `https://${domain}`;
+/** Whether `domain` is the store's own, not the address it starts at (t-<id8>.<stores domain>, routes/tenants.ts). */
+const ownDomain = (storeId: string, domain: string) => !domain.toLowerCase().startsWith(`t-${storeId.slice(0, 8).toLowerCase()}.`);
 const urlsFor = (domains: string[]) => [{ name: 'wordpress', url: domains.map(https).join(',') }];
 const assistantFor = (storeId: string, domains: string[]) => ({ router: `${storeName(storeId)}-assistant`, domains });
 const b64 = (s: string) => Buffer.from(s).toString('base64');
@@ -858,6 +860,8 @@ export class CoolifyProvisioner implements Provisioner {
       if (input.ownCode || imported) await this.exec(uuid, 'code-import', { url: await this.s3.presign('GET', keys.code(input.versionId)), add: true });
       await this.exec(uuid, 'configure', {
         home,
+        // On its own domain from the start, a store from the template is open to search engines (agent.php).
+        ...(ownDomain(input.storeId, input.mainDomain) && { launch: true }),
         // A site moved in keeps its own title and settings.
         options: imported ? {} : input.wpOptions,
         user: input.user && { name: input.user.name, email: input.user.email, role: input.user.role },
@@ -1102,7 +1106,8 @@ export class CoolifyProvisioner implements Provisioner {
     const want = mail && current.some((e) => e.key === MAIL_ENV) ? await this.mailChange(storeId, current, mail) : null;
     if (want) await this.coolify.setEnvs(store.uuid, want);
     await this.restart(store.uuid);
-    await this.exec(store.uuid, 'configure', { home: https(mainDomain) });
+    // The first time it has its own domain, a store from the template is open to search engines (agent.php).
+    await this.exec(store.uuid, 'configure', { home: https(mainDomain), ...(ownDomain(storeId, mainDomain) && { launch: true }) });
     if (want) await this.revokeOldMailKey(current, want);
   }
 

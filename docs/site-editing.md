@@ -13,7 +13,7 @@ The routes AnyPress Client answers, the signature format and its safety rules ar
 
 ## Inviting people
 
-`POST /v1/tenants/invite?externalId=store-1042` with `{ "name", "email", "role": "editor" | "administrator" }` gives a person a WordPress login on the store and has the store send WordPress's own email with a link to set their password (AnyPress Client 2.59.0 or newer). It answers 201 with the login, and 409 when the email already has one. Adding people goes only through this route: `POST /v1/tenants/site` refuses the store's `/users` path, so an AI app connected to the site can't add people.
+`POST /v1/tenants/invite?externalId=store-1042` with `{ "name", "email", "role": "editor" | "administrator" }` gives a person a WordPress login on the store and has the store send WordPress's own email with a link to set their password (AnyPress Client 2.59.0 or newer). It answers 201 with the login and `emailed` (false when the store made the login but could not send the email; the person can then use "Lost your password?" on its sign-in page), and 409 when the email already has one. Adding people goes only through this route: `POST /v1/tenants/site` refuses the store's `/users` path, so an AI app connected to the site can't add people.
 
 ## Site keys
 

@@ -3403,8 +3403,12 @@ export interface components {
             login: string;
             name: string;
             email: string;
-            /** @enum {string} */
-            role: "editor" | "administrator";
+            role: string;
+            /**
+             * @description False when the website made the login but could not send WordPress's email; the person can use "Lost your password?" on the sign-in page
+             * @enum {boolean}
+             */
+            emailed?: "editor" | "administrator";
         };
         SiteRequestParams: {
             /**

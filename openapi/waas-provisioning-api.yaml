@@ -6260,6 +6260,9 @@ components:
           type: string
         role:
           type: string
+        emailed:
+          type: boolean
+          description: False when the website made the login but could not send WordPress's email; the person can use "Lost your password?" on the sign-in page
           enum:
           - editor
           - administrator

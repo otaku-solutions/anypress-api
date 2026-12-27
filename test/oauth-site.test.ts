@@ -179,6 +179,19 @@ describe('Sign in with your website', () => {
         expect(other.isError, to).toBe(true);
       }
       expect(sent).toHaveLength(1);
+
+      // A rebuilt site keeps its search engine checks and each page's search title and description.
+      sent.length = 0;
+      const verification = { google: 'abc-DEF_123', bing: '<meta name="msvalidate.01" content="0123ABCD" />' };
+      expect((await client.callTool({ name: 'site_seo', arguments: { action: 'set', verification } })).isError).toBeFalsy();
+      expect(sent[0]).toMatchObject({ url: `https://${mainDomain}/wp-json/anypress-client/v1/site/seo`, method: 'PUT' });
+      expect(JSON.parse(sent[0]?.body ?? '')).toEqual({ verification });
+      expect((await client.callTool({ name: 'site_seo', arguments: { action: 'set', verification: { myspace: 'x' } } })).isError).toBe(true);
+      const seo = { title: 'Our Services | Old Bakery', description: 'Fresh bread every morning.' };
+      expect((await client.callTool({ name: 'site_pages', arguments: { action: 'update', pageId: 12, seo } })).isError).toBeFalsy();
+      expect(sent[1]).toMatchObject({ url: `https://${mainDomain}/wp-json/anypress-client/v1/site/pages/12`, method: 'PATCH' });
+      expect(JSON.parse(sent[1]?.body ?? '')).toEqual({ seo });
+      expect(sent).toHaveLength(2);
     } finally {
       t.deps.siteFetch = before;
     }

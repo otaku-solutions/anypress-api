@@ -1514,6 +1514,10 @@ export interface components {
         ReferenceBundle: {
             /** @enum {string} */
             kind: "website" | "figma" | "document";
+            /** @description For a website: the codes its home page shows search engines to prove who owns it, by engine (google, bing, baidu, yandex, pinterest, norton). Empty for Figma files and documents */
+            verification: {
+                [key: string]: string;
+            };
             source: string;
             title: string | null;
             /**
@@ -1557,6 +1561,17 @@ export interface components {
                 images: string[];
                 /** @description The home page's links, its menus among them; empty on other pages */
                 links: string[];
+                /** @description For a web page, what search engines show for it; null for Figma frames and documents */
+                seo: {
+                    /** @description The page's <title> */
+                    title: string | null;
+                    /** @description Its meta description */
+                    description: string | null;
+                    /** @description The address the page names as its own (rel=canonical) */
+                    canonical: string | null;
+                    /** @description The picture shared with links to it (og:image) */
+                    image: string | null;
+                } | null;
             }[];
             /** @description Posts, events and other repeated entries, read from the platform's own data (WordPress, Squarespace) */
             items: {

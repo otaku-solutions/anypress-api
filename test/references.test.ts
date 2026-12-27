@@ -52,6 +52,16 @@ const sites: Record<string, { map: string[]; crawl: string[] }> = {
   'wp.example': { map: ['/', '/about/', '/2026/01/hello/', '/2026/02/second/', '/tag/news/', '/shop/mug/'], crawl: ['/', '/about/'] },
   'sq.example': { map: ['/', '/blog', '/blog/first-post', '/blog/second-post', '/contact'], crawl: ['/', '/blog', '/contact'] },
   'plain.example': { map: ['/', '/a', '/b', '/c'], crawl: ['/', '/a', '/b', '/c'] },
+  'seo.example': { map: ['/', '/a', '/files/Price-List.PDF', '/menu.docx', '/logo.png'], crawl: ['/', '/a'] },
+};
+/** What seo.example's home page shows search engines, as Firecrawl gives its meta tags. */
+const seoMeta = {
+  description: ['Fresh bread every morning.', 'A second description tag'],
+  canonicalUrl: 'https://seo.example/',
+  ogImage: 'https://seo.example/share.jpg',
+  'google-site-verification': 'abc-DEF_123',
+  'msvalidate.01': ['0123ABCD'],
+  'yandex-verification': '"><script>alert(1)</script>',
 };
 const siteOf = (url: string) => sites[new URL(url).hostname] ?? { map: [], crawl: [] };
 const abs = (url: string, path: string) => new URL(path, url).toString();
@@ -60,7 +70,8 @@ const firecrawl = {
   scrape: async (url: string, options: any) => {
     scraped.push({ url, options });
     if (url.includes('broken')) throw new Error('Request failed with status 500');
-    return doc(url, { branding, links: [abs(url, '/about'), abs(url, '/contact')] });
+    const home = doc(url, { branding, links: [abs(url, '/about'), abs(url, '/contact')] });
+    return url.includes('seo.example') ? { ...home, metadata: { ...home.metadata, ...seoMeta } } : home;
   },
   map: async (url: string) => ({ links: siteOf(url).map.map((p) => ({ url: abs(url, p) })) }),
   startCrawl: async (url: string, options: any) => {
@@ -247,7 +258,7 @@ describe('reading references', () => {
   });
 
   it('reads every page of a Shopify shop, its products from products.json, and accounts for every address', async () => {
-    t.deps.config.references = { firecrawlApiKey: 'fc-test', figmaToken: 'figma-test-token', readsPerMonth: 6, creditsPerMonth: 1000, maxPagesPerRead: 50 };
+    t.deps.config.references = { firecrawlApiKey: 'fc-test', figmaToken: 'figma-test-token', readsPerMonth: 7, creditsPerMonth: 1000, maxPagesPerRead: 50 };
     const r = await read({ url: 'https://example.com' });
     expect(r.statusCode).toBe(1);
     const b = r.bundle;
@@ -286,6 +297,9 @@ describe('reading references', () => {
     expect(b.coverage.creditsUsed).toBe(11);
     expect(r.creditsUsed).toBe(11);
     expect(r.totals).toEqual({ pages: 7, items: 0, products: 2, urls: 12 });
+    // No documents linked, so no note about them; no ownership checks on the home page.
+    expect(b.notes.join(' ')).not.toContain('documents search engines');
+    expect(b.verification).toEqual({});
   });
 
   it('reads a WordPress site from its REST API: posts and products as data, every page including unlinked ones', async () => {
@@ -305,6 +319,21 @@ describe('reading references', () => {
     expect(entry(r, '/2026/02/second')).toMatchObject({ status: 'read', via: 'wordpress', kind: 'post' });
     expect(entry(r, '/tag/news')).toMatchObject({ status: 'skipped', kind: 'listing' });
     expect(b.notes.join(' ')).toContain('Move a site in');
+  });
+
+  it("keeps what search engines know: each page's title and description, the site's ownership checks, its documents", async () => {
+    const r = await read({ url: 'https://seo.example' });
+    const b = r.bundle;
+    expect(b.pages[0].seo).toEqual({ title: 'Title of https://seo.example/', description: 'Fresh bread every morning.', canonical: 'https://seo.example/', image: 'https://seo.example/share.jpg' });
+    expect(b.pages[1].seo).toEqual({ title: 'Title of https://seo.example/a', description: null, canonical: null, image: null });
+    // Codes with other characters than a search engine's are left out.
+    expect(b.verification).toEqual({ google: 'abc-DEF_123', bing: '0123ABCD' });
+    const note = b.notes.find((n: string) => n.includes('documents'));
+    expect(note).toContain('2 documents');
+    expect(note).toContain('https://seo.example/files/Price-List.PDF');
+    expect(note).toContain('https://seo.example/menu.docx');
+    expect(note).not.toContain('logo.png');
+    expect(note).toContain('site_redirects');
   });
 
   it("reads a Squarespace site's collections from ?format=json", async () => {
@@ -381,8 +410,8 @@ describe('reading references', () => {
   it('keeps to the monthly reads and credits, not counting failed reads as reads, and to the storefront', async () => {
     const usage = await (await t.call('GET', '/v1/references/usage')).json();
     valid('getReferenceUsage', usage);
-    // Shop, WordPress, Squarespace, plain site, Figma frame and document were read; the broken site and missing Figma file failed.
-    expect(usage).toMatchObject({ available: true, used: 6, limit: 6 });
+    // Shop, WordPress, the site with search details, Squarespace, plain site, Figma frame and document were read; the broken site and missing Figma file failed.
+    expect(usage).toMatchObject({ available: true, used: 7, limit: 7 });
     expect(usage.creditsUsed).toBeGreaterThan(11);
     expect((await start({ url: 'https://example.com' })).status).toBe(429);
     t.deps.config.references!.readsPerMonth = 50;

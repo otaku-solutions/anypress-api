@@ -202,7 +202,8 @@ function windowed(bundle: ReferenceBundle | null, { offset, limit }: BundleWindo
     bundle: {
       ...bundle,
       platform: legacy.platform ?? null,
-      pages: cut(bundle.pages).map((p) => ({ ...p, mobileScreenshot: p.mobileScreenshot ?? null, links: p.links ?? [] })),
+      pages: cut(bundle.pages).map((p) => ({ ...p, mobileScreenshot: p.mobileScreenshot ?? null, links: p.links ?? [], seo: p.seo ?? null })),
+      verification: legacy.verification ?? {},
       items: cut(items),
       products: cut(bundle.products).map((p) => ({ ...p, url: p.url ?? null })),
       coverage: legacy.coverage ? { ...legacy.coverage, sitemaps: legacy.coverage.sitemaps ?? [], fromSitemap: legacy.coverage.fromSitemap ?? 0, urls: cut(urls) } : null,
@@ -313,11 +314,12 @@ async function readDocument(ref: { source: string; upload?: { data: Buffer; type
     title: (doc.metadata?.title as string | undefined) ?? ref.source.split('/').pop() ?? null,
     platform: null,
     design: emptyDesign(),
-    pages: [{ ...pageOf(ref.source, doc), url: ref.source }],
+    pages: [{ ...pageOf(ref.source, doc), url: ref.source, seo: null }],
     items: [],
     products: [],
     collections: [],
     coverage: null,
+    verification: {},
     notes: ['A document: it gives the text and facts, not the look. Pick the design from the theme.'],
   };
 }
@@ -405,7 +407,7 @@ async function readFigma(source: string, maxPages: number, readers: ReferenceRea
         walkFigma(n, part);
         return { name: n.name, text: part.texts };
       });
-    return { url: frame.name, title: frame.name, text: clip(sections.map((s) => [`## ${s.name}`, ...s.text].join('\n\n')).join('\n\n')), sections, screenshot: null, mobileScreenshot: null, images: [], links: [] };
+    return { url: frame.name, title: frame.name, text: clip(sections.map((s) => [`## ${s.name}`, ...s.text].join('\n\n')).join('\n\n')), sections, screenshot: null, mobileScreenshot: null, images: [], links: [], seo: null };
   });
 
   const [shots, fills] = await Promise.all([
@@ -441,6 +443,7 @@ async function readFigma(source: string, maxPages: number, readers: ReferenceRea
     products: [],
     collections: [],
     coverage: null,
+    verification: {},
     notes: [
       'Colour roles are guessed from how often each colour is used: check them against the screenshots.',
       'Frame pictures expire within 30 days and image links within 14: copy any the site keeps into its media first.',

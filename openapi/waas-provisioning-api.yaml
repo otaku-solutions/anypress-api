@@ -3791,9 +3791,13 @@ components:
       type: object
       nullable: true
       description: What a reference was read into, null until it is Done. Every kind fills the same shape; what a kind can't tell is left empty.
-      required: [kind, source, title, platform, design, pages, items, products, collections, coverage, notes]
+      required: [kind, source, title, platform, design, pages, items, products, collections, coverage, verification, notes]
       properties:
         kind: { type: string, enum: [website, figma, document] }
+        verification:
+          type: object
+          additionalProperties: { type: string }
+          description: 'For a website: the codes its home page shows search engines to prove who owns it, by engine (google, bing, baidu, yandex, pinterest, norton). Empty for Figma files and documents'
         source: { type: string }
         title: { type: string, nullable: true }
         platform:
@@ -3826,7 +3830,7 @@ components:
           type: array
           items:
             type: object
-            required: [url, title, text, sections, screenshot, mobileScreenshot, images, links]
+            required: [url, title, text, sections, screenshot, mobileScreenshot, images, links, seo]
             properties:
               url: { type: string, description: The page's address, or the Figma frame's name }
               title: { type: string, nullable: true }
@@ -3844,6 +3848,16 @@ components:
               mobileScreenshot: { type: string, nullable: true, description: The home page at phone width; the link expires }
               images: { type: array, items: { type: string } }
               links: { type: array, items: { type: string }, description: 'The home page''s links, its menus among them; empty on other pages' }
+              seo:
+                type: object
+                nullable: true
+                description: For a web page, what search engines show for it; null for Figma frames and documents
+                required: [title, description, canonical, image]
+                properties:
+                  title: { type: string, nullable: true, description: 'The page''s <title>' }
+                  description: { type: string, nullable: true, description: Its meta description }
+                  canonical: { type: string, nullable: true, description: The address the page names as its own (rel=canonical) }
+                  image: { type: string, nullable: true, description: The picture shared with links to it (og:image) }
         items:
           type: array
           description: Posts, events and other repeated entries, read from the platform's own data (WordPress, Squarespace)

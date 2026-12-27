@@ -213,6 +213,13 @@ describe('store Domain Connect routes', () => {
     const other = (await (await t.call('POST', '/v1/tenants', { body: { ...OWNER, name: 'Other' } })).json()) as { id: string };
     await t.pool.query('INSERT INTO tenant_domains (tenant_id, domain_name, is_main) VALUES ($1, $2, false)', [other.id, 'taken.example.com']);
     expect((await setup('taken.example.com')).status).toBe(400);
+
+    // The storefront asks the same for its own store, by externalId, for the customer's account page.
+    const fromStorefront = await t.call('GET', `/v1/tenants/domain-setup?externalId=${tenant.externalId}&domainName=New.Example.com`);
+    expect(fromStorefront.status).toBe(200);
+    expect(await fromStorefront.json()).toMatchObject({ domainName: 'new.example.com', pointsHere: false, dnsHost: { name: 'Cloudflare' } });
+    expect((await t.call('GET', `/v1/tenants/domain-setup?externalId=${tenant.externalId}`)).status).toBe(400);
+    expect((await t.call('GET', `/v1/tenants/domain-setup?externalId=${tenant.externalId}&domainName=taken.example.com`)).status).toBe(400);
     t.deps.config.domainConnect = config;
   });
 

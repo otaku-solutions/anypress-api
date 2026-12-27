@@ -100,6 +100,29 @@ paths:
               schema: { $ref: '#/components/schemas/DomainConnectLink' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /v1/tenants/domain-setup:
+    parameters:
+      - { name: externalId, in: query, schema: { type: string } }
+      - { name: tenantId, in: query, schema: { type: string } }
+    get:
+      operationId: getTenantDomainSetup
+      summary: The DNS records a custom domain needs, who runs its DNS, and whether it points here yet
+      description: >-
+        For a domain the store has, or one it may add (not used by another store or the platform):
+        the A and AAAA records that point it at the store server, the addresses it has now (any of
+        them that aren't in records should be removed), whether it already points only here, who runs
+        its DNS (read from its nameservers, so the customer knows where to make the change), and the
+        Domain Connect link. 400 for the store's own platform address or a domain in use elsewhere.
+      parameters:
+        - { name: domainName, in: query, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: The domain's setup
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DomainSetup' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
 components:
   securitySchemes:
     basic: { type: http, scheme: basic }
@@ -127,6 +150,38 @@ components:
         supported: { type: boolean, description: True when url works }
         url: { type: string, nullable: true }
         conflict: { type: string, description: "Set when there is no link though the DNS host has the template: the domain already has a record the host would keep beside the template's (an older DKIM key), or the platform can't fill in the template right now; written for the customer: show it with the records to add by hand" }
+    DomainSetup:
+      type: object
+      additionalProperties: false
+      required: [domainName, records, currentAddresses, pointsHere, connect, dnsHost]
+      properties:
+        domainName: { type: string }
+        records:
+          description: The records to add at the domain's DNS host. Any other A or AAAA records on the same name should be deleted.
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [type, name, host, value]
+            properties:
+              type: { type: string, enum: [A, AAAA] }
+              name: { type: string, description: 'Relative to the domain the DNS host holds, as most DNS hosts want it: @ for the domain itself' }
+              host: { type: string, description: The full hostname }
+              value: { type: string }
+        currentAddresses: { type: array, items: { type: string }, description: The A and AAAA addresses the domain has now }
+        pointsHere: { type: boolean, description: True when the domain already points only at the store server }
+        connect:
+          description: One-click setup at the domain's DNS host; null when Domain Connect is off on the API
+          anyOf: [{ $ref: '#/components/schemas/DomainConnectLink' }, { type: object, nullable: true, enum: [null] }]
+        dnsHost:
+          description: Who runs the domain's DNS, read from its nameservers (GoDaddy, Cloudflare...); an unknown host is named by its nameservers' domain. Null when they could not be looked up.
+          type: object
+          nullable: true
+          additionalProperties: false
+          required: [name, nameservers]
+          properties:
+            name: { type: string, example: GoDaddy }
+            nameservers: { type: array, items: { type: string } }
     Error:
       type: object
       required: [statusCode, message]

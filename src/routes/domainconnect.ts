@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import type { AppEnv, Deps } from '../app.ts';
-import { domainConnectLink, parseService, storeVariables, type DomainConnectLink } from '../domainconnect.ts';
+import { domainConnectLink, parseService, storeVariables, websiteSetup, type DomainConnectLink } from '../domainconnect.ts';
 import { badRequest } from '../errors.ts';
 import { findTenant } from '../tenants.ts';
 
@@ -21,14 +21,22 @@ export async function storeDomainConnect(deps: Deps, tenantId: string, domainNam
 }
 
 /**
- * GET /v1/tenants/domain-connect?externalId=&domainName=&service=website|email, for the storefront
- * plugin's customer account page. Described in openapi/store-mail.yaml.
+ * For the storefront plugin's customer account page, described in openapi/store-mail.yaml:
+ * GET /v1/tenants/domain-connect?externalId=&domainName=&service=website|email, the one-click link;
+ * GET /v1/tenants/domain-setup?externalId=&domainName=, the records a domain needs, who runs its DNS,
+ * what it points at now and whether it points here yet.
  */
 export function domainConnectRoutes(deps: Deps) {
   const app = new Hono<AppEnv>();
   app.get('/domain-connect', async (c) => {
     const tenant = await findTenant(deps.pool, c);
     return c.json(await storeDomainConnect(deps, tenant.id, c.req.query('domainName'), c.req.query('service')));
+  });
+  app.get('/domain-setup', async (c) => {
+    const tenant = await findTenant(deps.pool, c);
+    const domainName = c.req.query('domainName');
+    if (!domainName?.trim()) throw badRequest('domainName is required');
+    return c.json(await websiteSetup(deps.pool, deps.config, tenant.id, domainName, deps.domainConnectNet));
   });
   return app;
 }

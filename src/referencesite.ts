@@ -244,20 +244,29 @@ function verificationOf(doc: Pick<Document, 'metadata'>): Record<string, string>
 }
 
 /**
- * The ownership checks on the site's own home page (/), for a read that started on another page: fetched as plain
+ * The ownership checks on the site's own home page (/): the first read's when it started there, else fetched as plain
  * HTML, at no reading cost, its named meta tags in Firecrawl's shape.
  */
-async function rootVerification(home: URL, get: typeof fetch): Promise<Record<string, string>> {
+async function homeVerification(home: URL, first: Document, get: typeof fetch): Promise<Record<string, string>> {
+  if (home.pathname === '/') return verificationOf(first);
   const got = await follow(get, `${home.origin}/`, 'text/html');
   const html = got?.res.ok ? await got.res.text().catch(() => '') : '';
+  return verificationOf({ metadata: namedMetaTags(html) });
+}
+
+/** A page's <meta name content> tags, by lower-case name. */
+function namedMetaTags(html: string): Record<string, string> {
   const metadata: Record<string, string> = {};
+  const attr = (tag: string, name: string) => {
+    const m = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i').exec(tag);
+    return m ? (m[1] ?? m[2] ?? '') : null;
+  };
   for (const [tag] of html.matchAll(/<meta\b[^>]*>/gi)) {
-    const attr = (name: string) => new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i').exec(tag);
-    const name = attr('name');
-    const content = attr('content');
-    if (name && content) metadata[(name[1] ?? name[2] ?? '').toLowerCase()] = content[1] ?? content[2] ?? '';
+    const name = attr(tag, 'name');
+    const content = attr(tag, 'content');
+    if (name && content !== null) metadata[name.toLowerCase()] = content;
   }
-  return verificationOf({ metadata });
+  return metadata;
 }
 
 export function pageOf(url: string, doc: Document): ReferencePage {
@@ -924,9 +933,8 @@ export async function readWebsite(requested: string, limits: { maxPages: number;
   const native = await readNative(platform, home, site.wpApi, links, readers.get);
   const ledger = new Ledger(home);
   ledger.read(page.url, 'firecrawl');
-  for (const l of [...sitemap.urls, ...links, ...(native?.pageUrls ?? [])]) ledger.found(l);
-  // Documents the home page links to, for the documents note: files are skipped at once, so this reads nothing more.
-  for (const l of page.links) if (DOCUMENT_RE.test(pathOf(l))) ledger.found(l);
+  // Documents the home page links to go in for the documents note: files are skipped at once, so this reads nothing more.
+  for (const l of [...sitemap.urls, ...links, ...(native?.pageUrls ?? []), ...page.links.filter((l) => DOCUMENT_RE.test(pathOf(l)))]) ledger.found(l);
   const { samples, excluded } = takeNative(native, platform, ledger);
 
   const run: Run = { fc, pollMs: readers.pollMs ?? 5_000, ledger, out: { pages: [page], products: [] }, samples, spend, timedOut: false };
@@ -954,7 +962,7 @@ export async function readWebsite(requested: string, limits: { maxPages: number;
     products: productsOf(native, run.out, first),
     collections: native?.collections ?? [],
     coverage,
-    verification: home.pathname === '/' ? verificationOf(first) : await rootVerification(home, readers.get),
+    verification: await homeVerification(home, first, readers.get),
     notes: siteNotes(native, coverage, unread.length, cap),
   };
 }

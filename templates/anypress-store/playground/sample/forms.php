@@ -10,8 +10,10 @@ $entry = 'anypress_sample_entry';
 $people = $sample['people'];
 $name = static fn (array $p) => ['first_name' => $p[0], 'last_name' => $p[1]];
 
-// The contact form (crm/setup.php renamed Fluent Forms' "Contact Form Demo" and added its questions).
-$contact = Form::where('id', (int) get_option('anypress_crm_contact_form'))->first();
+// The contact form (crm/setup.php renamed Fluent Forms' "Contact Form Demo" and added its questions). Plain sites
+// skip crm/setup.php, so they use the demo form as Fluent Forms made it.
+$contact = Form::where('id', (int) get_option('anypress_crm_contact_form'))->first()
+    ?: Form::whereIn('title', ['Contact Form Demo', 'Contact form'])->first();
 if ($contact) {
     $messages = $sample['messages'] ?? [
         ['Quick question about prices', 'A question', 'Hi! Could you send me your prices? I am just starting out and want to plan.'],

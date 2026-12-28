@@ -1,6 +1,6 @@
-// Drives the n8n node, the Zapier app and the Make app (integrations/) against the real app over HTTP,
-// webhook deliveries included, so a route or payload change they don't follow fails here.
-// Needs `npm ci` in integrations/n8n and integrations/zapier, and `npm run build` in integrations/n8n.
+// Drives the n8n node (the published n8n-nodes-anypress package), the Zapier app and the Make app (integrations/)
+// against the real app over HTTP, webhook deliveries included, so a route or payload change they don't follow fails here.
+// Needs `npm ci` in test/n8n-node and integrations/zapier.
 import { createHmac } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
@@ -14,10 +14,13 @@ import { basic, setup, TEST_ADMIN_TOKEN, waitFor, type TestContext } from './hel
 
 const root = new URL('../integrations/', import.meta.url);
 const requireFrom = (dir: string) => createRequire(new URL(`${dir}/package.json`, root));
+// The n8n node lives in its own repository (hamchowderr/n8n-nodes-anypress); this tests the version on npm,
+// installed in test/n8n-node.
+const n8nRequire = createRequire(new URL('./n8n-node/package.json', import.meta.url));
 const n8n = {
-  node: requireFrom('n8n')('./dist/nodes/AnyPress/AnyPress.node.js'),
-  trigger: requireFrom('n8n')('./dist/nodes/AnyPressTrigger/AnyPressTrigger.node.js'),
-  shared: requireFrom('n8n')('./dist/nodes/AnyPress/shared.js'),
+  node: n8nRequire('n8n-nodes-anypress/dist/nodes/AnyPress/AnyPress.node.js'),
+  trigger: n8nRequire('n8n-nodes-anypress/dist/nodes/AnyPressTrigger/AnyPressTrigger.node.js'),
+  shared: n8nRequire('n8n-nodes-anypress/dist/nodes/AnyPress/shared/webhooks.js'),
 };
 const zapierRequire = requireFrom('zapier');
 const zapierCore = zapierRequire('zapier-platform-core');
@@ -107,7 +110,7 @@ async function notifyFlag(externalId: string) {
 
 // ---------------------------------------------------------------- n8n
 
-/** What n8n's httpRequestWithAuthentication does with the AnyPress API credential, failing as NodeApiError does. */
+/** What n8n's httpRequestWithAuthentication does with the AnyPress API credential, including returnFullResponse and ignoreHttpStatusErrors. */
 async function n8nRequest(credentials: Record<string, string>, options: any) {
   const url = new URL(options.url);
   for (const [k, v] of Object.entries(options.qs ?? {})) url.searchParams.set(k, String(v));
@@ -117,8 +120,9 @@ async function n8nRequest(credentials: Record<string, string>, options: any) {
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
   });
   const text = await res.text();
-  if (!res.ok) throw Object.assign(new Error(`${res.status} ${text}`), { httpCode: String(res.status) });
-  return text ? JSON.parse(text) : undefined;
+  if (!res.ok && !options.ignoreHttpStatusErrors) throw Object.assign(new Error(`${res.status} ${text}`), { httpCode: String(res.status) });
+  const body: unknown = text ? JSON.parse(text) : undefined;
+  return options.returnFullResponse ? { statusCode: res.status, headers: Object.fromEntries(res.headers), body } : body;
 }
 
 function n8nContext(params: Record<string, unknown>, staticData: Record<string, unknown> = {}) {
@@ -218,7 +222,7 @@ describe('n8n node', () => {
     const site = await runNode({ operation: 'get', findBy: 'externalId', ref: 'n8n-1' });
     expect(site).toMatchObject({ externalId: 'n8n-1', name: 'Rose and Fern' });
     expect(await runNode({ operation: 'get', findBy: 'tenantId', siteId: site.id })).toMatchObject({ externalId: 'n8n-1' });
-    await expect(runNode({ operation: 'get', findBy: 'externalId', ref: 'no-such-site' })).rejects.toThrow('No site found');
+    await expect(runNode({ operation: 'get', findBy: 'externalId', ref: 'no-such-site' })).rejects.toThrow('No site has the reference');
 
     expect(await runNode({ operation: 'suspend', findBy: 'externalId', ref: 'n8n-1', takeBackup: false })).toMatchObject({ externalId: 'n8n-1' });
     await delivery('/n8n', 'tenant.suspended');

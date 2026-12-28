@@ -10,6 +10,7 @@ const SOURCES = [
   { file: 'store-mail.yaml', tag: 'TenantMail' },
   { file: 'plugin-updates.yaml', tag: 'PluginUpdates' },
   { file: 'plugin-choices.yaml', tag: 'PluginChoices' },
+  { file: 'template-content.yaml', tag: 'TemplateContent' },
   { file: 'api-keys.yaml', tag: 'ApiKeys' },
   { file: 'webhooks.yaml', tag: 'Webhooks' },
 ];
@@ -47,6 +48,7 @@ const TAGS: Record<string, [string, string]> = {
   ApiKeys: ['API keys', 'List, create, rotate and revoke your own API keys. A secret is shown once, in the response that creates the key.'],
   Webhooks: ['Webhooks', 'Endpoints that get a signed POST when a store or version finishes a change, and their deliveries. How to verify them: [guide](https://github.com/otaku-solutions/anypress-api/blob/main/docs/webhooks.md).'],
   PluginChoices: ['Plugin choices', "wordpress.org plugins your stores get on top of your template, or that it switches off, per site type. Applied to each new version as it builds. How: [guide](https://github.com/otaku-solutions/anypress-api/blob/main/docs/plugin-choices.md)."],
+  TemplateContent: ['Template content', "Your own look and starter pages that every new store of a site type starts with, on top of your template. Content only: pages, styles, header, footer and menus. How: [guide](https://github.com/otaku-solutions/anypress-api/blob/main/docs/template-content.md)."],
   PluginUpdates: ['Plugin updates', 'Update checks made by the AnyPress plugins. The response points at a signed release package.'],
   Branding: ['Demo page', "The name, look and shop link of a seller's or reseller's demo page, and the theme zips its demos install. Public, no key needed. How: [guide](https://github.com/otaku-solutions/anypress-api/blob/main/docs/branding.md)."],
   Pricing: ['Prices', "AnyPress's price list: every site type's monthly and yearly price per size, the volume savings, the reseller discount and the affiliate share. Public, no key needed."],

@@ -20,17 +20,17 @@ WP_VERSION=${WP_VERSION:-7.1.5}
 WP_SHA256=${WP_SHA256:-cd44160a3fcce179fe170331132fcfc05e84e2f9284e2aad38df2aea6edaeab1}
 # wordpress.org plugins: slug version sha256. All installed and active.
 PLUGINS="
-fluent-cart 2.3.3 777585f3305d44effab8a5fb7b84d67a06d55813077f85c8c25a594c29d6324a
-fluent-crm 3.3.5 0a5d84e669d842fb6e3373f8ec72f592b3d693c61812c9123500ff602ad9e54a
-fluentform 6.2.17 e5dda0290afa0232758017ce63c63c76a57c6f000a0861eb43772a88a39909bc
-wp-fusion-lite 3.48.3 2fe6655ab3f8718628495d1c84fd93f8fcc3484397dba98be9ddca96c2fda95d
-fluent-security 3.1.1 e3e21bf941617de72628d0d254435cb87fdf6629ce3e00d847ad627d975c38d8
-fluent-booking 2.6.0 83eb315ddb562532ca38a362abae4bc787bd83c3d549e1736739ccb525ddcc34
-fluent-support 2.5.1 f2ab94c53f05946469e9885b9f1f50e885ec176748c17ba4f0509d9a521a462b
+fluent-cart 2.3.5 8bac975bb1ed896783827764cdbbe9a0fe531e11bf3dc11991b0d0d6ed3d56a7
+fluent-crm 3.3.7 cb0c83c6af896bf9f18abd66a36cce150dc4270ac3667644ee329713cf96f403
+fluentform 7.0.1 37de7df97b754a8b78c64a95b03926e591111b8bcfe1e8cbe134c2acb6510b82
+wp-fusion-lite 3.48.4 5acca1ef093677f99d90d7106a6774a62cde1686243f68c042124ad9aece48c0
+fluent-security 3.2.2 99b50637ecb7d395f8706cee0a8a8e6077ee13b05076be4a3c3d94a0f842f41a
+fluent-booking 2.7.0 52ac919cab164c5b8dd26672b106b779c83f1950ae4ec78dc3ef1b409c3ef2e1
+fluent-support 2.5.2 5ff77305c11c99e1d83203c589de06742da63c5dbdf20fb993f7b2239a2fc2e4
 fluent-affiliate 1.8.0 662b695303754ebfaa6402c97c699002b3d4ab325c52fb5e2f9148967aeaa2ee
-easy-code-manager 10.58 39bfd2fe29b099147949086c42dfe715cedd4ddce3631c9ef33165470ed25667
-betterdocs 4.9.7 928459ab73b62b5d1b17fc9b5a5388701a144011fc956a8ce141d113f6d7e60c
-mcp-adapter 0.7.2 0c1fe70c25006a75cb91c1f23cb3abc8cbdced1dfa8b2c665c1919b98e2ac4e4
+easy-code-manager 10.60 eb8564ad126e795cd416f88aba260cbf94f3a95894946cb969ff4a460f40812a
+betterdocs 4.9.9 a546315bfba66b7fcc73e64e488b62effe595cd3fdee6870f01e570cee850bf6
+mcp-adapter 0.7.4 60d0b724a97690823324cb2251259dfa855bfeb51edc3f97c8a4e2eefc310cc9
 "
 # Plugins that aren't on wordpress.org: slug version sha256, the zip shared with the store template
 # (../anypress-store/plugins/<slug>-<version>.zip). FluentKit puts the Fluent plugins and AnyPress in one dashboard.
@@ -160,8 +160,10 @@ wp option update time_format 'H:i'
 wp option update default_comment_status closed
 wp option update default_ping_status closed
 wp option update default_pingback_flag 0
-# The seller turns this on at launch.
+# Hidden from search engines while the store is on its temporary address.
 wp option update blog_public 0
+# Search engines are let in the first time the store has its own domain (configure's launch in agent.php).
+wp option update anypress_index_at_launch 1
 wp option update users_can_register 0
 
 echo "== Presets"

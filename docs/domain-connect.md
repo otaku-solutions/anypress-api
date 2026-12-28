@@ -30,6 +30,10 @@ Cloudflare checked the templates and listed these cases; the table says how each
 | SPF on `send.<domain>` | Merged into one record ending in `~all` | Nothing to do. |
 | A different `tosend._domainkey` key | Cloudflare ignores `txtConflictMatchingMode` and adds the new key beside the old one, and two keys there make receivers fail the signature | The API looks first: when the name already has a different key it gives no link, sets `conflict`, and the owner edits the record by hand. |
 
+## What a domain needs
+
+`GET /v1/tenants/domain-setup?externalId=…&domainName=…` (storefront, [openapi/store-mail.yaml](../openapi/store-mail.yaml)) and `GET /admin/tenants/{id}/domain-setup?domainName=…` (dashboard) return the A and AAAA records to add (`records`), the addresses the domain has now (`currentAddresses`; any not in `records` should be removed), whether it already points only at the store server (`pointsHere`), who runs its DNS, read from its nameservers (`dnsHost`), and the one-click link (`connect`). The customer's account page shows these so the owner knows where to make the change and when it has taken effect.
+
 ## How a link is made
 
 `GET /v1/tenants/domain-connect?externalId=…&domainName=…&service=website|email` (storefront, [openapi/store-mail.yaml](../openapi/store-mail.yaml)) and `GET /admin/tenants/{id}/domain-connect?…` (dashboard) return `{ dnsProvider, supported, url }`:

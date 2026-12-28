@@ -12,7 +12,7 @@ import { createImport, importCode, importDetail, newReprintKey, renewImport, rep
 import { publicBase } from '../oauth.ts';
 import { enqueue } from '../queue.ts';
 import { Status, statusName } from '../status.ts';
-import { checkTenantCap, deleteTenant, dnsSafeLabel, domainInUse, encodePhpConstants, findTenant, HIGHLEVEL_SITE_TYPE, normalizeDomain, TENANT_SELECT, toTenant } from '../tenants.ts';
+import { checkTenantCap, deleteTenant, dnsSafeLabel, domainInUse, encodePhpConstants, findTenant, HIGHLEVEL_SITE_TYPE, keepHistoryAllowed, normalizeDomain, TENANT_SELECT, toTenant } from '../tenants.ts';
 
 export interface CreateTenantParams {
   name: string;
@@ -81,11 +81,13 @@ export function tenantRoutes({ config, pool, boss, secrets, provisioner }: Deps)
     // The size it already has is no change: no job, no restart.
     const size = body.size && body.size !== tenant.size ? body.size : undefined;
     if (Object.keys(wpOptions).length || Object.keys(phpConstants).length || size) {
+      const encoded = encodePhpConstants(secrets, phpConstants);
       await withTransaction(pool, async (client) => {
+        await keepHistoryAllowed(client, tenant.id, encoded);
         await client.query(
           `UPDATE tenants SET wp_options = wp_options || $2, php_constants = php_constants || $3, status = $4, size = COALESCE($5, size), date_changed = now()
             WHERE id = $1`,
-          [tenant.id, wpOptions, encodePhpConstants(secrets, phpConstants), Status.Pending, size ?? null],
+          [tenant.id, wpOptions, encoded, Status.Pending, size ?? null],
         );
         await enqueue(boss, client, { type: 'tenant.update', tenantId: tenant.id, wpOptions, phpConstantNames: Object.keys(phpConstants), ...(size && { size }) });
       });

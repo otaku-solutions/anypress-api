@@ -42,6 +42,29 @@ describe.skipIf(!hasPhp)('store agent: suspension page', () => {
   });
   afterEach(() => rmSync(root, { recursive: true, force: true }));
 
+  it('fences a History move: WordPress unavailable and cron paused, both back as they were once lifted', () => {
+    writeFileSync(join(content(), '.waas-cron'), '');
+    agent('history-fence', { on: true, drain: 0 });
+    const maintenance = readFileSync(join(root, '.maintenance'), 'utf8');
+    const upgrading = Number(/\$upgrading = (\d+);/.exec(maintenance)![1]);
+    // WordPress stays in maintenance until ten minutes after this.
+    expect(upgrading - Date.now() / 1000).toBeGreaterThan(1100);
+    expect(existsSync(join(content(), '.waas-cron'))).toBe(false);
+    // A second fence (a retried move) keeps what cron was before the first.
+    agent('history-fence', { on: true, drain: 0 });
+    agent('history-fence', { on: false });
+    expect(existsSync(join(root, '.maintenance'))).toBe(false);
+    expect(existsSync(join(root, '.waas-moving'))).toBe(false);
+    expect(existsSync(join(content(), '.waas-cron'))).toBe(true);
+
+    // A store whose cron was off keeps it off; lifting a fence that isn't there changes nothing.
+    rmSync(join(content(), '.waas-cron'));
+    agent('history-fence', { on: true, drain: 0 });
+    agent('history-fence', { on: false });
+    agent('history-fence', { on: false });
+    expect(existsSync(join(content(), '.waas-cron'))).toBe(false);
+  });
+
   it('shows the AnyPress page while suspended, and the site again once resumed', () => {
     agent('suspend', { brand: { name: 'AnyPress' } });
     expect(existsSync(join(content(), '.waas-suspended'))).toBe(true);
@@ -1159,5 +1182,41 @@ esac
     const readme = execFileSync('unzip', ['-p', target, 'README.txt'], { encoding: 'utf8' });
     expect(readme).toContain("wp search-replace 'https://bakery.example'");
     expect(readme).not.toMatch(/waas|wpcs/i);
+  });
+});
+
+describe.skipIf(!hasPhp)('store agent: restore', () => {
+  it('leaves cron, suspension and the page as they were when the database fails to load', () => {
+    const root = mkdtempSync(join(tmpdir(), 'waas-agent-'));
+    const bin = mkdtempSync(join(tmpdir(), 'waas-bin-'));
+    const src = mkdtempSync(join(tmpdir(), 'waas-src-'));
+    mkdirSync(join(root, 'wp-content'), { recursive: true });
+    for (const flag of ['.waas-cron', '.waas-suspended']) writeFileSync(join(root, 'wp-content', flag), '');
+    writeFileSync(join(root, 'wp-content/waas-unavailable.html'), 'away');
+    mkdirSync(join(src, 'wp-content/uploads'), { recursive: true });
+    writeFileSync(join(src, 'wp-content/uploads/a.txt'), 'a');
+    writeFileSync(join(src, 'database.sql'), 'CREATE TABLE broken;');
+    execFileSync('zip', ['-qr', join(src, 'snap.zip'), 'database.sql', 'wp-content'], { cwd: src });
+    // The database refuses the dump.
+    writeFileSync(join(bin, 'wp'), '#!/bin/sh\ncase "$*" in\n  *"db query"*) cat >/dev/null; echo "ERROR 1064: syntax"; exit 1 ;;\nesac\n', { mode: 0o755 });
+    execFileSync('chmod', ['-R', '777', root, src]);
+    // The agent drops to uid 33 when run as root, and keeps the store's file times.
+    if (process.getuid?.() === 0) execFileSync('chown', ['-R', '33:33', root]);
+    chmodSync(bin, 0o755);
+    let out = '';
+    try {
+      execFileSync('php', [AGENT, 'restore', Buffer.from(JSON.stringify({ url: `file://${join(src, 'snap.zip')}`, home: 'https://bakery.example' })).toString('base64')], {
+        env: { ...process.env, WAAS_ROOT: root, PATH: `${bin}:${process.env.PATH}` },
+        encoding: 'utf8',
+      });
+    } catch (err) {
+      out = String((err as { stdout?: string }).stdout);
+    }
+    expect(out).toMatch(/WAAS_ERROR the database could not be restored/);
+    for (const flag of ['.waas-cron', '.waas-suspended']) expect(existsSync(join(root, 'wp-content', flag))).toBe(true);
+    expect(readFileSync(join(root, 'wp-content/waas-unavailable.html'), 'utf8')).toBe('away');
+    rmSync(root, { recursive: true, force: true });
+    rmSync(bin, { recursive: true, force: true });
+    rmSync(src, { recursive: true, force: true });
   });
 });

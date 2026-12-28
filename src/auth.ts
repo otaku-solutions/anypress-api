@@ -70,6 +70,9 @@ export function loadAuthConfig(env: NodeJS.ProcessEnv): AuthConfig | undefined {
   const domain = (address: string | undefined) => address?.split('@')[1]?.toLowerCase();
   const fromSupport = supportEmail && storeFrom && domain(supportEmail) === domain(storeFrom) ? supportEmail : storeFrom;
   const mailFrom = env.AUTH_MAIL_FROM?.trim() || fromSupport;
+  // Mail that shouldn't come from the support address (sellers' branded mail, support tickets) goes from
+  // no-reply on the account mail's own domain: AUTH_MAIL_KEY may only send from that one domain.
+  const plainFrom = mailFrom && (domain(storeFrom) === domain(mailFrom) ? storeFrom : `no-reply@${domain(mailFrom)}`);
   const mail = mailKey && mailFrom
     ? {
         key: mailKey,
@@ -79,7 +82,7 @@ export function loadAuthConfig(env: NodeJS.ProcessEnv): AuthConfig | undefined {
         supportEmail,
         logoUrl: env.AUTH_LOGO_URL?.trim() || (anypress ? ANYPRESS_MAIL.logoUrl : undefined),
         colourStrip: anypress || undefined,
-        plainFrom: storeFrom && storeFrom !== mailFrom ? storeFrom : undefined,
+        plainFrom: plainFrom !== mailFrom ? plainFrom : undefined,
       }
     : undefined;
   const apiUrl = env.PUBLIC_URL?.trim().replace(/\/+$/, '') || undefined;

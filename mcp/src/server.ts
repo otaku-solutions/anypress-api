@@ -127,7 +127,7 @@ export function createWaasMcpServer(client: WaasClient, options: WaasMcpOptions 
         'Most tools take an action, e.g. manage_domain with action add. ' +
         'Every store write is asynchronous: it returns once scheduled, and the store shows statusCode 0 (Pending) until the work finishes, then 1 (Done) or 2 (Failed). ' +
         'Call get_stores with action wait after creating, restoring, moving or changing domains, and before the next write to the same store. ' +
-        'The site tools (get_site, site_pages, page_section, site_patterns, site_styles, header_footer, site_menus, add_image, business_profile, site_languages) edit a store’s pages and design directly and take effect at once: ' +
+        'The site tools (get_site, site_pages, page_section, site_patterns, site_styles, header_footer, site_menus, add_image, business_profile, site_languages, site_seo, site_redirects) edit a store’s pages and design directly and take effect at once: ' +
         'read a page before changing it, build from the theme’s patterns and style slugs, create new pages as drafts, and publish only when the user says so. ' +
         'For a whole new page, start from a starter page (site_patterns with action find and category anypress/pages: home pages per site type, about, services, contact) and then rewrite its text for the business.' +
         (skill ? ` The skill ${skill} walks through the common jobs step by step.` : '') +
@@ -172,7 +172,15 @@ export function createWaasMcpServer(client: WaasClient, options: WaasMcpOptions 
    */
   const actionTool = <Shape extends z.ZodRawShape>(
     name: string,
-    config: { title: string; description: string; area: Area; input: Shape; actions: Record<string, Action<z.infer<z.ZodObject<Shape>>>> },
+    config: {
+      title: string;
+      description: string;
+      area: Area;
+      input: Shape;
+      actions: Record<string, Action<z.infer<z.ZodObject<Shape>>>>;
+      /** Refuse arguments the tool doesn't take, instead of dropping them. */
+      strict?: boolean;
+    },
   ) => {
     if (options.store && !siteTools) return;
     const offered = Object.entries(config.actions).filter(([, action]) => may(config.area, action.access));
@@ -187,7 +195,7 @@ export function createWaasMcpServer(client: WaasClient, options: WaasMcpOptions 
       {
         title: config.title,
         description,
-        inputSchema: z.object({ action: z.enum(names).describe('What to do'), ...config.input }),
+        inputSchema: config.strict ? z.object({ action: z.enum(names).describe('What to do'), ...config.input }).strict() : z.object({ action: z.enum(names).describe('What to do'), ...config.input }),
         annotations,
       },
       async (args) => {
@@ -527,6 +535,81 @@ export function createWaasMcpServer(client: WaasClient, options: WaasMcpOptions 
     },
   });
 
+  // The storefront's own template (docs/template-content.md, docs/plugin-choices.md): what every new store of a site
+  // type gets. The seller makes it by talking to their AI tool, tries it on Playground, then uses it for their stores.
+
+  const SITE_TYPES = ['website', 'bookings', 'online-store', 'community', 'everything', 'back-office', 'highlevel'] as const;
+  const siteTypeOf = (args: { siteType?: (typeof SITE_TYPES)[number] | undefined }, action: string) => need(args.siteType, 'siteType', action);
+  actionTool('store_template', {
+    title: 'Store template', area: 'versions', strict: true,
+    description:
+      'Your own template: per site type, the look (styles), header, footer, menus and pages every new store of that type starts with, plus plugins added to your stores or switched off. ' +
+      'Make it with save and the plugin actions, then give the user the preview link to try it, and use it for their stores only when they say so. ' +
+      'Build pages from the AnyPress theme’s patterns and style slugs (site_patterns, read_reference). ' +
+      'It is this storefront’s own; a reseller’s template shared by all its storefronts applies where the storefront has none for that site type.',
+    input: {
+      siteType: z.enum(SITE_TYPES).optional().describe('For get, save, remove and preview: the site type'),
+      kit: z.string().optional().describe('For save: the kit the look started from, such as ridge'),
+      content: z
+        .object({
+          pages: z.array(z.object({
+            title: z.string(),
+            slug: z.string().describe('A page with the slug of one the template has (home, about...) replaces it; any other is added'),
+            content: z.string().optional().describe('Block markup'),
+            status: z.enum(['publish', 'draft']).optional(),
+          })).min(1).max(30),
+          styles: z.object({ settings: z.record(z.string(), z.unknown()).optional(), styles: z.record(z.string(), z.unknown()).optional() }).optional().describe('Site Editor global styles, as site_styles sets them'),
+          header: z.string().optional().describe('The header template part’s block markup'),
+          footer: z.string().optional().describe('The footer template part’s block markup'),
+          menus: z.array(z.object({ title: z.string(), content: z.string().describe('Navigation block markup') })).max(5).optional(),
+        })
+        .optional()
+        .describe('For save: the whole content for the site type (replaces what was saved)'),
+      query: z.string().optional().describe('For find_plugins: words to search wordpress.org for'),
+      slug: z.string().optional().describe('For add_plugin, switch_off_plugin and remove_plugin: the plugin’s wordpress.org slug'),
+      version: z.string().optional().describe('For add_plugin: a wordpress.org version; the newest when left out'),
+      siteTypes: z.array(z.enum(SITE_TYPES)).optional().describe('For add_plugin and switch_off_plugin: the site types it applies to; all when left out'),
+      moveStores: z.boolean().optional().describe('For use: also move the existing stores to the new version that night (only when the user asks; false calls an earlier ask off while it builds)'),
+    },
+    actions: {
+      list: {
+        access: 'read',
+        does: 'what is saved for each site type (pages without their markup) and the plugin choices',
+        run: async () => ({ content: await client.templateContent.list(), plugins: await client.pluginChoices.list() }),
+      },
+      get: { access: 'read', does: 'one site type’s saved content in full', run: (args) => client.templateContent.get(siteTypeOf(args, 'get')) },
+      preview: {
+        access: 'read',
+        does: 'a private link that opens a new store of siteType as the template makes it now, in WordPress Playground in the browser (nothing is made on the server); give it to the user to try. leftOut names premium plugins it can’t show',
+        run: (args) => client.templateContent.preview(siteTypeOf(args, 'preview')),
+      },
+      find_plugins: { access: 'read', does: 'searches wordpress.org for query', run: ({ query }) => client.pluginChoices.search(need(query, 'query', 'find_plugins')) },
+      progress: { access: 'read', does: 'the versions, to follow a version use is building (status, and production once it is done)', run: () => client.versions.list() },
+      save: {
+        access: 'write',
+        does: 'saves content (and kit) for siteType as a draft: the preview shows it, and new stores get it once the user says to use it',
+        run: (args) => client.templateContent.set(siteTypeOf(args, 'save'), { content: need(args.content, 'content', 'save'), ...(args.kit ? { kit: args.kit } : {}) }),
+      },
+      remove: { access: 'write', destructive: true, does: 'removes siteType’s content; new stores get the template’s own look and pages again', run: (args) => client.templateContent.delete(siteTypeOf(args, 'remove')) },
+      add_plugin: {
+        access: 'write',
+        does: 'adds the wordpress.org plugin slug (pinned to version) to stores of siteTypes',
+        run: (args) => client.pluginChoices.set(need(args.slug, 'slug', 'add_plugin'), { action: 'add', ...(args.version ? { version: args.version } : {}), ...(args.siteTypes ? { siteTypes: args.siteTypes } : {}) }),
+      },
+      switch_off_plugin: {
+        access: 'write',
+        does: 'switches off a plugin the template has (slug) on stores of siteTypes',
+        run: (args) => client.pluginChoices.set(need(args.slug, 'slug', 'switch_off_plugin'), { action: 'off', ...(args.siteTypes ? { siteTypes: args.siteTypes } : {}) }),
+      },
+      remove_plugin: { access: 'write', does: 'drops the plugin choice for slug', run: (args) => client.pluginChoices.delete(need(args.slug, 'slug', 'remove_plugin')) },
+      use: {
+        access: 'write',
+        does: 'uses the template for the user’s stores once they have tried the preview and said so: new stores get the saved content (contentInUse); when the plugins changed, a new version is built and becomes production when done (follow it with progress); existing stores move only with moveStores, and only to a version built now. A null versionId comes with the reason nothing was built',
+        run: (args) => client.templateContent.use(args.moveStores === undefined ? {} : { moveStores: args.moveStores }),
+      },
+    },
+  });
+
   // Webhooks: store and version events sent to your own URL (docs/webhooks.md), for automations and apps.
 
   const EVENT_TYPES = [
@@ -600,6 +683,14 @@ export function createWaasMcpServer(client: WaasClient, options: WaasMcpOptions 
       content: blocks.optional().describe('For create and update: the whole page as block markup. To change one part, use page_section'),
       revisionId: z.number().int().positive().optional().describe('For restore_revision'),
       language: z.string().optional().describe('For translate: a language code from site_languages read, e.g. es'),
+      seo: z
+        .object({
+          title: z.string().max(300).optional().describe('What search results show as the page’s title; an empty string hands it back to Rank Math'),
+          description: z.string().max(1000).optional().describe('What search results show under it; an empty string hands it back to Rank Math'),
+        })
+        .strict()
+        .optional()
+        .describe('For create and update: the page’s search title and description, kept in Rank Math. When rebuilding a site, copy each old page’s from the reference (pages[].seo). Needs AnyPress Client 2.63 or later'),
     },
     actions: {
       list: { access: 'read', does: 'id, title, slug, status and link of each page (a preview link for drafts)', run: (args) => site(args, { method: 'GET', path: '/pages' }) },
@@ -612,12 +703,12 @@ export function createWaasMcpServer(client: WaasClient, options: WaasMcpOptions 
       create: {
         access: 'write',
         does: 'adds a page, a draft with a preview link unless status is publish',
-        run: ({ title, content, status, ...args }) => site(args, { method: 'POST', path: '/pages', body: { title: need(title, 'title', 'create'), content, status } }),
+        run: ({ title, content, status, seo, ...args }) => site(args, { method: 'POST', path: '/pages', body: { title: need(title, 'title', 'create'), content, status, seo } }),
       },
       update: {
         access: 'write',
-        does: 'changes a page’s title, slug or status, or replaces all its content',
-        run: ({ pageId: id, title, slug, status, content, ...args }) => site(args, { method: 'PATCH', path: `/pages/${need(id, 'pageId', 'update')}`, body: { title, slug, status, content } }),
+        does: 'changes a page’s title, slug, status or search title and description, or replaces all its content',
+        run: ({ pageId: id, title, slug, status, content, seo, ...args }) => site(args, { method: 'PATCH', path: `/pages/${need(id, 'pageId', 'update')}`, body: { title, slug, status, content, seo } }),
       },
       translate: {
         access: 'write',
@@ -852,8 +943,10 @@ export function createWaasMcpServer(client: WaasClient, options: WaasMcpOptions 
     'add_image',
     {
       title: 'Add an image', area: 'site',
-      description: 'Copies an image from a public https link into the site’s media library and returns its id and address, to use in an image or cover block.',
-      input: { ...ref, url: z.string().url(), alt: z.string().optional().describe('What the image shows, for people who can’t see it.') },
+      description:
+        'Copies an image from a public https link into the site’s media library and returns its id and address, to use in an image or cover block. ' +
+        'Also takes a document (PDF, Word, Excel, PowerPoint) an old site linked to, so its old address can redirect to the new file (site_redirects); documents need AnyPress Client 2.63 or later.',
+      input: { ...ref, url: z.string().url(), alt: z.string().optional().describe('For an image: what it shows, for people who can’t see it.') },
       annotations: WRITE,
     },
     ({ url, alt, ...args }) => site(args, { method: 'POST', path: '/media', body: { url, alt } }),
@@ -883,6 +976,59 @@ export function createWaasMcpServer(client: WaasClient, options: WaasMcpOptions 
         access: 'write',
         does: 'turns Languages off: the switcher leaves the menus and translated pages stay as ordinary pages; turning it on again links them again',
         run: (args) => site(args, { method: 'PATCH', path: '/languages', body: { on: false } }),
+      },
+    },
+  });
+
+  const code = z.string().max(300).optional();
+  actionTool('site_seo', {
+    title: 'Search engine checks', area: 'site',
+    description:
+      'The codes a site shows search engines to prove who owns it (Google Search Console, Bing Webmaster Tools, Baidu, Yandex, Pinterest, Norton), kept in Rank Math. ' +
+      'When rebuilding the owner’s own site, set the codes from the reference’s verification so Search Console keeps the site verified once the domain points at the store. Needs AnyPress Client 2.63 or later.',
+    input: {
+      ...ref,
+      verification: z
+        .object({ google: code, bing: code, baidu: code, yandex: code, pinterest: code, norton: code })
+        .strict()
+        .optional()
+        .describe('For set: each code as the search engine gives it, or its whole <meta> tag; an empty string removes one. Engines left out keep their code'),
+    },
+    actions: {
+      read: { access: 'read', does: 'each search engine’s code, null where none is set', run: (args) => site(args, { method: 'GET', path: '/seo' }) },
+      set: {
+        access: 'write',
+        does: 'saves the codes; Rank Math shows them on the home page',
+        run: ({ verification, ...args }) => site(args, { method: 'PUT', path: '/seo', body: { verification: verification ?? {} } }),
+      },
+    },
+  });
+
+  actionTool('site_redirects', {
+    title: 'Redirects', area: 'site',
+    description:
+      'Redirects from the addresses of an old site’s pages to the store’s new pages, kept in Rank Math’s Redirections, so links and search results that point at the old addresses still land on the right page once the domain points at the store. ' +
+      'After rebuilding a site from a reference (read_reference), pair each old page in its coverage with the new page that replaces it, show the owner the list, and add them only when they agree. Needs AnyPress Client 2.62 or later on the store.',
+    input: {
+      ...ref,
+      redirects: z
+        .array(
+          z.object({
+            from: z.string().min(1).describe('The old page’s address: a path such as /about-us, or its full link on the old site'),
+            to: z.union([z.number().int().positive(), z.string().refine((to) => /^\/(?![/\\])/.test(to.replace(/[\t\r\n]/g, '')), 'a path on this site, starting with one /')]).describe('The new page: its id (site_pages list) or a path on this site, such as /about'),
+          }),
+        )
+        .min(1)
+        .max(200)
+        .optional()
+        .describe('For add: the old address and new page of each redirect'),
+    },
+    actions: {
+      list: { access: 'read', does: 'the redirects the site has: each old address, where it sends visitors and how often it was used', run: (args) => site(args, { method: 'GET', path: '/redirects' }) },
+      add: {
+        access: 'write',
+        does: 'adds each as a permanent (301) redirect and says which were added and which were skipped and why (the home page, an address a page already has, one that already redirects, an unpublished page, a redirect to itself). The owner can change or delete them under Rank Math > Redirections',
+        run: ({ redirects, ...args }) => site(args, { method: 'POST', path: '/redirects', body: { redirects: redirects ?? [] } }),
       },
     },
   });

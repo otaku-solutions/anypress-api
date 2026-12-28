@@ -1,0 +1,2 @@
+# Requests that fail on Dolt and not on MariaDB, each with the Dolt issue that will fix it. run.sh reports a listed
+# request as fixed once it passes; take it out then.

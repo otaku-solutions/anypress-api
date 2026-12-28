@@ -55,12 +55,30 @@ export function siteRoutes(deps: Deps) {
   app.post('/site', async (c) => {
     const tenant = await findTenant(pool, c);
     const request = validateBody<SiteRequest>('SiteRequestParams', await readJson(c));
+    // Adding people to a store is the owner's, through POST /invite: never an AI app's raw site call.
+    if (/^\/users(\/|$)/.test(request.path)) throw new HttpError(403, 'People are invited with POST /v1/tenants/invite, not through the site route');
     const answer = await siteOf(tenant)(request);
     if (answer.status === 401) {
       throw new HttpError(502, 'The store refused the request: it has no site key yet (it gets one on its next setup) or its AnyPress Client is older than 2.3.0');
     }
     if (request.path === '/preview' && answer.status === 200) await onPlatformDomain(tenant.id, answer.body);
     return c.json({ status: answer.status, body: answer.body });
+  });
+
+  // The owner's account page on the shop: invite a person to edit the website (AnyPress Client 2.59.0's
+  // POST /site/users). The store makes their WordPress login and sends WordPress's own set-password email.
+  app.post('/invite', async (c) => {
+    const tenant = await findTenant(pool, c);
+    const body = validateBody<{ name: string; email: string; role: 'editor' | 'administrator' }>('InviteParams', await readJson(c));
+    const answer = await siteOf(tenant)({ method: 'POST', path: '/users', body });
+    if (answer.status === 201) return c.json(answer.body as object, 201);
+    if (answer.status === 401) throw new HttpError(502, 'The store refused the request: it has no site key yet (it gets one on its next setup)');
+    if (answer.status === 404) throw new HttpError(502, "The website's AnyPress Client is older than 2.59.0: it can't invite people yet");
+    const said = (answer.body as { message?: unknown } | null)?.message;
+    const message = typeof said === 'string' && said ? said : `The website answered ${answer.status}`;
+    if (answer.status === 409) throw new HttpError(409, message);
+    if (answer.status >= 400 && answer.status < 500) throw badRequest(message);
+    throw new HttpError(502, message);
   });
 
   /** The store's site API for a reference job: a store too old for it, or not answering, is a 502. */

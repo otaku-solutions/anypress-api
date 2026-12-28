@@ -11,6 +11,10 @@ An AI agent connected to the API's MCP server (`/mcp`, or `/mcp/site` for a webs
 
 The routes AnyPress Client answers, the signature format and its safety rules are in anypress-plugins' [docs/site-editing-api.md](https://github.com/otaku-solutions/anypress-plugins/blob/main/docs/site-editing-api.md).
 
+## Inviting people
+
+`POST /v1/tenants/invite?externalId=store-1042` with `{ "name", "email", "role": "editor" | "administrator" }` gives a person a WordPress login on the store and has the store send WordPress's own email with a link to set their password (AnyPress Client 2.59.0 or newer). It answers 201 with the login and `emailed` (false when the store made the login but could not send the email; the person can then use "Lost your password?" on its sign-in page), and 409 when the email already has one. Adding people goes only through this route: `POST /v1/tenants/site` refuses the store's `/users` path, so an AI app connected to the site can't add people.
+
 ## Site keys
 
 Each store's key is derived from `SECRETS_KEY` and the store's id (HKDF, then HMAC-SHA256), so the API stores no keys and can always derive one again. The Coolify provisioner gives each store its key as the `WAAS_SITE_KEY` variable: new stores when they are created, existing stores on the API's next start (store setup 4, which re-renders the store's compose file and restarts it once).
@@ -54,5 +58,18 @@ Most site tools take an `action`; read actions need the `site:read` scope and wr
 | `add_image` | Copies an image from a link into the media library |
 | `business_profile` | `read`, `save`, `undo`: what the site says about its business (name, place, language, products, booking types, forms) and what the owner has said about it (what it does, who it is for, hours, voice). AnyPress Client 2.11.0 or newer |
 | `site_languages` | `read`, `on`, `off`: the site in more than one language (Polylang). When on, each page has a copy per language, visitors pick a language in the menu, and addresses look like `/es/`. Plugins' buttons and screens follow the visitor's language; text typed into the shop, forms and emails is not translated. AnyPress Client 2.25.0 or newer |
+| `site_redirects` | `list`, `add`: redirects from an old site's page addresses to the store's new pages, kept in Rank Math's Redirections (each a 301; the owner can change or delete them under Rank Math > Redirections). `add` takes `redirects` (`from`: an old path or full link, `to`: a page id or a path on the site) and answers what was added and what was skipped and why. Needs AnyPress Client 2.62 or later |
 
 The read-only server (`/mcp/read-only`) offers only the actions that read.
+
+## Try the abilities on a demo
+
+The same site tools are WordPress abilities in AnyPress Client (category `anypress`), so an agent can try them on a demo website in its own browser, with no store and no AnyPress account, through WordPress Playground's MCP server ([`@wp-playground/mcp`](https://www.npmjs.com/package/@wp-playground/mcp)):
+
+1. Open a site type's demo on demo.anypress.site, for example `https://demo.anypress.site/?blueprint-url=https://raw.githubusercontent.com/otaku-solutions/anypress-api/main/templates/anypress-store/playground/website.json`, and let it finish building.
+2. Save it in the browser (Playground's **Save** button, then **Save in browser storage**). Playground then opens it at `?site-slug=<name>`.
+3. Add Playground's MCP server to the agent, pointed at demo.anypress.site. In Claude Code: `claude mcp add --transport stdio wordpress-playground -- npx -y @wp-playground/mcp --url=https://demo.anypress.site/ --port=9777`. The port is fixed here so the address in the next step stays the same.
+4. Open the saved demo again with the MCP port added: `https://demo.anypress.site/?site-slug=<name>&mcp-port=9777`. The page connects to the MCP server on your computer.
+5. The agent lists the abilities with `playground_request` `GET /wp-json/wp-abilities/v1/abilities?category=anypress` and runs one with `GET` (read-only) or `POST` (changes) on `/wp-json/wp-abilities/v1/abilities/<name>/run`, for example `anypress/get-site`.
+
+Playground refuses to build from a Blueprint while the MCP server is connected (`blueprint-url` together with `mcp-port`), to keep an agent's tools away from a Blueprint someone else wrote. That is why the demo is built and saved first. The demo lives only in that browser; nothing reaches a real store. The Build Playground workflow checks this route on each Playground build (`playground/mcp-check.mjs`).

@@ -90,6 +90,10 @@ const sameBuild = (a: VersionPlugin & { licence?: string }, b: VersionPlugin & {
   (a.licence ?? null) === (b.licence ?? null) &&
   [...a.siteTypes].sort().join() === [...b.siteTypes].sort().join();
 
+/** Whether a version built with `built` has exactly the choices `now`, as far as building goes. */
+export const sameChoices = (built: (VersionPlugin & { licence?: string })[], now: (VersionPlugin & { licence?: string })[]) =>
+  built.length === now.length && now.every((c) => built.some((b) => sameBuild(b, c)));
+
 /** Licence constants: {"GF_LICENSE_KEY": "..."}; null clears them. Names as PHP constants are usually written. */
 function parseLicence(value: unknown): Record<string, string> | null {
   if (value === undefined || value === null) return null;
@@ -359,6 +363,15 @@ export function pluginChoiceService({ pool, provisioner, secrets, wporg = wordpr
   return { effective, list, search, set, remove, uploads, createUpload, checkUpload, removeUpload };
 }
 
+/** Whose settings a call works on: a partner key without a productId, or with ?shared=true, the reseller's; else the storefront's. */
+export function choiceOwner(c: Context<AppEnv>): ChoiceOwner {
+  const resellerId = c.get('resellerId');
+  const productId = c.get('productId') as string | undefined;
+  if (resellerId && (!productId || c.req.query('shared') === 'true')) return { resellerId };
+  if (!productId) throw badRequest('productId is required');
+  return productId;
+}
+
 /**
  * /v1/plugin-choices. A partner key without a productId, or with ?shared=true, works on the reseller's
  * choices and uploads for all its storefronts; with a productId, on that storefront's own.
@@ -366,13 +379,7 @@ export function pluginChoiceService({ pool, provisioner, secrets, wporg = wordpr
 export function pluginChoiceRoutes(deps: Deps) {
   const choices = pluginChoiceService(deps);
   const app = new Hono<AppEnv>();
-  const owner = (c: Context<AppEnv>): ChoiceOwner => {
-    const resellerId = c.get('resellerId');
-    const productId = c.get('productId') as string | undefined;
-    if (resellerId && (!productId || c.req.query('shared') === 'true')) return { resellerId };
-    if (!productId) throw badRequest('productId is required');
-    return productId;
-  };
+  const owner = choiceOwner;
 
   app.get('/search', async (c) => c.json(await choices.search(c.req.query('q'), c.req.query('page'))));
   app.get('/uploads', async (c) => c.json(await choices.uploads(owner(c))));

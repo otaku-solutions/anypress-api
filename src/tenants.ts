@@ -186,6 +186,8 @@ export function toTenant(row: any) {
     statusName: statusName(row.status),
     size: row.size,
     storagePacks: row.storage_packs || undefined,
+    // History and Undo: the store's database runs on Dolt (PUT /v1/tenants/history).
+    history: row.history || undefined,
     // The care package bought for it on the shop, and this month's care time (src/care.ts).
     care: careOf(row.care),
     // A site moved in from another host (src/imports.ts), and whether it still waits for its upload.
@@ -260,6 +262,66 @@ export async function suspendTenant(pool: Pool, boss: PgBoss, tenant: TenantRef,
     await enqueue(boss, client, { type: 'tenant.suspend', tenantId: tenant.id, backupId: backupId ?? undefined });
   });
   return backupId;
+}
+
+/**
+ * Turns a store's History and Undo on or off (docs/history.md): records it and queues the move of its database, with
+ * the store Pending until it is done. Website stores only for now; one busy with another change is refused. Asking
+ * for what the store already has changes nothing.
+ */
+/** The site types History is for: no shop plugins, whose orders an undo must never touch. */
+const HISTORY_SITE_TYPES = new Set(['website', 'back-office']);
+
+/**
+ * History only for a store whose site types are Website or Back Office and that runs AnyPress's own code: a site
+ * moved in keeps its own plugins (a shop's orders among them), and undo must never put back an order. The
+ * platform's own admins may turn it on for any store (setTenantHistory's anyStore), after checking it on Dolt.
+ */
+function historyAllowed(tenant: { php_constants: StoredPhpConstants | null; own_code: boolean }): boolean {
+  const types = siteTypesOf(tenant.php_constants);
+  return !tenant.own_code && types.length > 0 && types.every((type) => HISTORY_SITE_TYPES.has(type));
+}
+
+/**
+ * Inside an update's transaction: refuses a change of constants that would leave a store with History on outside
+ * what History allows (its site type changed away from Website, or made private). Turn History off first.
+ */
+export async function keepHistoryAllowed(client: Client, tenantId: string, change: StoredPhpConstants): Promise<void> {
+  if (!('ANYPRESS_TENANT_ROLES' in change)) return;
+  const { rows } = await client.query<{ php_constants: StoredPhpConstants | null; history: boolean; own_code: boolean }>(
+    'SELECT php_constants, history, own_code FROM tenants WHERE id = $1 FOR UPDATE',
+    [tenantId],
+  );
+  const row = rows[0];
+  const after = { ...row?.php_constants, ...change };
+  // Sending the site type the store already has changes nothing, so it goes ahead (a store an admin put on History
+  // may have none).
+  const same = (c: StoredPhpConstants | null | undefined) => JSON.stringify(siteTypesOf(c)) + String(!!c?.ANYPRESS_TENANT_ROLES?.isPrivate);
+  if (row?.history && same(row.php_constants) !== same(after) && !historyAllowed({ ...row, php_constants: after })) {
+    throw badRequest('This store has History on, which is for website and Back Office stores only: turn History off before changing its site type');
+  }
+}
+
+export async function setTenantHistory(
+  pool: Pool,
+  boss: PgBoss,
+  tenant: TenantRef & { php_constants: StoredPhpConstants | null; history: boolean; own_code: boolean },
+  history: boolean,
+  { anyStore = false }: { anyStore?: boolean } = {},
+): Promise<void> {
+  await withTransaction(pool, async (client) => {
+    // Decided on the row as it is now, locked, so two requests at once queue one move.
+    const { rows } = await client.query<{ php_constants: StoredPhpConstants | null; history: boolean; own_code: boolean; status: number }>(
+      'SELECT php_constants, history, own_code, status FROM tenants WHERE id = $1 FOR UPDATE',
+      [tenant.id],
+    );
+    const now = rows[0] ?? tenant;
+    if (now.history === history) return;
+    if (history && !anyStore && !historyAllowed(now)) throw badRequest('History is for website and Back Office stores built by AnyPress for now');
+    if (now.status === Status.Pending) throw conflict(`Tenant ${tenant.external_id} is busy with another change; try again when it is done`);
+    await client.query('UPDATE tenants SET history = $2, status = $3, date_changed = now() WHERE id = $1', [tenant.id, history, Status.Pending]);
+    await enqueue(boss, client, { type: 'tenant.history', tenantId: tenant.id, history });
+  });
 }
 
 /** Brings a suspended store back online; one that isn't suspended is left as it is. */

@@ -157,6 +157,44 @@ describe('Sign in with your website', () => {
     const result = await client.callTool({ name: 'get_site', arguments: { externalId: 'someone-else' } });
     expect(result.isError).toBeFalsy();
     expect(seen).toEqual([`https://${mainDomain}/wp-json/anypress-client/v1/site`]);
+
+    // Redirects from a rebuilt site's old addresses go to the store's Rank Math through its own site route.
+    const sent: { url: string; method?: string; body?: string }[] = [];
+    const before = t.deps.siteFetch;
+    t.deps.siteFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      sent.push({ url: String(input), method: init?.method, body: typeof init?.body === 'string' ? init.body : undefined });
+      return Response.json({ added: [{ id: 1, from: '/about-us', to: `https://${mainDomain}/about/` }], skipped: [] }, { status: 201 });
+    }) as typeof fetch;
+    try {
+      const redirects = [{ from: 'https://old.example/about-us/', to: 12 }, { from: '/services.html', to: '/services' }];
+      const added = await client.callTool({ name: 'site_redirects', arguments: { action: 'add', redirects } });
+      expect(added.isError).toBeFalsy();
+      expect(sent).toHaveLength(1);
+      expect(sent[0]).toMatchObject({ url: `https://${mainDomain}/wp-json/anypress-client/v1/site/redirects`, method: 'POST' });
+      expect(JSON.parse(sent[0]?.body ?? '')).toEqual({ redirects });
+      const refused = await client.callTool({ name: 'site_redirects', arguments: { action: 'add', redirects: [{ from: '/a', to: 'https://elsewhere.example/' }] } });
+      expect(refused.isError).toBe(true);
+      for (const to of ['//elsewhere.example/x', '/\\elsewhere.example/x', '/\t/elsewhere.example/x']) {
+        const other = await client.callTool({ name: 'site_redirects', arguments: { action: 'add', redirects: [{ from: '/a', to }] } });
+        expect(other.isError, to).toBe(true);
+      }
+      expect(sent).toHaveLength(1);
+
+      // A rebuilt site keeps its search engine checks and each page's search title and description.
+      sent.length = 0;
+      const verification = { google: 'abc-DEF_123', bing: '<meta name="msvalidate.01" content="0123ABCD" />' };
+      expect((await client.callTool({ name: 'site_seo', arguments: { action: 'set', verification } })).isError).toBeFalsy();
+      expect(sent[0]).toMatchObject({ url: `https://${mainDomain}/wp-json/anypress-client/v1/site/seo`, method: 'PUT' });
+      expect(JSON.parse(sent[0]?.body ?? '')).toEqual({ verification });
+      expect((await client.callTool({ name: 'site_seo', arguments: { action: 'set', verification: { myspace: 'x' } } })).isError).toBe(true);
+      const seo = { title: 'Our Services | Old Bakery', description: 'Fresh bread every morning.' };
+      expect((await client.callTool({ name: 'site_pages', arguments: { action: 'update', pageId: 12, seo } })).isError).toBeFalsy();
+      expect(sent[1]).toMatchObject({ url: `https://${mainDomain}/wp-json/anypress-client/v1/site/pages/12`, method: 'PATCH' });
+      expect(JSON.parse(sent[1]?.body ?? '')).toEqual({ seo });
+      expect(sent).toHaveLength(2);
+    } finally {
+      t.deps.siteFetch = before;
+    }
     await client.close();
   });
 

@@ -123,6 +123,7 @@ paths:
   /v1/plugin-choices/{slug}:
     parameters:
       - { name: slug, in: path, required: true, description: The plugin's wordpress.org slug, schema: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,99}$' } }
+      - { name: shared, in: query, description: Partner keys with a productId; the reseller's choice instead of the storefront's, schema: { type: boolean } }
     put:
       operationId: setPluginChoice
       summary: Add a plugin, or switch one off

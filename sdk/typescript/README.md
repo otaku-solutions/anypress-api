@@ -125,7 +125,7 @@ export async function POST(request: Request) {
 
 The plan is the Stripe object's `metadata.plan` (or pass `plan`); rename any tag with `tags: { customer: 'Paying' }`. The `customer.subscription.*` events and `charge.dispute.created` carry no email, so pass it as `email` (for a dispute, from `stripe.charges.retrieve(dispute.charge)`); without one they throw. An expired checkout with no email is skipped. Other events, setup-mode checkouts and partial refunds return `null`. In Stripe, send these events to your webhook route. Send it to the webhook over https. `sendContactUpdate` throws when FluentCRM doesn't take the update, so Stripe sends the event again. With FluentCRM's "Tag Applied" automation (free on AnyPress stores), adding Customer can start a welcome series.
 
-A site with no server of its own can do the same with the ready-made [n8n workflow](../../integrations/n8n/README.md#workflow-stripe-payments-into-a-back-office-store).
+A site with no server of its own can do the same with the ready-made [n8n workflow](https://github.com/hamchowderr/n8n-nodes-anypress#-example-workflow-stripe-payments-into-a-back-office-store).
 
 ## Words used here
 

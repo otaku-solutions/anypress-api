@@ -15,23 +15,24 @@ WP_SHA256=${WP_SHA256:-cd44160a3fcce179fe170331132fcfc05e84e2f9284e2aad38df2aea6
 # wordpress.org plugins: slug version sha256, in the order AnyPress lists them. All installed and active (roles.json
 # switches them per site type).
 PLUGINS="
-fluent-security 3.1.1 e3e21bf941617de72628d0d254435cb87fdf6629ce3e00d847ad627d975c38d8
-fluent-smtp 2.4.5 f495ffcf3c61c4f2b0e20af1092bae256e2a666b9453c8402eb621bc4e444f00
-fluent-crm 3.3.5 0a5d84e669d842fb6e3373f8ec72f592b3d693c61812c9123500ff602ad9e54a
-fluentform 6.2.17 e5dda0290afa0232758017ce63c63c76a57c6f000a0861eb43772a88a39909bc
-fluent-booking 2.6.0 83eb315ddb562532ca38a362abae4bc787bd83c3d549e1736739ccb525ddcc34
-fluent-cart 2.3.3 777585f3305d44effab8a5fb7b84d67a06d55813077f85c8c25a594c29d6324a
-fluent-community 2.15.0 9a01fec55486f6aee84362c2445bcdc21f710462e206e64463be800acb8992fa
+fluent-security 3.2.2 99b50637ecb7d395f8706cee0a8a8e6077ee13b05076be4a3c3d94a0f842f41a
+fluent-smtp 2.6.0 c1b824effe1468c8bbba5b666a2780b42c72eff8d0f91275cd38e2003f7166c6
+fluent-crm 3.3.7 cb0c83c6af896bf9f18abd66a36cce150dc4270ac3667644ee329713cf96f403
+fluentform 7.0.1 37de7df97b754a8b78c64a95b03926e591111b8bcfe1e8cbe134c2acb6510b82
+fluent-booking 2.7.0 52ac919cab164c5b8dd26672b106b779c83f1950ae4ec78dc3ef1b409c3ef2e1
+fluent-cart 2.3.5 8bac975bb1ed896783827764cdbbe9a0fe531e11bf3dc11991b0d0d6ed3d56a7
+fluent-community 2.19.0 d33fcbf060e96d54993aae62db13327bcbf35d520ac7ca129b11d2871606ce1c
 fluent-player 1.5.0 02cabfe8570094552f26f56f60f56672162258bb09cfb1f3dc940b50588c2d0d
 fluent-affiliate 1.8.0 662b695303754ebfaa6402c97c699002b3d4ab325c52fb5e2f9148967aeaa2ee
-fluent-support 2.5.1 f2ab94c53f05946469e9885b9f1f50e885ec176748c17ba4f0509d9a521a462b
-easy-code-manager 10.58 39bfd2fe29b099147949086c42dfe715cedd4ddce3631c9ef33165470ed25667
-ninja-tables 5.5.3 5ec0d9f5b85c313364875fb268331577c4d70c56bef9b919e1f23c4e3650b11c
+fluent-support 2.5.2 5ff77305c11c99e1d83203c589de06742da63c5dbdf20fb993f7b2239a2fc2e4
+fluent-comments 2.1.1 c574611e935247a3ba05f9cd2c8a42e6f733e250a7622efda8161b8351006fd1
+easy-code-manager 10.60 eb8564ad126e795cd416f88aba260cbf94f3a95894946cb969ff4a460f40812a
+ninja-tables 5.5.4 bceae7ef4eae0d38509144a9ee009f9fcb22f2ec76b0afa29e21036051e2c68f
 ninja-charts 3.6.0 3c9121c8de74f01f3b009193bde7d52d6ab637a1847564b5efd0a6d222ad711f
-wp-social-reviews 4.5.1 cf2f0255d6d6b128b098dc540ba6664d32a85ceb75ccf22a539d99194f4d44b6
-seo-by-rank-math 1.0.283 873f3df9496b1ade5f684b866f9bb8c1eddc900838e4aed983b38d298b116088
-automatorwp 6.1.3 12b56db5458d6c1409706f9d41956033373d75e14e5286980fcd6d3f85c81de5
-wp-fusion-lite 3.48.3 2fe6655ab3f8718628495d1c84fd93f8fcc3484397dba98be9ddca96c2fda95d
+wp-social-reviews 4.5.2 4a38b9f4512cc1fe175045003dcbf2d1b384d9cdadcd27ab3a8cfa1fce88f2db
+seo-by-rank-math 1.0.285 ff732a4a30c3947122bbe83417573a5c48d39c26b6c627e46f955abba46dbbc4
+automatorwp 6.1.9 6a594c0b191787e4b4540e8db4e8e5d6d2c4ebf48663181490ebe097f2fba72c
+wp-fusion-lite 3.48.4 5acca1ef093677f99d90d7106a6774a62cde1686243f68c042124ad9aece48c0
 "
 # wordpress.org plugins installed but left off: slug version sha256. AnyPress Client turns the MCP Adapter on on every
 # store (always on since AnyPress Client 2.18.0; not in roles.json).
@@ -40,10 +41,10 @@ wp-fusion-lite 3.48.3 2fe6655ab3f8718628495d1c84fd93f8fcc3484397dba98be9ddca96c2
 # Redis Object Cache stays off: only its object-cache.php and Predis client are used, by the drop-in the provisioner's
 # agent installs, on stores that have their own Redis (community and everything; not in roles.json).
 OFF_PLUGINS="
-mcp-adapter 0.7.2 0c1fe70c25006a75cb91c1f23cb3abc8cbdced1dfa8b2c665c1919b98e2ac4e4
-leadconnector 4.0.7 03854dce113adde9f792a0b2bd397eb139902c16d08328bcd9c57d6c96a41dbc
-polylang 3.9.2 90d695711f642efd942d9b7ce25698827b7332a7b26222dfd21719c300e5f9cb
-redis-cache 3.0.1 8de85553394c4462dd43d38a403b805e8fb404d7dc34e02ecd313ea37002196b
+mcp-adapter 0.7.4 60d0b724a97690823324cb2251259dfa855bfeb51edc3f97c8a4e2eefc310cc9
+leadconnector 4.0.10 a5ba22cf2f2f75d50104d999344daa958fa14fe2eabc144c01e636fbbf6ec50b
+polylang 3.9.3 7174182164b6a1cbedf19f961af733c11342b252c5d9de82b19245c92e8554f6
+redis-cache 3.1.2 3bb0655d810ade7d9f09bc5c59ba790ad9bc16619a042b5b97036d7747a9d26b
 "
 # Plugins that aren't on wordpress.org: slug version sha256, zipped in plugins/<slug>-<version>.zip (GPL, from the vendor).
 # FluentToolkit (WPManageNinja's "FluentHub": one dashboard for the Fluent plugins) updates itself from the vendor afterwards.
@@ -195,12 +196,14 @@ wp option update timezone_string UTC
 wp option update gmt_offset 0
 wp option update date_format 'F j, Y'
 wp option update time_format 'H:i'
-# Comments and pingbacks off for new content.
-wp option update default_comment_status closed
+# Comments open on new posts (FluentComments keeps spam out; WordPress keeps them closed on new pages); pingbacks off.
+wp option update default_comment_status open
 wp option update default_ping_status closed
 wp option update default_pingback_flag 0
-# The store owner turns this on at launch.
+# Hidden from search engines while the store is on its temporary address.
 wp option update blog_public 0
+# Search engines are let in the first time the store has its own domain (configure's launch in agent.php).
+wp option update anypress_index_at_launch 1
 wp option update users_can_register 0
 
 echo "== Presets"

@@ -21,6 +21,50 @@ const VERSION = /^\d+(\.\d+){0,2}$/;
 const LIMITS = { web: { mem: '128m' }, db: { mem: '384m' }, agent: { mem: '384m', cpus: 0.5 }, redis: { mem: '64m', cpus: 0.25 } };
 
 /**
+ * Dolt's SQL server, for stores with History (renderCompose's `database: 'dolt'`): a MySQL-compatible database that
+ * keeps every saved point of the store's data, so AnyPress Client can undo one change (its History feature). The
+ * Update pins workflow moves the version (.github/pins.json), and the Dolt check runs on each new one.
+ */
+const DOLT_IMAGE = 'dolthub/dolt-sql-server:2.9.1';
+/**
+ * Dolt's server settings, written where its image reads them (Coolify can't mount a file). Packets as big as MariaDB's
+ * (one big row is one packet), and statements that run on autocommit, as WordPress expects.
+ */
+const DOLT_CONFIG = [
+  'log_level: warning',
+  'behavior:',
+  '  autocommit: true',
+  'listener:',
+  '  host: 0.0.0.0',
+  '  port: 3306',
+  '  max_connections: 200',
+  'system_variables:',
+  '  max_allowed_packet: 268435456',
+  'data_dir: /var/lib/dolt',
+].join('\n');
+const doltService = (cpus: number) => ({
+  image: DOLT_IMAGE,
+  restart: 'unless-stopped',
+  entrypoint: ['sh', '-c', `mkdir -p /etc/dolt/servercfg.d && printf '${DOLT_CONFIG}\\n' > /etc/dolt/servercfg.d/config.yaml && exec tini -- docker-entrypoint.sh`],
+  environment: {
+    DOLT_DATABASE: 'wordpress',
+    DOLT_USER: 'wordpress',
+    DOLT_PASSWORD: '${SERVICE_PASSWORD_DB}',
+    DOLT_ROOT_PASSWORD: '${SERVICE_PASSWORD_ROOT}',
+    // WordPress and the agent connect from their own containers; root only from inside this one.
+    DOLT_USER_HOST: '%',
+    DOLT_ROOT_HOST: 'localhost',
+  },
+  volumes: ['dolt:/var/lib/dolt'],
+  mem_limit: LIMITS.db.mem,
+  cpus,
+  healthcheck: {
+    test: ['CMD-SHELL', 'dolt --host 127.0.0.1 --port 3306 --no-tls -u wordpress -p "$$DOLT_PASSWORD" sql -q "select 1" >/dev/null 2>&1'],
+    ...HEALTH,
+  },
+});
+
+/**
  * A store's object cache: its own Redis, holding what WordPress and its plugins look up again and again (options,
  * users, FluentCommunity's settings and feeds) in memory instead of asking the database each time. It helps most
  * where visitors are logged in, which the page cache never serves (community members), and WPManageNinja
@@ -301,6 +345,32 @@ function assistantLabels(router: string, domains: string[]): string[] {
 }
 
 /**
+ * The labels that answer plain http on every one of the store's domains with one permanent redirect to https on its
+ * main domain (`domains[0]`), path and query kept. Coolify's own http router redirects to https on the same host with a
+ * temporary 307, which search engines don't treat as a move, and http://www then takes a second hop to the main
+ * domain. The explicit priority puts this router before Coolify's; Let's Encrypt's http challenge keeps its own
+ * router, which Traefik always tries first.
+ */
+function httpLabels(router: string, domains: string[]): string[] {
+  if (!/^[a-z0-9-]+$/.test(router)) throw new Error(`Invalid router name: ${router}`);
+  const hosts = domains.map((d) => d.toLowerCase());
+  for (const host of hosts) if (!DOMAIN.test(host)) throw new Error(`Invalid store domain: ${host}`);
+  if (!hosts.length) return [];
+  const name = `traefik.http.routers.${router}`;
+  const middleware = `traefik.http.middlewares.${router}`;
+  return [
+    `${name}.entryPoints=http`,
+    `${name}.rule=${hosts.map((h) => `Host(\`${h}\`)`).join(' || ')}`,
+    `${name}.priority=10000`,
+    `${name}.middlewares=${router}@docker`,
+    `${name}.service=noop@internal`,
+    `${middleware}.redirectregex.regex=^http://[^/]+(.*)`,
+    `${middleware}.redirectregex.replacement=https://${hosts[0]}$\${1}`,
+    `${middleware}.redirectregex.permanent=true`,
+  ];
+}
+
+/**
  * The Docker Compose file of one store (or version site): Nginx, WordPress on PHP-FPM, MariaDB and the WP-CLI agent. A store has a
  * size (plans.ts); a version site has none and runs as small, without quotas. A store also has `assistant`: its
  * router name and domains for the website assistant on its own domain (assistantLabels).
@@ -312,6 +382,11 @@ export function renderCompose(input: {
   assistant?: { router: string; domains: string[] };
   /** The store's own Redis object cache (redisService): community and everything stores. */
   cache?: boolean;
+  /**
+   * 'dolt' for a store with History: Dolt's SQL server (doltService) in place of MariaDB, its data in its own volume, so
+   * the MariaDB volume stays as it was (turning History off goes back to it).
+   */
+  database?: 'dolt';
 }): string {
   const image = wordpressImage(input.wordPressVersion, input.phpVersion);
   const size = SIZES[input.size ?? DEFAULT_SIZE];
@@ -334,6 +409,8 @@ export function renderCompose(input: {
     ANYPRESS_IS_TENANT: 'true',
     ...quotas,
     ...(input.cache ? { WAAS_REDIS_HOST: 'redis' } : {}),
+    // The agent dumps and loads a Dolt database its own way (agent.php), and AnyPress Client turns History on.
+    ...(input.database === 'dolt' ? { WAAS_DATABASE: 'dolt', ANYPRESS_HISTORY: 'true' } : {}),
   };
   const compose = {
     services: {
@@ -347,7 +424,14 @@ export function renderCompose(input: {
         mem_limit: LIMITS.web.mem,
         cpus: size.cpus,
         healthcheck: { test: ['CMD', 'wget', '-q', '-O', '/dev/null', `http://127.0.0.1${NGINX_HEALTH}`], ...HEALTH },
-        ...(input.assistant ? { labels: assistantLabels(input.assistant.router, input.assistant.domains) } : {}),
+        ...(input.assistant
+          ? {
+              labels: [
+                ...assistantLabels(input.assistant.router, input.assistant.domains),
+                ...httpLabels(input.assistant.router.replace(/-assistant$/, '-http'), input.assistant.domains),
+              ],
+            }
+          : {}),
       },
       php: {
         image,
@@ -360,7 +444,7 @@ export function renderCompose(input: {
         cpus: size.cpus,
         healthcheck: { test: ['CMD', 'php', '-r', "exit(@fsockopen('127.0.0.1', 9000) ? 0 : 1);"], ...HEALTH },
       },
-      db: {
+      db: input.database === 'dolt' ? doltService(size.cpus) : {
         image: 'mariadb:11',
         restart: 'unless-stopped',
         // One row is one packet, and a moved-in site can hold a row (a big option, a page builder's post) past
@@ -399,7 +483,7 @@ export function renderCompose(input: {
       },
       ...(input.cache ? { redis: redisService() } : {}),
     },
-    volumes: { wp: {}, db: {} },
+    volumes: { wp: {}, db: {}, ...(input.database === 'dolt' ? { dolt: {} } : {}) },
   };
   return stringify(compose, { lineWidth: 0 });
 }

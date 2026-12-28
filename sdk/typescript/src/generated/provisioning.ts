@@ -221,6 +221,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/invite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Invite a person to edit the website
+         * @description Added for AnyPress.
+         *
+         *     Gives a person a WordPress login on the store with the role picked (Editor runs pages and posts, Administrator runs everything) and has the store send WordPress's own email with a link to set their password. For the owner's account page on the shop. Needs AnyPress Client 2.59.0 or newer on the store; the tenant must be Done and not suspended.
+         */
+        post: operations["inviteTenantUser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/site/sign-in": {
         parameters: {
             query?: never;
@@ -380,6 +402,30 @@ export interface paths {
          *     The store gets the new storage within a minute. Rejected for a tenant that is being removed or has failed.
          */
         put: operations["setTenantStoragePacks"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Turn History on or off
+         * @description Added for AnyPress.
+         *
+         *     History and Undo: with `history: true` the store keeps a save point for each edit (a page, a menu, the design, a setting) and its owner can undo any of them in WordPress under Tools > History. The store's database moves to one that keeps every change, and the store restarts once while it moves, usually within a few minutes; the tenant shows Pending until then. `history: false` moves it back and the save points are no longer shown. Backups, restores and downloads work the same either way.
+         *
+         *     Only for website and Back Office stores built by AnyPress for now (not a site moved in, which keeps its own plugins). Sending the value the store already has changes nothing. Rejected for a tenant that is being removed, has failed or is busy with another change.
+         */
+        put: operations["setTenantHistory"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1468,6 +1514,10 @@ export interface components {
         ReferenceBundle: {
             /** @enum {string} */
             kind: "website" | "figma" | "document";
+            /** @description For a website: the codes its home page shows search engines to prove who owns it, by engine (google, bing, baidu, yandex, pinterest, norton). Empty for Figma files and documents */
+            verification: {
+                [key: string]: string;
+            };
             source: string;
             title: string | null;
             /**
@@ -1511,6 +1561,17 @@ export interface components {
                 images: string[];
                 /** @description The home page's links, its menus among them; empty on other pages */
                 links: string[];
+                /** @description For a web page, what search engines show for it; null for Figma frames and documents */
+                seo: {
+                    /** @description The page's <title> */
+                    title: string | null;
+                    /** @description Its meta description */
+                    description: string | null;
+                    /** @description The address the page names as its own (rel=canonical) */
+                    canonical: string | null;
+                    /** @description The picture shared with links to it (og:image) */
+                    image: string | null;
+                } | null;
             }[];
             /** @description Posts, events and other repeated entries, read from the platform's own data (WordPress, Squarespace) */
             items: {
@@ -2554,6 +2615,11 @@ export interface components {
              * @example 1
              */
             readonly storagePacks?: number;
+            /**
+             * @description Added for AnyPress. Whether the store keeps History and Undo (see Turn History on or off). Absent when it doesn't.
+             * @example true
+             */
+            readonly history?: boolean;
             care?: components["schemas"]["TenantCare"];
             /** @description Added for AnyPress. True for a site moved in from another host (`uploadCustomSnapshot`), which keeps its own plugins and themes when it is restored or moved to another version. Absent otherwise. */
             readonly keepsOwnCode?: boolean;
@@ -3061,6 +3127,23 @@ export interface components {
              */
             reference: string;
         };
+        HistoryParams: {
+            /**
+             * @description true to keep a save point for each edit, which the owner can undo; false to stop.
+             * @example true
+             */
+            history: boolean;
+        };
+        HistoryResult: {
+            /** Format: uuid */
+            readonly tenantId: string;
+            readonly externalId: string;
+            /**
+             * @description Whether the store keeps History, as asked.
+             * @example true
+             */
+            readonly history: boolean;
+        };
         StoragePackParams: {
             /**
              * @description How many storage packs the store has now, each adding 25 GB. 0 ends them.
@@ -3313,6 +3396,34 @@ export interface components {
             /** @description Products after this part; call again with offset + limit while above 0 */
             remaining: number;
             notes: string[];
+        };
+        InviteParams: {
+            /** @description The person's name, shown in WordPress */
+            name: string;
+            /**
+             * Format: email
+             * @description Where the set-password email goes
+             */
+            email: string;
+            /**
+             * @description Editor runs pages and posts; Administrator runs everything
+             * @enum {string}
+             */
+            role: "editor" | "administrator";
+        };
+        InviteResult: {
+            /** @description The person's WordPress user id */
+            id: number;
+            /** @description Their WordPress username, also in the email */
+            login: string;
+            name: string;
+            email: string;
+            role: string;
+            /**
+             * @description False when the website made the login but could not send WordPress's email; the person can use "Lost your password?" on the sign-in page
+             * @enum {boolean}
+             */
+            emailed?: "editor" | "administrator";
         };
         SiteRequestParams: {
             /**
@@ -4000,6 +4111,86 @@ export interface operations {
             };
         };
     };
+    inviteTenantUser: {
+        parameters: {
+            query?: {
+                /** @description The Id of the Tenant (required if externalId is omitted) */
+                tenantId?: string;
+                /**
+                 * @description The ExternalId of the Tenant (required if tenantId is omitted)
+                 * @example store-1042
+                 */
+                externalId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "name": "Ana Reyes",
+                 *       "email": "ana@example.com",
+                 *       "role": "editor"
+                 *     }
+                 */
+                "application/json": components["schemas"]["InviteParams"];
+            };
+        };
+        responses: {
+            /** @description The login was made and the email sent */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InviteResult"];
+                };
+            };
+            /** @description The validation of the request failed. See the message in the response to see why */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExceptionResult"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description That email already has a login on the website */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExceptionResult"];
+                };
+            };
+            /** @description The store did not answer, or its AnyPress Client is too old to invite people */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExceptionResult"];
+                };
+            };
+        };
+    };
     siteSignIn: {
         parameters: {
             query?: {
@@ -4419,6 +4610,72 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    setTenantHistory: {
+        parameters: {
+            query?: {
+                /** @description The Id of the Tenant (required if externalId is omitted) */
+                tenantId?: string;
+                /**
+                 * @description The ExternalId of the Tenant (required if tenantId is omitted)
+                 * @example store-1042
+                 */
+                externalId?: string;
+                /** @description Reseller (partner) keys only: the product to act on. Ignored for product keys, which are already tied to one product. Phase 2. */
+                productId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["HistoryParams"];
+            };
+        };
+        responses: {
+            /** @description The change was recorded and the store is moving */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryResult"];
+                };
+            };
+            /** @description The validation of the request failed. See the message in the response to see why */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExceptionResult"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The store is busy with another change */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExceptionResult"];
+                };
             };
         };
     };

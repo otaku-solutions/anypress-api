@@ -25,6 +25,15 @@ const CRON_FLAG = CONTENT . '/.waas-cron';
  * leaves the cron flag off while it is there. Kept out of archives; a restore of a held store keeps it held.
  */
 const HOLD_FLAG = CONTENT . '/.waas-hold';
+/**
+ * The files a moved site kept beside WordPress that search engines and ad networks read (robots.txt, ads.txt, the
+ * ownership files Google, Bing and others ask for), by the names AnyPress Export packs under root/. They live in
+ * wp-content, so backups and restores carry them, and the guard answers them at the site's top level.
+ */
+const ROOT_FILES_DIR = CONTENT . '/.anypress-root';
+const ROOT_FILES = '/^(robots\.txt|ads\.txt|app-ads\.txt|llms\.txt|BingSiteAuth\.xml|google[0-9a-f]{8,32}\.html|yandex_[0-9a-f]{8,32}\.html|baidu_verify_[A-Za-z0-9_-]{4,40}\.html|pinterest-[0-9a-f]{4,40}\.html)$/';
+/** Those Reprint is asked for by name (it can't list the old site's folder). */
+const ROOT_FILES_NAMED = ['robots.txt', 'ads.txt', 'app-ads.txt', 'llms.txt', 'BingSiteAuth.xml'];
 /** The lock the cron loop holds around each run (WP_LOCK in compose.ts): operations take it too, so one WordPress loads at a time. */
 const WP_LOCK = '/tmp/waas-wp.lock';
 /** The page a suspended store shows. Rendered on suspend; kept out of snapshots, so it never spreads to other stores. */
@@ -254,28 +263,92 @@ function reprint_fetch(array $source): array
         if (is_array($record) && isset($record['sourceSite'])) { $meta = $record['sourceSite']; break; }
     }
     $contentDir = is_array($meta) && is_string($meta['contentDirectory'] ?? null) ? $meta['contentDirectory'] : '';
+    $root = reprint_root_files($phar, $api, $base, $keyFile, $site, is_array($meta) && is_string($meta['wordpressAbsolutePath'] ?? null) ? $meta['wordpressAbsolutePath'] : '');
     $content = $contentDir !== '' && strpos($contentDir, '..') === false && is_dir($files . '/' . ltrim($contentDir, '/')) ? $files . '/' . ltrim($contentDir, '/') : null;
     $text = fn ($v) => is_string($v) && $v !== '' ? $v : null;
     return [
         'base' => $base,
         'content' => $content,
         'sql' => is_file("$state/db.sql") ? "$state/db.sql" : null,
+        'root' => $root,
         'info' => array_filter(['home' => $text($meta['homeUrl'] ?? null), 'siteurl' => $text($meta['siteUrl'] ?? null), 'tablePrefix' => $text($meta['tablePrefix'] ?? null)]),
     ];
 }
 
+/**
+ * The old site's top-level files (ROOT_FILES_NAMED) through Reprint: answers the folder they landed in, or null. One
+ * pull per file, as Reprint refuses a whole pull when one of the files it is asked for isn't there; a file the old site
+ * doesn't have, or a pull that fails, leaves the move as it is.
+ */
+function reprint_root_files(string $phar, string $api, string $base, string $keyFile, string $site, string $abspath): ?string
+{
+    if ($abspath === '' || $abspath[0] !== '/' || strpos($abspath, '..') !== false) return null;
+    $files = "$base/root-files";
+    // Reprint's state goes with the files: a retry after a failed restore pulls them again rather than counting them done.
+    run('rm -rf ' . escapeshellarg($files) . ' ' . escapeshellarg("$base/root-state"), true);
+    mkdir($files, 0700, true);
+    foreach (ROOT_FILES_NAMED as $name) {
+        $state = "$base/root-state/$name";
+        is_dir($state) || mkdir($state, 0700, true);
+        $args = ['pull-files', $api, '--private-key-path=' . $keyFile, '--state-dir=' . $state, '--fs-root=' . $files, '--include=' . rtrim($abspath, '/') . '/' . $name, '--on-fs-root-nonempty=preserve-local', ...(stripos($site, 'http://') === 0 ? ['--insecure'] : [])];
+        // Exit 2: Reprint stopped part-way and carries on when run again.
+        for ($run = 0; $run < 3; $run++) {
+            $out = run('timeout 60 php -d memory_limit=512M ' . escapeshellarg($phar) . ' ' . implode(' ', array_map('escapeshellarg', $args)) . ' 2>&1; echo "::$?"', true);
+            if ((int) substr($out, (int) strrpos($out, '::') + 2) !== 2) break;
+        }
+    }
+    $dir = $files . '/' . trim($abspath, '/');
+    return is_dir($dir) ? $dir : null;
+}
+
+/** Keeps the old site's top-level files from `$from` (only ROOT_FILES names, plain files of at most 64 KB) in ROOT_FILES_DIR. Answers their names. */
+function keep_root_files(?string $from): array
+{
+    run('rm -rf ' . escapeshellarg(ROOT_FILES_DIR), true);
+    $kept = [];
+    foreach ($from && is_dir($from) ? (scandir($from) ?: []) : [] as $name) {
+        $path = "$from/$name";
+        if (!preg_match(ROOT_FILES, $name) || is_link($path) || !is_file($path) || filesize($path) > 65536) continue;
+        is_dir(ROOT_FILES_DIR) || mkdir(ROOT_FILES_DIR, 0755, true) || fail('cannot keep the old site\'s top-level files');
+        copy($path, ROOT_FILES_DIR . "/$name") || fail("cannot keep $name");
+        $kept[] = $name;
+    }
+    return $kept;
+}
+
+/**
+ * Moves the store to `$home` (a new main domain, or a backup restored at another address): the old address in every
+ * form pages keep it (url_pairs: JSON-escaped in block attributes and page builders, URL-encoded in links) becomes the
+ * new one, then home and siteurl are set.
+ */
 function set_home(string $home): void
 {
     $old = wpMayFail('option', 'get', 'home');
-    if ($old && rtrim($old, '/') !== rtrim($home, '/')) {
-        $oldHost = parse_url($old, PHP_URL_HOST);
-        $newHost = parse_url($home, PHP_URL_HOST);
-        foreach (['https://', 'http://'] as $scheme) {
-            wp('search-replace', $scheme . $oldHost, 'https://' . $newHost, '--all-tables-with-prefix', '--skip-columns=guid', '--quiet');
-        }
-    }
+    if ($old && rtrim($old, '/') !== rtrim($home, '/')) replace_urls(url_pairs($old, $home), true);
     wp('option', 'update', 'home', $home);
     wp('option', 'update', 'siteurl', $home);
+}
+
+/**
+ * Runs each search-replace pair over the site's tables, longest first: a path goes before the bare host it starts with.
+ * GUIDs keep the old address, as WordPress wants. With `$whole` (a store's own domain changing), or when one pair's
+ * address is part of another's new address (www.example.com and example.com moving to example.com.au), an address
+ * only matches where its host ends (https://example.com is not the start of https://example.com.au), so no pair
+ * rewrites another's result; WP-CLI's regex mode reads every row, so plain pairs keep the faster search otherwise.
+ */
+function replace_urls(array $pairs, bool $whole = false): void
+{
+    uksort($pairs, fn ($a, $b) => strlen($b) <=> strlen($a) ?: strcmp($a, $b));
+    foreach (array_keys($pairs) as $from) {
+        foreach ($pairs as $to) $whole = $whole || strpos($to, $from) !== false;
+    }
+    foreach ($pairs as $from => $to) {
+        if (!$whole) {
+            wp('search-replace', $from, $to, '--all-tables-with-prefix', '--skip-columns=guid', '--quiet');
+            continue;
+        }
+        wp('search-replace', preg_quote($from, '#') . '(?![\\w.-])', strtr($to, ['\\' => '\\\\', '$' => '\\$']), '--regex', '--regex-delimiter=#', '--all-tables-with-prefix', '--skip-columns=guid', '--quiet');
+    }
 }
 
 /**
@@ -323,10 +396,12 @@ function set_import_home(string $oldHome, array $oldSiteurls, ?string $contentUr
         if (rtrim($oldSiteurl, '/') !== rtrim($oldHome, '/')) $pairs += url_pairs($oldSiteurl, $home);
     }
     if ($contentUrl && rtrim($contentUrl, '/') !== rtrim($oldHome, '/') . '/wp-content') $pairs += url_pairs($contentUrl, "$home/wp-content");
-    // Longest first: a path or content address goes before the bare host it starts with.
-    uksort($pairs, fn ($a, $b) => strlen($b) <=> strlen($a) ?: strcmp($a, $b));
-    foreach ($pairs as $from => $to) {
-        wp('search-replace', $from, $to, '--all-tables-with-prefix', '--skip-columns=guid', '--quiet');
+    replace_urls($pairs);
+    // The kept robots.txt names its sitemaps on the old address, path included (a WordPress in /blog now at the root).
+    $robots = ROOT_FILES_DIR . '/robots.txt';
+    if (is_file($robots)) {
+        uksort($pairs, fn($a, $b) => strlen($b) <=> strlen($a));
+        file_put_contents($robots, strtr((string) file_get_contents($robots), $pairs));
     }
     wp('option', 'update', 'home', $home);
     wp('option', 'update', 'siteurl', $home);
@@ -416,6 +491,64 @@ function export_notes(array $groups): array
     return array_slice($lines, 0, 20);
 }
 
+/** Whether the store's database is Dolt (a store with History; compose.ts sets WAAS_DATABASE). */
+function is_dolt(): bool
+{
+    return getenv('WAAS_DATABASE') === 'dolt';
+}
+
+/**
+ * Writes the store's database to a database.sql that loads into MariaDB or MySQL. On MariaDB `wp db export`
+ * (mariadb-dump). mariadb-dump can't read Dolt (it sends MariaDB-only settings, dolthub/dolt#12793), so a store on Dolt
+ * is written here: each table's CREATE TABLE and its rows, read a row at a time. Dolt's CREATE TABLE gives an enum or
+ * set column's default as its position, so those defaults come from information_schema instead.
+ */
+function export_db(string $file): void
+{
+    if (!is_dolt()) {
+        // One consistent view of every table while the store keeps running (InnoDB), not each table as of its own moment.
+        wp('db', 'export', $file, '--single-transaction');
+        return;
+    }
+    $db = mysqli_init();
+    $host = (string) getenv('WORDPRESS_DB_HOST');
+    if (!$db->real_connect($host, (string) getenv('WORDPRESS_DB_USER'), (string) getenv('WORDPRESS_DB_PASSWORD'), (string) getenv('WORDPRESS_DB_NAME'))) fail('database: cannot connect');
+    $db->set_charset('utf8mb4');
+    // Every table as of one moment: a write that commits during the export is in none of them, not in some.
+    $db->query('START TRANSACTION WITH CONSISTENT SNAPSHOT') || fail('database: ' . $db->error);
+    $out = fopen($file, 'wb') ?: fail("cannot write $file");
+    fwrite($out, "-- AnyPress database export from Dolt, " . gmdate('c') . "\nSET NAMES utf8mb4;\nSET FOREIGN_KEY_CHECKS=0;\n");
+    $tables = array_column($db->query("SHOW FULL TABLES WHERE Table_type = 'BASE TABLE'")->fetch_all(), 0);
+    $defaults = [];
+    foreach ($db->query("SELECT table_name, column_name, column_default FROM information_schema.columns WHERE table_schema = DATABASE() AND data_type IN ('enum', 'set') AND column_default IS NOT NULL")->fetch_all() as [$t, $c, $d]) $defaults[$t][$c] = $d;
+    foreach ($tables as $table) {
+        $name = '`' . str_replace('`', '``', $table) . '`';
+        $create = (string) $db->query("SHOW CREATE TABLE $name")->fetch_row()[1];
+        foreach ($defaults[$table] ?? [] as $column => $default) {
+            $create = preg_replace('/^(\s*`' . preg_quote($column, '/') . '` (?:enum|set)\(.*\).*DEFAULT )\'[^\']*\'/mi', '${1}' . "'" . $db->real_escape_string($default) . "'", $create);
+        }
+        fwrite($out, "\nDROP TABLE IF EXISTS $name;\n$create;\n");
+        $rows = $db->query("SELECT * FROM $name", MYSQLI_USE_RESULT);
+        $batch = [];
+        $size = 0;
+        while ($row = $rows->fetch_row()) {
+            $values = '(' . implode(',', array_map(fn ($v) => $v === null ? 'NULL' : "'" . $db->real_escape_string((string) $v) . "'", $row)) . ')';
+            $batch[] = $values;
+            $size += strlen($values);
+            if ($size > 1024 * 1024) {
+                fwrite($out, "INSERT INTO $name VALUES " . implode(",\n", $batch) . ";\n");
+                [$batch, $size] = [[], 0];
+            }
+        }
+        if ($batch) fwrite($out, "INSERT INTO $name VALUES " . implode(",\n", $batch) . ";\n");
+        $rows->free();
+    }
+    fwrite($out, "\nSET FOREIGN_KEY_CHECKS=1;\n");
+    fclose($out);
+    $db->query('COMMIT');
+    $db->close();
+}
+
 /**
  * Loads a database.sql into the store's database. Not `wp db import`: it runs the file with SOURCE, and the client then
  * goes on past a statement that fails (a duplicate key, an unknown collation) and exits 0, so a restore or a move would
@@ -424,7 +557,10 @@ function export_notes(array $groups): array
  */
 function load_sql(string $sql, string $what): void
 {
-    $out = run('(printf "SET autocommit=0; SET unique_checks=0; SET foreign_key_checks=0;\\n"; cat ' . escapeshellarg($sql) . '; printf "\\nCOMMIT;\\n")'
+    // MariaDB dumps open with `/*M!999999\- enable the sandbox mode */`, which Dolt runs instead of skipping
+    // (dolthub/dolt#12793): a store on Dolt loads the file without those lines.
+    $cat = is_dolt() ? "sed '/^\\/\\*M!/d' " : 'cat ';
+    $out = run('(printf "SET autocommit=0; SET unique_checks=0; SET foreign_key_checks=0;\\n"; ' . $cat . escapeshellarg($sql) . '; printf "\\nCOMMIT;\\n")'
         . ' | wp --path=' . ROOT . ' --skip-plugins --skip-themes db query --max_allowed_packet=256M 2>&1; echo "::$?"', true);
     [$text, $code] = array_pad(explode('::', $out, 2), 2, '1');
     if (trim($code) !== '0') fail($what . ': ' . substr(trim(preg_replace('/^.*Deprecated program name.*$/m', '', $text)), -400));
@@ -458,6 +594,8 @@ function clean_import_db(string $prefix, string $home): array
         $cleared[] = 'anypress_export_state';
     }
     if (wpMayFail('cron', 'event', 'delete', 'anypress_export_cleanup') !== null) $cleared[] = 'anypress_export_cleanup';
+    // A site moved in from an AnyPress store that never launched brings the template's launch flag: its own blog_public stays.
+    if (wpMayFail('option', 'get', 'anypress_index_at_launch') !== null && wpMayFail('option', 'delete', 'anypress_index_at_launch') !== null) $cleared[] = 'anypress_index_at_launch';
     // Reprint's access settings from the old site (the store's own key among them); the plugin itself is left behind (IMPORT_DROP).
     foreach (['reprint_server_public_keys', 'reprint_server_connection_token', 'reprint_server_push_authorized_token_fingerprint'] as $option) {
         if (wpMayFail('option', 'get', $option) !== null && wpMayFail('option', 'delete', $option) !== null) $cleared[] = $option;
@@ -673,6 +811,24 @@ $waas_host = strtolower(preg_replace('/:\d+$/', '', $_SERVER['HTTP_HOST'] ?? '')
 // addresses: AI apps frame it from the platform address, whatever the store's main domain is.
 if ($waas_home !== '' && $waas_host !== '' && $waas_host !== $waas_home && !isset($_GET['anypress_preview'])) {
     header('Location: https://' . $waas_home . ($_SERVER['REQUEST_URI'] ?? '/'), true, 301);
+    exit;
+}
+// The top-level files a moved site kept (wp-content/.anypress-root), answered as they were, whatever the site's
+// permalinks: ads.txt, the search engines' ownership files, and robots.txt with its sitemap lines on the site's own
+// address. While the site is held, robots.txt keeps search engines out, as the hold does.
+$waas_root_file = ltrim((string) parse_url((string) ($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH), '/');
+if (preg_match('/^(robots\.txt|ads\.txt|app-ads\.txt|llms\.txt|BingSiteAuth\.xml|google[0-9a-f]{8,32}\.html|yandex_[0-9a-f]{8,32}\.html|baidu_verify_[A-Za-z0-9_-]{4,40}\.html|pinterest-[0-9a-f]{4,40}\.html)$/', $waas_root_file) && is_file(WP_CONTENT_DIR . '/.anypress-root/' . $waas_root_file)) {
+    $waas_types = ['txt' => 'text/plain', 'html' => 'text/html', 'xml' => 'application/xml'];
+    header('Content-Type: ' . $waas_types[pathinfo($waas_root_file, PATHINFO_EXTENSION)] . '; charset=utf-8');
+    $waas_text = (string) file_get_contents(WP_CONTENT_DIR . '/.anypress-root/' . $waas_root_file);
+    if ($waas_root_file === 'robots.txt') {
+        header('Cache-Control: no-cache');
+        $waas_text = file_exists(WP_CONTENT_DIR . '/.waas-hold') ? "User-agent: *\nDisallow: /\n" : preg_replace('#^([ \t]*Sitemap:[ \t]*)https?://[^/\s]+#mi', '${1}https://' . $waas_home, $waas_text);
+    } else {
+        header('Cache-Control: public, max-age=3600');
+        if (file_exists(WP_CONTENT_DIR . '/.waas-hold')) header('X-Robots-Tag: noindex, nofollow');
+    }
+    echo $waas_text;
     exit;
 }
 PHP);
@@ -2258,6 +2414,7 @@ switch ($op) {
             $sql = $fetched['sql'];
             if (!$content || !$sql) fail('the copy must hold database.sql and wp-content');
             $info = $fetched['info'];
+            $rootFiles = $fetched['root'];
         } else {
             curlTransfer($args['url'], "$tmp/archive", false);
             mkdir("$tmp/x");
@@ -2267,17 +2424,31 @@ switch ($op) {
             if ($import && (!$content || !$sql)) fail('the export must hold database.sql and wp-content');
             $info = $import && is_file("$tmp/x/anypress.json") ? json_decode((string) file_get_contents("$tmp/x/anypress.json"), true) : null;
             $info = is_array($info) ? $info : [];
+            $rootFiles = "$tmp/x/root";
         }
         $suspended = file_exists(FLAG);
         $cron = file_exists(CRON_FLAG);
         $hold = $import || !empty($args['hold']) || file_exists(HOLD_FLAG);
         $page = is_file(PAGE) ? file_get_contents(PAGE) : null;
+        $wasHeld = file_exists(HOLD_FLAG);
+        // A restore that fails part-way leaves the store's flags as they were (the files below go with wp-content):
+        // its cron, its suspension and its page, and a held store held.
+        $restored = false;
+        register_shutdown_function(function () use (&$restored, $suspended, $cron, $wasHeld, $page) {
+            if ($restored) return;
+            if ($suspended) @touch(FLAG);
+            if ($wasHeld) @touch(HOLD_FLAG);
+            elseif ($cron) @touch(CRON_FLAG);
+            if ($page !== null && !is_file(PAGE)) @file_put_contents(PAGE, $page);
+        });
         $result = $fetched ? ['source' => $info] : [];
         if ($content) {
             run('rm -rf ' . CONTENT . '/* ' . CONTENT . '/.[!.]*', true);
             run('cp -a ' . escapeshellarg($content) . '/. ' . CONTENT . '/');
             if ($import) {
                 $result['removed'] = clean_import();
+                // robots.txt, ads.txt and the search engines' ownership files the old site kept beside WordPress.
+                $result['rootFiles'] = keep_root_files($rootFiles);
                 // What the site keeps, for support to see.
                 $result['muPlugins'] = array_values(array_map('basename', glob(CONTENT . '/mu-plugins/*') ?: []));
             }
@@ -2286,6 +2457,9 @@ switch ($op) {
         if ($sql) {
             wpMayFail('db', 'clean', '--yes');
             load_sql($sql, $import ? 'the database could not be imported' : 'the database could not be restored');
+            // On Dolt the restored database is one save point in the store's History, which AnyPress Client lists
+            // but doesn't offer to undo (its messages starting "Store ").
+            if (is_dolt()) wp('db', 'query', "CALL DOLT_COMMIT('-Am', 'Store restored', '--skip-empty')");
             if ($import) $result['rows'] = compare_rows(is_array($info['tables'] ?? null) ? $info['tables'] : []);
             if ($import) {
                 $result['tablePrefix'] = adopt_prefix(is_string($info['tablePrefix'] ?? null) ? $info['tablePrefix'] : null);
@@ -2318,12 +2492,21 @@ switch ($op) {
         install_guard();
         // The copy is in the store: Reprint's files, progress and key go.
         if ($fetched) run('rm -rf ' . escapeshellarg($fetched['base']), true);
+        $restored = true;
         done(['database' => $sql !== null, 'content' => $content !== null, 'held' => $hold] + $result);
     }
 
     case 'configure': {
         install_guard();
         if (!empty($args['home'])) set_home($args['home']);
+        // A store from a template is hidden from search engines while it is on its temporary address (the template's
+        // build sets anypress_index_at_launch). The first time it has its own domain they are let in, once: a site moved
+        // in keeps its own setting (clean_import_db drops the flag), an owner who hides the site again later keeps it
+        // hidden, and a blog_public sent in options below wins.
+        if (!empty($args['launch']) && wpMayFail('option', 'get', 'anypress_index_at_launch') === '1') {
+            wp('option', 'update', 'blog_public', '1');
+            wp('option', 'delete', 'anypress_index_at_launch');
+        }
         foreach ($args['options'] ?? [] as $name => $value) wp('option', 'update', (string) $name, (string) $value);
         // Who still gets email while the store is held (mu-plugins/waas-hold.php), besides its administration address.
         if (isset($args['holdAllow']) && is_array($args['holdAllow'])) {
@@ -2396,9 +2579,33 @@ switch ($op) {
         done(['ok' => $ok, 'home' => $pages['home'], 'login' => $pages['login'], 'loaded' => $loaded, 'fatal' => $fatal, 'inventory' => site_inventory($home)]);
     }
 
+    case 'history-fence': {
+        // While a store's database moves to Dolt or back (setHistory), nothing may change it after the snapshot:
+        // WordPress answers every page, wp-admin and REST call with "Briefly unavailable" (its .maintenance file;
+        // WP-CLI still runs), and cron waits (its flag is off; this operation holds WP_LOCK, so a run in progress has
+        // finished). `on` false lifts it and starts cron again if it ran before. WordPress ignores a .maintenance
+        // file ten minutes after its time, which is set 20 minutes ahead: a move that stops without lifting it
+        // leaves the site unavailable for half an hour at most.
+        $marker = ROOT . '/.waas-moving';
+        $maintenance = ROOT . '/.maintenance';
+        if (!empty($args['on'])) {
+            if (!is_file($marker)) file_put_contents($marker, json_encode(['cron' => file_exists(CRON_FLAG)])) || fail('cannot write the move marker');
+            file_put_contents($maintenance, '<?php $upgrading = ' . (time() + 1200) . ";\n") || fail('cannot write .maintenance');
+            @unlink(CRON_FLAG);
+            // Pages already being served when the file appeared finish.
+            sleep(max(0, min(30, (int) ($args['drain'] ?? 5))));
+            done(['fenced' => true]);
+        }
+        $state = is_file($marker) ? json_decode((string) file_get_contents($marker), true) : null;
+        @unlink($maintenance);
+        if (is_array($state) && !empty($state['cron']) && !file_exists(HOLD_FLAG)) touch(CRON_FLAG) || fail('cannot write the cron flag');
+        @unlink($marker);
+        done(['fenced' => false]);
+    }
+
     case 'snapshot': {
         $tmp = tempDir();
-        wp('db', 'export', "$tmp/database.sql");
+        export_db("$tmp/database.sql");
         $zip = new ZipArchive();
         $zip->open("$tmp/snapshot.zip", ZipArchive::CREATE) === true || fail('cannot create zip');
         $zip->addFile("$tmp/database.sql", 'database.sql');
@@ -2415,7 +2622,7 @@ switch ($op) {
         // host: WordPress itself, wp-content, database.sql and README.txt. Not the store's wp-config.php (its database
         // login and the platform's settings) nor the platform's own must-use plugins and drop-ins, which only work here.
         $tmp = tempDir();
-        wp('db', 'export', "$tmp/database.sql");
+        export_db("$tmp/database.sql");
         $prefix = wpMayFail('config', 'get', 'table_prefix') ?: 'wp_';
         $home = wpMayFail('option', 'get', 'home') ?: '';
         $zip = new ZipArchive();

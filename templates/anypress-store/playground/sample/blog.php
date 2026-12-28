@@ -1,8 +1,8 @@
 <?php
 /**
  * The blog, kept up for six months: the business's writers as authors, posts in categories with descriptions and a
- * featured photo each, comment threads with the writer's replies (the newest few waiting for approval), one draft and
- * one post scheduled for next week.
+ * featured photo each, comment threads with the writer's replies (the newest few waiting for approval; with
+ * FluentComments on, each reply emails the reader it answers), one draft and one post scheduled for next week.
  */
 $blog = $sample['blog'];
 
@@ -99,7 +99,7 @@ foreach (array_reverse($posted) as $n => [$postId, $daysAgo, $author]) {
         }
         if ($commentId && ($k + $n) % 2 === 0) {
             $writer = get_userdata($author);
-            wp_insert_comment([
+            $replyId = wp_insert_comment([
                 'comment_post_ID' => $postId,
                 'comment_parent' => $commentId,
                 'user_id' => $author,
@@ -110,6 +110,12 @@ foreach (array_reverse($posted) as $n => [$postId, $daysAgo, $author]) {
                 'comment_date' => get_date_from_gmt(anypress_sample_when(max(0.1, $at - 0.3), 19)),
                 'comment_date_gmt' => anypress_sample_when(max(0.1, $at - 0.3), 19),
             ]);
+            // FluentComments emails the reader that the writer answered them ("Someone replied in their thread"), as it
+            // does for a reply posted on the site; FluentSMTP's log lists it on the day of the reply.
+            if ($replyId && class_exists('\\FluentComments\\App\\Hooks\\Handlers\\CommentNotificationHandler')) {
+                (new \FluentComments\App\Hooks\Handlers\CommentNotificationHandler())->maybeSendNewCommentNotification(get_comment($replyId), get_post($postId));
+                anypress_sample_mail_at(anypress_sample_when(max(0.1, $at - 0.3), 19));
+            }
         }
     }
 }

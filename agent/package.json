@@ -29,7 +29,7 @@
     "@copilotkit/aimock": "^1.47.0",
     "@mastra/libsql": "^1.29.0",
     "@types/node": "^26.6.6",
-    "@wp-playground/cli": "^3.1.61",
+    "@wp-playground/cli": "^3.1.72",
     "playwright": "1.65.0",
     "typescript": "^7.0.2",
     "vitest": "^5.1.0"

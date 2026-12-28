@@ -1,0 +1,47 @@
+# Boots every site-type blueprint (templates/anypress-store/playground/*.json, the "Try it" demos) on the Playground
+# CLI, so a step that fails (a plugin download, a PHP error) fails the pull request instead of the /try page.
+# test/playground-blueprints.test.ts checks their shape; this runs them.
+name: Site-type blueprints
+
+on:
+  pull_request:
+    paths: ['templates/anypress-store/**', '.github/workflows/blueprints.yml', 'agent/package-lock.json']
+  push:
+    branches: [main]
+    paths: ['templates/anypress-store/**', '.github/workflows/blueprints.yml', 'agent/package-lock.json']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  list:
+    runs-on: ubuntu-24.04
+    outputs:
+      blueprints: ${{ steps.list.outputs.blueprints }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: list
+        working-directory: templates/anypress-store/playground
+        run: echo "blueprints=$(ls *.json | jq -R . | jq -cs .)" >> "$GITHUB_OUTPUT"
+
+  boot:
+    needs: list
+    name: ${{ matrix.blueprint }} boots on Playground
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        blueprint: ${{ fromJson(needs.list.outputs.blueprints) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          # Playground's CLI needs Node 24.18 or newer.
+          node-version: 24
+      - name: Run the blueprint
+        run: |
+          # The CLI release the assistant's Playground test uses (agent/package-lock.json), so both move together.
+          cli=$(jq -r '.packages["node_modules/@wp-playground/cli"].version' agent/package-lock.json)
+          npx --yes "@wp-playground/cli@$cli" run-blueprint --blueprint="templates/anypress-store/playground/${{ matrix.blueprint }}"

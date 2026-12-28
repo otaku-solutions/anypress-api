@@ -50,7 +50,7 @@ Each area has a scope to see and a scope to change. The Connect page has a box f
 | `backups` | `show_store_backups`, `manage_backups` (list) | `manage_backups` (create, restore) |
 | `domains` | `show_store_domains`, `manage_domain` (list, check, connect_link) | `manage_domain` (add, set_main, remove) |
 | `email` | `mail_domain` (get) | `mail_domain` (set, remove) |
-| `versions` | `manage_versions` (list, snapshots, templates) | `manage_versions` (create, set_production, delete) |
+| `versions` | `manage_versions` (list, snapshots, templates), `store_template` (list, get, preview, find_plugins, progress) | `manage_versions` (create, set_production, delete), `store_template` (save, remove, add_plugin, switch_off_plugin, remove_plugin, use) |
 | `webhooks` | `manage_webhooks` (list, get, deliveries) | `manage_webhooks` (create, update, test, retry, rotate_secret, delete) |
 | `site` (pages and design) | `get_site`, `site_pages` (list, read, revisions), `show_looks`, `site_patterns` (categories, find, get, blocks, preview), `site_styles` (get, variations), `header_footer` (get), `site_menus` (list), `business_profile` (read), `read_reference` (wait, get, usage) | `site_pages` (create, update, restore_revision), `page_section` (add, replace, remove), `site_styles` (update, apply), `header_footer` (update), `site_menus` (update), `add_image`, `business_profile` (save, undo), `read_reference` (start) |
 
@@ -145,6 +145,7 @@ Twenty-two tools, grouped by area. Store tools take `externalId` (your own id) o
 | | `manage_domain` | `list`, `check`, `connect_link` (Domain Connect), `add`, `set_main`, `remove` (destructive) |
 | Email | `mail_domain` | `get`, `set`, `remove` (destructive) |
 | Versions | `manage_versions` | `list`, `snapshots`, `templates`, `create`, `set_production`, `delete` (destructive) |
+| | `store_template` | `list`, `get`, `save`, `remove` (destructive), `preview`, `find_plugins`, `add_plugin`, `switch_off_plugin`, `remove_plugin`, `use`, `progress`: your own template per site type, its Playground link, and using it for your stores ([docs/template-content.md](../docs/template-content.md)) |
 | Webhooks | `manage_webhooks` | `list`, `get`, `deliveries`, `create`, `update`, `test`, `retry`, `rotate_secret` (destructive), `delete` (destructive) |
 | Site editing | `get_site` | The site's name, address, theme and home page |
 | | `site_pages` | `list`, `read`, `revisions`, `create`, `update`, `restore_revision` |

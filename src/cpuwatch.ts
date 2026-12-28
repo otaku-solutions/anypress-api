@@ -9,7 +9,10 @@ import { readFileSync } from 'node:fs';
  */
 
 export interface CpuWatchConfig {
-  /** Over this share of all cores, on average over the window, `ok` turns false. Default 0.45 (Hostinger's baseline is 0.6). */
+  /**
+   * Over this share of all cores, on average over the window, `ok` turns false. Default 0.45, well under the 0.6
+   * baseline of hosts with CPU credits (Hostinger). Set CPU_WATCH_BUSY closer to your host's baseline to alert later.
+   */
   busyLimit: number;
   /** Over this share of steal, on average over the window, `ok` turns false. Default 0.2. */
   stealLimit: number;

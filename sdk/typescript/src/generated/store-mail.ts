@@ -55,6 +55,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/domain-setup": {
+        parameters: {
+            query?: {
+                externalId?: string;
+                tenantId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The DNS records a custom domain needs, who runs its DNS, and whether it points here yet
+         * @description For a domain the store has, or one it may add (not used by another store or the platform): the A and AAAA records that point it at the store server, the addresses it has now (any of them that aren't in records should be removed), whether it already points only here, who runs its DNS (read from its nameservers, so the customer knows where to make the change), and the Domain Connect link. 400 for the store's own platform address or a domain in use elsewhere.
+         */
+        get: operations["getTenantDomainSetup"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -71,6 +94,31 @@ export interface components {
             url: string | null;
             /** @description Set when there is no link though the DNS host has the template: the domain already has a record the host would keep beside the template's (an older DKIM key), or the platform can't fill in the template right now; written for the customer: show it with the records to add by hand */
             conflict?: string;
+        };
+        DomainSetup: {
+            domainName: string;
+            /** @description The records to add at the domain's DNS host. Any other A or AAAA records on the same name should be deleted. */
+            records: {
+                /** @enum {string} */
+                type: "A" | "AAAA";
+                /** @description Relative to the domain the DNS host holds, as most DNS hosts want it: @ for the domain itself */
+                name: string;
+                /** @description The full hostname */
+                host: string;
+                value: string;
+            }[];
+            /** @description The A and AAAA addresses the domain has now */
+            currentAddresses: string[];
+            /** @description True when the domain already points only at the store server */
+            pointsHere: boolean;
+            /** @description One-click setup at the domain's DNS host; null when Domain Connect is off on the API */
+            connect: components["schemas"]["DomainConnectLink"] | (never | null);
+            /** @description Who runs the domain's DNS, read from its nameservers (GoDaddy, Cloudflare...); an unknown host is named by its nameservers' domain. Null when they could not be looked up. */
+            dnsHost: {
+                /** @example GoDaddy */
+                name: string;
+                nameservers: string[];
+            } | null;
         };
         Error: {
             statusCode: number;
@@ -232,6 +280,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DomainConnectLink"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getTenantDomainSetup: {
+        parameters: {
+            query: {
+                externalId?: string;
+                tenantId?: string;
+                domainName: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The domain's setup */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DomainSetup"];
                 };
             };
             400: components["responses"]["BadRequest"];

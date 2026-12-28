@@ -54,6 +54,8 @@ class FakeCloud {
   execsDuringRestart = 0;
   private seq = 0;
 
+  /** Answers 500 to a PATCH that saves a description. */
+  failDescription = false;
   fetch: typeof fetch = async (input, init) => {
     const url = new URL(String(input));
     const method = init?.method ?? 'GET';
@@ -114,6 +116,7 @@ class FakeCloud {
         });
       }
       if (rest === '' && method === 'PATCH') {
+        if (body.description && this.failDescription) return json(500, { message: 'Server Error' });
         if (body.urls) service.urls = body.urls;
         if (body.description) service.description = body.description;
         if (body.docker_compose_raw) service.compose = Buffer.from(body.docker_compose_raw, 'base64').toString();
@@ -343,6 +346,16 @@ describe('CoolifyProvisioner', () => {
       `traefik.http.routers.store-${STORE_ID}-assistant.rule=(Host(\`shop.example.com\`) || Host(\`t-0b8f6a0e.stores.example.com\`)) && (Path(\`/.assistant\`) || PathPrefix(\`/.assistant/\`))`,
     );
     expect(compose.services.wordpress.labels).toContain(`traefik.http.routers.store-${STORE_ID}-assistant.service=website-assistant-panel@docker`);
+    // Plain http on any of its domains gets one permanent redirect to https on the main domain, path kept.
+    expect(compose.services.wordpress.labels).toEqual(
+      expect.arrayContaining([
+        `traefik.http.routers.store-${STORE_ID}-http.entryPoints=http`,
+        `traefik.http.routers.store-${STORE_ID}-http.rule=Host(\`shop.example.com\`) || Host(\`t-0b8f6a0e.stores.example.com\`)`,
+        `traefik.http.routers.store-${STORE_ID}-http.priority=10000`,
+        `traefik.http.middlewares.store-${STORE_ID}-http.redirectregex.replacement=https://shop.example.com$\${1}`,
+        `traefik.http.middlewares.store-${STORE_ID}-http.redirectregex.permanent=true`,
+      ]),
+    );
     // The agent loads WordPress with every plugin for the store's cron each minute.
     expect(compose.services.agent.mem_limit).toBe('384m');
     // An init process as PID 1 reaps the watchers BusyBox's timeout leaves behind.
@@ -355,8 +368,10 @@ describe('CoolifyProvisioner', () => {
     expect(cloud.agentOps.map((o) => o.op)).toEqual(['ping', 'restore', 'code-import', 'configure']);
     expect(cloud.agentOps[1]!.args).toMatchObject({ home: 'https://shop.example.com' });
     expect(String(cloud.agentOps[1]!.args.url)).toMatch(/^https:\/\/s3\.test\/waas-stores\/snapshots\/snap-1\.zip\?.*X-Amz-Signature=/);
+    // On its own domain from the start, so open to search engines (launch).
     expect(cloud.agentOps[3]!.args).toEqual({
       home: 'https://shop.example.com',
+      launch: true,
       options: { blogname: 'Example Store' },
       user: { name: 'owner', email: 'owner@example.com', role: 'administrator' },
     });
@@ -661,6 +676,102 @@ describe('CoolifyProvisioner', () => {
     expect(store.started).toBe(starts + 1);
     expect(cloud.agentOps.at(-1)).toMatchObject({ op: 'configure', args: { options: { blogdescription: 'New' } } });
     expect(store.description).toBe(`WaaS store, version ${VERSION_ID}, setup ${STORE_SETUP}, size medium`);
+  });
+
+  it('turns History on: a snapshot of the MariaDB database, the store on Dolt, the snapshot restored there', async () => {
+    await p.createStore(storeInput);
+    const store = [...cloud.services.values()].find((s) => s.name === `store-${STORE_ID}`)!;
+    const starts = store.started;
+    cloud.agentOps = [];
+    await p.setHistory({ storeId: STORE_ID, on: true });
+    // Fenced from before the snapshot until the record says where the database is.
+    const ops = cloud.agentOps.map((o) => (o.op === 'history-fence' ? `fence ${o.args.on}` : o.op));
+    expect(ops.indexOf('fence true')).toBeLessThan(ops.indexOf('snapshot'));
+    expect(ops.indexOf('restore')).toBeLessThan(ops.indexOf('fence false'));
+    expect(ops.at(-1)).toBe('fence false');
+    const snapshot = cloud.agentOps.find((o) => o.op === 'snapshot')!;
+    expect(String(snapshot.args.url)).toMatch(/^https:\/\/s3\.test\/waas-stores\/history\/[^?]+\.zip\?/);
+    expect(parse(store.compose).services.db.image).toMatch(/^dolthub\/dolt-sql-server:/);
+    expect(parse(store.compose).services.php.environment.ANYPRESS_HISTORY).toBe('true');
+    expect(store.started).toBe(starts + 1);
+    expect(store.description).toBe(`WaaS store, version ${VERSION_ID}, setup ${STORE_SETUP}, size small, history`);
+    expect([...cloud.objects.keys()].filter((k) => k.startsWith('history/'))).toEqual([]);
+
+    // Again changes nothing but lifting the fence, in case a try stopped there; a move and a new setup keep it on Dolt.
+    cloud.agentOps = [];
+    await p.setHistory({ storeId: STORE_ID, on: true });
+    expect(cloud.agentOps.map((o) => [o.op, o.args.on])).toEqual([['history-fence', false]]);
+    cloud.addVersion('v9');
+    await p.moveStore({ storeId: STORE_ID, targetVersionId: 'v9' });
+    expect(store.description).toBe(`WaaS store, version v9, setup ${STORE_SETUP}, size small, history`);
+    expect(parse(store.compose).services.db.image).toMatch(/^dolthub\/dolt-sql-server:/);
+
+    await p.setHistory({ storeId: STORE_ID, on: false });
+    expect(parse(store.compose).services.db.image).toBe('mariadb:11');
+    expect(store.description).toBe(`WaaS store, version v9, setup ${STORE_SETUP}, size small`);
+  });
+
+  it('puts a store back on its own database when the move to Dolt fails, and starts from there when tried again', async () => {
+    await p.createStore(storeInput);
+    const store = [...cloud.services.values()].find((s) => s.name === `store-${STORE_ID}`)!;
+    const agent = cloud.agent;
+    cloud.agent = (op, args, service) => (op === 'restore' ? { status: 'failed', message: 'WAAS_ERROR the database could not be restored' } : agent(op, args, service));
+    await expect(p.setHistory({ storeId: STORE_ID, on: true })).rejects.toThrow(/could not be restored/);
+    expect(parse(store.compose).services.db.image).toBe('mariadb:11');
+    expect(store.description).toBe(`WaaS store, version ${VERSION_ID}, setup ${STORE_SETUP}, size small`);
+
+    // A try that stopped on Dolt: back to MariaDB before the snapshot.
+    cloud.agent = agent;
+    store.compose = store.compose.replace(/mariadb:11/, 'dolthub/dolt-sql-server:2.7.9');
+    const starts = store.started;
+    cloud.agentOps = [];
+    await p.setHistory({ storeId: STORE_ID, on: true });
+    expect(store.started).toBe(starts + 2);
+    expect(store.description).toBe(`WaaS store, version ${VERSION_ID}, setup ${STORE_SETUP}, size small, history`);
+  });
+
+  it('keeps a History move fenced when its record fails to save, and the next try goes back to the old database first', async () => {
+    await p.createStore(storeInput);
+    const store = [...cloud.services.values()].find((s) => s.name === `store-${STORE_ID}`)!;
+    cloud.failDescription = true;
+    cloud.agentOps = [];
+    await expect(p.setHistory({ storeId: STORE_ID, on: true })).rejects.toThrow(/Server Error/);
+    expect(cloud.agentOps.filter((o) => o.op === 'history-fence').map((o) => o.args.on)).toEqual([true]);
+    expect(parse(store.compose).services.db.image).toMatch(/^dolthub\/dolt-sql-server:/);
+
+    cloud.failDescription = false;
+    cloud.agentOps = [];
+    await p.setHistory({ storeId: STORE_ID, on: true });
+    expect(store.description).toBe(`WaaS store, version ${VERSION_ID}, setup ${STORE_SETUP}, size small, history`);
+    expect(cloud.agentOps.at(-1)).toMatchObject({ op: 'history-fence', args: { on: false } });
+  });
+
+  it('says why a History move failed when putting the store back fails too', async () => {
+    await p.createStore(storeInput);
+    const agent = cloud.agent;
+    cloud.agent = (op, args, service) =>
+      op === 'restore' || (op === 'history-fence' && !args.on) ? { status: 'failed', message: `WAAS_ERROR ${op} broke` } : agent(op, args, service);
+    await expect(p.setHistory({ storeId: STORE_ID, on: true })).rejects.toThrow(/restore broke; putting the store back on its own database failed too: .*history-fence broke/);
+  });
+
+  it('settles a store whose History move failed for good back on the database its record names', async () => {
+    await p.createStore(storeInput);
+    const store = [...cloud.services.values()].find((s) => s.name === `store-${STORE_ID}`)!;
+    store.compose = store.compose.replace(/mariadb:11/, 'dolthub/dolt-sql-server:2.7.9');
+    cloud.agentOps = [];
+    expect(await p.settleHistory({ storeId: STORE_ID })).toBe(false);
+    expect(parse(store.compose).services.db.image).toBe('mariadb:11');
+    expect(cloud.agentOps.at(-1)).toMatchObject({ op: 'history-fence', args: { on: false } });
+  });
+
+  it('keeps the object cache when a store moves', async () => {
+    await p.createStore(storeInput);
+    const store = [...cloud.services.values()].find((s) => s.name === `store-${STORE_ID}`)!;
+    store.description = `WaaS store, version ${VERSION_ID}, setup ${STORE_SETUP}, size small, cache`;
+    cloud.addVersion('v9');
+    await p.moveStore({ storeId: STORE_ID, targetVersionId: 'v9' });
+    expect(store.description).toBe(`WaaS store, version v9, setup ${STORE_SETUP}, size small, cache`);
+    expect(parse(store.compose).services.redis).toBeDefined();
   });
 
   it('keeps the size when a store moves, or gets its cron or mail backfilled', async () => {
@@ -1195,7 +1306,20 @@ describe('CoolifyProvisioner', () => {
     const rule = parse(store.compose).services.wordpress.labels.find((l: string) => l.includes('.rule='));
     expect(rule).toContain('(Host(`new-shop.example.com`) || Host(`shop.example.com`)) &&');
     expect(rule).not.toContain('t-0b8f6a0e');
-    expect(cloud.agentOps.at(-1)).toMatchObject({ op: 'configure', args: { home: 'https://new-shop.example.com' } });
+    expect(cloud.agentOps.at(-1)).toMatchObject({ op: 'configure', args: { home: 'https://new-shop.example.com', launch: true } });
+    // Back on its temporary address, search engines are not let in.
+    await p.setDomains({ storeId: STORE_ID, mainDomain: 't-0b8f6a0e.stores.example.com', redirectDomains: [] });
+    expect(cloud.agentOps.at(-1)).toEqual(expect.objectContaining({ op: 'configure', args: { home: 'https://t-0b8f6a0e.stores.example.com' } }));
+  });
+
+  it('keeps search engines out on a temporary address whose id starts with eight digits (t-<id8>-s)', async () => {
+    const storeId = '12345678-6f43-4a51-9d0a-3f5d6a1e2c11';
+    await p.createStore({ ...storeInput, storeId, mainDomain: 't-12345678-s.stores.example.com', redirectDomains: [] });
+    expect(cloud.agentOps.find((o) => o.op === 'configure')!.args).not.toHaveProperty('launch');
+    await p.setDomains({ storeId, mainDomain: 't-12345678-s.stores.example.com', redirectDomains: [] });
+    expect(cloud.agentOps.at(-1)).toEqual(expect.objectContaining({ op: 'configure', args: { home: 'https://t-12345678-s.stores.example.com' } }));
+    await p.setDomains({ storeId, mainDomain: 'bakery.example.com', redirectDomains: [] });
+    expect(cloud.agentOps.at(-1)).toMatchObject({ op: 'configure', args: { home: 'https://bakery.example.com', launch: true } });
   });
 
   it('after a restart, waits for Coolify to show it before waiting for healthy (statuses lag the call)', async () => {
@@ -1332,6 +1456,21 @@ describe('Store compose file', () => {
     expect(plain.services.redis).toBeUndefined();
     expect(plain.services.php.environment.WAAS_REDIS_HOST).toBeUndefined();
     expect(plain.services.php.depends_on.redis).toBeUndefined();
+  });
+
+  it('runs a store with History on Dolt, with WordPress and the agent told so, and keeps MariaDB for the rest', () => {
+    const compose = parse(renderCompose({ wordPressVersion: '7.1', phpVersion: '8.3', size: 'small', database: 'dolt' }));
+    expect(compose.services.db.image).toMatch(/^dolthub\/dolt-sql-server:\d+\.\d+\.\d+$/);
+    expect(compose.services.db.environment).toMatchObject({ DOLT_DATABASE: 'wordpress', DOLT_USER: 'wordpress', DOLT_USER_HOST: '%', DOLT_ROOT_HOST: 'localhost' });
+    expect(compose.services.db.volumes).toEqual(['dolt:/var/lib/dolt']);
+    expect(compose.volumes.dolt).toEqual({});
+    for (const service of [compose.services.php, compose.services.agent]) expect(service.environment.WAAS_DATABASE).toBe('dolt');
+    expect(compose.services.php.environment.ANYPRESS_HISTORY).toBe('true');
+
+    const plain = parse(renderCompose({ wordPressVersion: '7.1', phpVersion: '8.3', size: 'small' }));
+    expect(plain.services.db.image).toBe('mariadb:11');
+    expect(plain.services.php.environment.WAAS_DATABASE).toBeUndefined();
+    expect(plain.volumes.dolt).toBeUndefined();
   });
 
   it('gives each size its CPUs, memory, PHP workers and quotas, and the database and agent the same', () => {

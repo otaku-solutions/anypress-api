@@ -105,6 +105,8 @@ beforeAll(async () => {
   oldWp('core', 'install', `--url=${OLD}`, '--title=Old Shop', '--admin_user=admin', '--admin_email=owner@old.example.com', '--admin_password=old-password-not-real', '--skip-email');
   oldWp('post', 'create', '--post_title=Hello from the old site', '--post_status=publish', `--post_content=<!-- wp:paragraph --><p><a href="${OLD}/about/">About</a></p><!-- /wp:paragraph -->`);
   oldWp('eval', `update_option('ap_probe', ['link' => '${OLD}/shop/']); wp_mkdir_p(WP_CONTENT_DIR . '/uploads/2026/11'); file_put_contents(WP_CONTENT_DIR . '/uploads/2026/11/photo.txt', 'a photo');`);
+  // Files beside WordPress that search engines read; the old site has no app-ads.txt, llms.txt or BingSiteAuth.xml.
+  inContainer(N.oldCli, 'sh', '-c', "printf 'User-agent: *\\nDisallow: /private/\\n' > /var/www/html/robots.txt && printf 'google.com, pub-1, DIRECT\\n' > /var/www/html/ads.txt");
   // Reprint from wordpress.org, which has authorized the store's Migration Token (as the owner pastes it there).
   oldWp('plugin', 'install', REPRINT_PLUGIN, '--activate');
   const keys = Buffer.from(`<?php\nreturn [${JSON.stringify(migrationToken(secrets, stored))}];\n`).toString('base64');
@@ -123,6 +125,9 @@ describe('copying a site in with Reprint', () => {
   it("copies the old site's database and wp-content into the store and moves its address", () => {
     const restored = agent('restore', { reprint: { site: OLD, key }, home: HOME, import: true });
     expect(restored).toMatchObject({ database: true, content: true, held: true, previousHome: OLD, source: { home: OLD, tablePrefix: 'wp_' } });
+    // robots.txt and ads.txt came too, by name; the ones the old site doesn't have are left out.
+    expect(restored.rootFiles).toEqual(['ads.txt', 'robots.txt']);
+    expect(inContainer(N.agent, 'cat', '/var/www/html/wp-content/.anypress-root/robots.txt')).toBe('User-agent: *\nDisallow: /private/\n');
     agent('configure', { home: HOME, options: {}, holdAllow: [] });
     expect(wp('option', 'get', 'home')).toBe(HOME);
     expect(wp('option', 'get', 'blogname')).toBe('Old Shop');

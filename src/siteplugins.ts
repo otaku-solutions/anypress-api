@@ -19,6 +19,7 @@ const NAMES: Record<string, string> = {
   'fluent-player': 'FluentPlayer',
   'fluent-affiliate': 'FluentAffiliate',
   'fluent-support': 'Fluent Support',
+  'fluent-comments': 'FluentComments',
   'easy-code-manager': 'FluentSnippets',
   'ninja-tables': 'Ninja Tables',
   'ninja-charts': 'Ninja Charts',

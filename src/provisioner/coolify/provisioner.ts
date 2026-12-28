@@ -191,6 +191,8 @@ export interface StoreMeta {
   size: Size;
   /** Whether the store has its own Redis object cache (renderCompose's `cache`): its site type wants one (CACHED_SITE_TYPES). */
   cache?: boolean;
+  /** Whether the store's database runs on Dolt, with AnyPress Client's History and Undo (setHistory). */
+  history?: boolean;
 }
 
 /** Site types whose stores get their own Redis object cache: their visitors are mostly logged-in members. */
@@ -252,6 +254,15 @@ export const STORE_SETUP = 26;
 const storeName = (storeId: string) => `store-${storeId}`;
 const versionName = (versionId: string) => `version-${versionId}`;
 const https = (domain: string) => `https://${domain}`;
+/**
+ * Whether `domain` is the store's own, not the address it starts at: t-<id8>.<stores domain>, or t-<id8>-s.<stores
+ * domain> when the id starts with eight digits (dnsSafeLabel in tenants.ts, routes/tenants.ts).
+ */
+const ownDomain = (storeId: string, domain: string) => {
+  const label = domain.toLowerCase().split('.')[0];
+  const id8 = storeId.slice(0, 8).toLowerCase();
+  return label !== `t-${id8}` && label !== `t-${id8}-s`;
+};
 const urlsFor = (domains: string[]) => [{ name: 'wordpress', url: domains.map(https).join(',') }];
 const assistantFor = (storeId: string, domains: string[]) => ({ router: `${storeName(storeId)}-assistant`, domains });
 const b64 = (s: string) => Buffer.from(s).toString('base64');
@@ -262,6 +273,8 @@ const keys = {
   base: (id: string) => `base/${id}.zip`,
   code: (versionId: string) => `versions/${versionId}/code.zip`,
   snapshot: (id: string) => `snapshots/${id}.zip`,
+  /** A store's database on its way to or from Dolt (setHistory); gone once it is there. */
+  historyMove: (storeId: string) => `history/${storeId}.zip`,
   /** A wordpress.org plugin zip for plugin choices; never changes once stored. */
   plugin: (slug: string, version: string) => `plugins/wporg/${slug}/${version}.zip`,
   /** A plugin zip a seller uploaded. */
@@ -429,7 +442,13 @@ export class CoolifyProvisioner implements Provisioner {
 
   private async storeComposeText(storeId: string, meta: StoreMeta, uuid: string, domains?: string[]): Promise<string> {
     const hosts = domains ?? (await this.serviceDomains(uuid));
-    return renderCompose({ ...(await this.versionMeta(meta.versionId)), size: meta.size, cache: meta.cache, assistant: assistantFor(storeId, hosts) });
+    return renderCompose({
+      ...(await this.versionMeta(meta.versionId)),
+      size: meta.size,
+      cache: meta.cache,
+      ...(meta.history && { database: 'dolt' as const }),
+      assistant: assistantFor(storeId, hosts),
+    });
   }
 
   /** The domains a store's Service answers on (its wordpress URLs). */
@@ -848,6 +867,8 @@ export class CoolifyProvisioner implements Provisioner {
       if (input.ownCode || imported) await this.exec(uuid, 'code-import', { url: await this.s3.presign('GET', keys.code(input.versionId)), add: true });
       await this.exec(uuid, 'configure', {
         home,
+        // On its own domain from the start, a store from the template is open to search engines (agent.php).
+        ...(ownDomain(input.storeId, input.mainDomain) && { launch: true }),
         // A site moved in keeps its own title and settings.
         options: imported ? {} : input.wpOptions,
         user: input.user && { name: input.user.name, email: input.user.email, role: input.user.role },
@@ -1092,7 +1113,8 @@ export class CoolifyProvisioner implements Provisioner {
     const want = mail && current.some((e) => e.key === MAIL_ENV) ? await this.mailChange(storeId, current, mail) : null;
     if (want) await this.coolify.setEnvs(store.uuid, want);
     await this.restart(store.uuid);
-    await this.exec(store.uuid, 'configure', { home: https(mainDomain) });
+    // The first time it has its own domain, a store from the template is open to search engines (agent.php).
+    await this.exec(store.uuid, 'configure', { home: https(mainDomain), ...(ownDomain(storeId, mainDomain) && { launch: true }) });
     if (want) await this.revokeOldMailKey(current, want);
   }
 
@@ -1146,14 +1168,12 @@ export class CoolifyProvisioner implements Provisioner {
   async moveStore({ storeId, targetVersionId, ownCode }: Parameters<Provisioner['moveStore']>[0]) {
     const store = await this.requireService(STORES_ENV, storeName(storeId));
     // The agent's files are not reinstalled here, so the store keeps its setup for ensureStoreSetup to finish.
-    // It keeps its size and its domains' website assistant router too.
+    // It keeps its size, its object cache, its database (Dolt with History) and its domains' website assistant router too.
     const current = parseMeta(store.description);
-    const want: StoreMeta = {
-      kind: 'store',
-      versionId: targetVersionId,
-      setup: current?.kind === 'store' ? current.setup : 1,
-      size: current?.kind === 'store' ? current.size : DEFAULT_SIZE,
-    };
+    const want: StoreMeta =
+      current?.kind === 'store'
+        ? { ...current, versionId: targetVersionId }
+        : { kind: 'store', versionId: targetVersionId, setup: 1, size: DEFAULT_SIZE };
     await this.coolify.updateService(store.uuid, {
       description: formatMeta(want),
       docker_compose_raw: await this.storeCompose(storeId, want, store.uuid),
@@ -1162,6 +1182,72 @@ export class CoolifyProvisioner implements Provisioner {
     // A store with its own code takes only the version's AnyPress Client and what it lacks.
     await this.exec(store.uuid, 'code-import', { url: await this.s3.presign('GET', keys.code(targetVersionId)), ...(ownCode && { add: true }) });
     await this.exec(store.uuid, 'update-db', {});
+  }
+
+  /**
+   * Turns a store's History on (its database moves to Dolt, where AnyPress Client keeps a save point for each edit)
+   * or off (back to MariaDB). The database goes across as a snapshot: taken from the running database, the store
+   * restarted on the other one and the snapshot restored there. From before the snapshot until the store's record
+   * says where its database is, nothing can change it (the agent's history-fence: WordPress shows "Briefly
+   * unavailable" and cron waits), so the old database still holds every edit when a move fails. The old database's
+   * volume is left as it was: a move that fails goes back to it, and the store runs as before.
+   */
+  async setHistory({ storeId, on }: { storeId: string; on: boolean }) {
+    const store = await this.requireService(STORES_ENV, storeName(storeId));
+    const meta = this.storeMeta(store);
+    const key = keys.historyMove(storeId);
+    if (!!meta.history === on) {
+      // Done, or a try stopped once the record said so: only lifting the fence and the snapshot's removal may be left.
+      await this.exec(store.uuid, 'history-fence', { on: false });
+      await this.s3.delete(key);
+      return;
+    }
+    const before = await this.storeComposeText(storeId, meta, store.uuid);
+    await this.exec(store.uuid, 'history-fence', { on: true });
+    // A try that stopped after the restart may have left the store on the other database: back first, so the
+    // snapshot is of the store's own (which, fenced, nothing has changed since).
+    if (runsDolt((await this.coolify.getService(store.uuid)).docker_compose_raw ?? '') !== !!meta.history) {
+      await this.coolify.updateService(store.uuid, { docker_compose_raw: b64(before) });
+      await this.restart(store.uuid);
+    }
+    const home = await this.currentHome(store.uuid);
+    await this.exec(store.uuid, 'snapshot', { url: await this.s3.presign('PUT', key) });
+    const want: StoreMeta = { ...meta, history: on };
+    await this.coolify.updateService(store.uuid, { docker_compose_raw: await this.storeCompose(storeId, want, store.uuid) });
+    try {
+      await this.restart(store.uuid);
+      await this.exec(store.uuid, 'restore', { url: await this.s3.presign('GET', key), home });
+    } catch (err) {
+      await this.historyBack(store.uuid, before, err);
+      throw err;
+    }
+    // If this fails the fence stays: the next try goes back to the old database, which has every edit.
+    await this.coolify.updateService(store.uuid, { description: formatMeta(want) });
+    await this.exec(store.uuid, 'history-fence', { on: false });
+    await this.s3.delete(key);
+  }
+
+  /** After a failed move: the store back on its own database and the fence lifted. A failure here names the move's too. */
+  private async historyBack(uuid: string, before: string, err: unknown): Promise<void> {
+    try {
+      await this.coolify.updateService(uuid, { docker_compose_raw: b64(before) });
+      await this.restart(uuid);
+      await this.exec(uuid, 'history-fence', { on: false });
+    } catch (back) {
+      const text = (e: unknown) => (e instanceof Error ? e.message : String(e));
+      throw new Error(`${text(err)}; putting the store back on its own database failed too: ${text(back)}`, { cause: back });
+    }
+  }
+
+  async settleHistory({ storeId }: { storeId: string }): Promise<boolean> {
+    const store = await this.requireService(STORES_ENV, storeName(storeId));
+    const meta = this.storeMeta(store);
+    if (runsDolt((await this.coolify.getService(store.uuid)).docker_compose_raw ?? '') !== !!meta.history) {
+      await this.coolify.updateService(store.uuid, { docker_compose_raw: b64(await this.storeComposeText(storeId, meta, store.uuid)) });
+      await this.restart(store.uuid);
+    }
+    await this.exec(store.uuid, 'history-fence', { on: false });
+    return !!meta.history;
   }
 
   async snapshotStore({ storeId, snapshotId }: { storeId: string; snapshotId: string }) {
@@ -1402,6 +1488,9 @@ export class CoolifyProvisioner implements Provisioner {
 }
 
 const restoreTestStoreId = (testId: string) => `restore-test-${testId}`;
+/** Whether a store's compose file runs its database on Dolt (renderCompose's `database`). */
+const runsDolt = (compose: string) => compose.includes('dolthub/dolt-sql-server');
+
 /** .invalid never resolves (RFC 2606), so no visitor can reach a test store. */
 const restoreTestDomain = (testId: string) => `restore-test-${testId}.invalid`;
 
@@ -1413,17 +1502,19 @@ function allHealthy(statuses: string[]): boolean {
 export function formatMeta(meta: VersionMeta | StoreMeta): string {
   return meta.kind === 'version'
     ? `WaaS version, WordPress ${meta.wordPressVersion}, PHP ${meta.phpVersion}`
-    : `WaaS store, version ${meta.versionId}, setup ${meta.setup ?? STORE_SETUP}, size ${meta.size}${meta.cache ? ', cache' : ''}`;
+    : `WaaS store, version ${meta.versionId}, setup ${meta.setup ?? STORE_SETUP}, size ${meta.size}${meta.cache ? ', cache' : ''}${meta.history ? ', history' : ''}`;
 }
 
 export function parseMeta(description: string | null | undefined): VersionMeta | StoreMeta | null {
   const version = /^WaaS version, WordPress ([\d.]+), PHP ([\d.]+)$/.exec(description ?? '');
   if (version) return { kind: 'version', wordPressVersion: version[1]!, phpVersion: version[2]! };
-  const store = /^WaaS store, version ([\w-]+)(?:, setup (\d+))?(?:, size (\w+))?(, cache)?$/.exec(description ?? '');
+  const store = /^WaaS store, version ([\w-]+)(?:, setup (\d+))?(?:, size (\w+))?(, cache)?(, history)?$/.exec(description ?? '');
   if (!store) return null;
   const size = store[3] ?? DEFAULT_SIZE;
   // A size this API does not know (a newer one's) is no metadata it can act on.
-  return isSize(size) ? { kind: 'store', versionId: store[1]!, setup: Number(store[2] ?? 1), size, ...(store[4] && { cache: true }) } : null;
+  return isSize(size)
+    ? { kind: 'store', versionId: store[1]!, setup: Number(store[2] ?? 1), size, ...(store[4] && { cache: true }), ...(store[5] && { history: true }) }
+    : null;
 }
 
 /** The agent's restore answer, as a MoveReport: only well-formed rows and lines. */

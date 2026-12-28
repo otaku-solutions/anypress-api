@@ -11,6 +11,7 @@ import { storeJobWaiting, type JobData, type JobHandlers } from './queue.ts';
 import { failHostUpdate, forgetHostUpdate, pushHostUpdate } from './hostupdates.ts';
 import type { SiteRequest, SiteResponse } from './sitekeys.ts';
 import { applyDemoDraft, purgeExpiredDemoDrafts } from './demodrafts.ts';
+import { applyTemplateContent } from './templatecontent.ts';
 import { holdAllowList, purgeExpiredImports, recordImportBuilt, recordImportFailure, reprintSource } from './imports.ts';
 import { failMailbox, pushMailbox } from './outreach.ts';
 import { failAutomations, pushAutomations } from './outreachautomation.ts';
@@ -24,7 +25,7 @@ import type { ReleaseStore } from './releases.ts';
 import type { Secrets } from './secrets.ts';
 import { failDownload, makeDownload, purgeExpiredDownloads } from './sitedownloads.ts';
 import { Status } from './status.ts';
-import { decodePhpConstants, emailPacksBought, TENANT_SELECT } from './tenants.ts';
+import { decodePhpConstants, emailPacksBought, siteTypesOf, TENANT_SELECT } from './tenants.ts';
 import type { DashboardHost } from './vercel.ts';
 
 /**
@@ -38,6 +39,45 @@ export type SiteCall = (storeId: string, domain: string, request: SiteRequest) =
 async function sendStoragePacks(pool: Pool, provisioner: Provisioner, tenantId: string): Promise<void> {
   const { rows } = await pool.query<{ storage_packs: number }>('SELECT storage_packs FROM tenants WHERE id = $1', [tenantId]);
   if (rows[0]) await provisioner.setStoragePacks({ storeId: tenantId, gb: rows[0].storage_packs * STORAGE_PACK_GB });
+}
+
+/**
+ * The jobs that send a store a setting on record when the job runs (a change made meanwhile is included): its email
+ * and storage packs, and History. False for any other job.
+ */
+async function storeSettingJob(pool: Pool, provisioner: Provisioner, data: JobData, finish: (tenantId: string) => Promise<unknown>): Promise<boolean> {
+  switch (data.type) {
+    case 'tenant.email-packs': {
+      const { rowCount } = await pool.query('SELECT 1 FROM tenants WHERE id = $1', [data.tenantId]);
+      if (rowCount) await provisioner.setEmailPacks({ storeId: data.tenantId, purchased: await emailPacksBought(pool, data.tenantId) });
+      return true;
+    }
+    case 'tenant.storage-packs':
+      await sendStoragePacks(pool, provisioner, data.tenantId);
+      return true;
+    case 'tenant.history':
+      if (await sendHistory(pool, provisioner, data.tenantId)) await finish(data.tenantId);
+      return true;
+    default:
+      return false;
+  }
+}
+
+/** Moves a store's database to Dolt or back as on record when the job runs (a later PUT may have changed it back). */
+async function sendHistory(pool: Pool, provisioner: Provisioner, tenantId: string): Promise<boolean> {
+  const { rows } = await pool.query<{ history: boolean }>('SELECT history FROM tenants WHERE id = $1', [tenantId]);
+  if (rows[0]) await provisioner.setHistory({ storeId: tenantId, on: rows[0].history });
+  return !!rows[0];
+}
+
+/**
+ * A History move that failed for good: the store on the database its record names, running again, and the tenant
+ * saying which one that is (the old one, unless the move got as far as recording the new) and that it failed.
+ */
+async function historyFailed(pool: Pool, provisioner: Provisioner, tenantId: string, asked: boolean): Promise<void> {
+  const runs = await provisioner.settleHistory({ storeId: tenantId }).catch(() => !asked);
+  await pool.query('UPDATE tenants SET history = $2 WHERE id = $1', [tenantId, runs]);
+  await pool.query('UPDATE tenants SET status = $2, date_changed = now() WHERE id = $1 AND status = $3', [tenantId, Status.Failed, Status.Pending]);
 }
 
 /** After a rollback: the backup's database holds the email and storage packs of its day, so tell the store the ones on record again. */
@@ -108,6 +148,7 @@ export function createJobHandlers(
   };
 
   async function runJob(data: JobData) {
+    if (await storeSettingJob(pool, provisioner, data, finishTenant)) return;
     switch (data.type) {
       case 'version.create':
         return createVersion(pool, provisioner, secrets, data, boss);
@@ -294,16 +335,6 @@ export function createJobHandlers(
         await pushAutomations(pool, (automation) => provisioner.addOutreachAutomation({ storeId: data.tenantId, automation }), data.productId);
         return;
       }
-      case 'tenant.email-packs': {
-        const { rowCount } = await pool.query('SELECT 1 FROM tenants WHERE id = $1', [data.tenantId]);
-        if (!rowCount) return;
-        // The total on record when the job runs, not when it was queued: packs bought meanwhile are included.
-        await provisioner.setEmailPacks({ storeId: data.tenantId, purchased: await emailPacksBought(pool, data.tenantId) });
-        return;
-      }
-      case 'tenant.storage-packs':
-        await sendStoragePacks(pool, provisioner, data.tenantId);
-        return;
     }
   }
 
@@ -375,6 +406,9 @@ export function createJobHandlers(
         case 'tenant.update':
         case 'tenant.domains':
           await setTenantStatus(data.tenantId, Status.Failed, Status.Pending);
+          return;
+        case 'tenant.history':
+          await historyFailed(pool, provisioner, data.tenantId, data.history);
           return;
         case 'storefront.crm-prospects':
         case 'storefront.crm-prospects-host':
@@ -497,11 +531,15 @@ async function createVersion(pool: Pool, provisioner: Provisioner, secrets: Secr
     Status.Pending,
   ]);
 
-  // A copy for a storefront that follows another (src/routes/versions.ts) takes over now; the storefront's stores move tonight.
+  // A copy for a storefront that follows another (src/routes/versions.ts) takes over now; the storefront's stores move
+  // tonight. A version built to use the storefront's template (src/templateuse.ts) leaves them where they are unless asked.
   if (built && boss) {
     await withTransaction(pool, async (client) => {
-      const { rows: promote } = await client.query('SELECT 1 FROM versions WHERE id = $1 AND promote_when_done FOR UPDATE', [version.id]);
-      if (promote.length) await promoteVersion(client, boss, version.product_id, version.id, 'tonight');
+      const { rows: promote } = await client.query<{ promote_moves_stores: boolean }>(
+        'SELECT promote_moves_stores FROM versions WHERE id = $1 AND promote_when_done FOR UPDATE',
+        [version.id],
+      );
+      if (promote[0]) await promoteVersion(client, boss, version.product_id, version.id, promote[0].promote_moves_stores ? 'tonight' : false);
     });
   }
 
@@ -564,8 +602,12 @@ async function createTenant(
   await recordMailSender(pool, provisioner, tenant.id, { mailbox });
   if (imported) await recordImportBuilt(pool, tenant.id, built?.check, built?.moved);
   if (imported) await pool.query('UPDATE tenants SET on_hold = true, date_held = COALESCE(date_held, now()) WHERE id = $1', [tenant.id]);
-  // Made from a demo someone built on Playground: the demo's pages, styles and photos (src/demodrafts.ts).
-  if (!imported && siteCall) await applyDemoDraft(pool, provisioner, tenant.id, (request) => siteCall(tenant.id, tenant.main_domain, request));
+  // Made from a demo someone built on Playground: the demo's pages, styles and photos (src/demodrafts.ts). Otherwise
+  // the storefront's own look and starter pages for the store's site type (src/templatecontent.ts).
+  if (!imported && siteCall) {
+    const call = (request: SiteRequest) => siteCall(tenant.id, tenant.main_domain, request);
+    if (!(await applyDemoDraft(pool, provisioner, tenant.id, call))) await applyTemplateContent(pool, tenant.id, tenant.product_id, siteTypesOf(tenant.php_constants), call);
+  }
   await finishStore(pool, boss, tenant.id);
   // A site moved in is built: its upload is no longer needed.
   if (imported) await provisioner.deleteImport({ storeId: tenant.id });  if (data.notifyOwner && user && !imported) await notifyOwner(pool, provisioner, ownerMail, tenant, user);

@@ -153,6 +153,29 @@ describe('demo drafts', () => {
     expect(rows[0]).toMatchObject({ applied_at: null, apply_error: 'PUT /parts/header: The store broke' });
   });
 
+  it("give a store made without one the storefront's template content for its site type instead", async () => {
+    const templateContent = { pages: [{ title: 'Home', slug: 'home', content: '<!-- wp:paragraph --><p>Our look.</p><!-- /wp:paragraph -->' }], footer: '<!-- wp:site-title /-->' };
+    expect((await t.call('PUT', '/v1/template-content/website', { body: { content: templateContent } })).status).toBe(200);
+    const asked = async (externalId: string, over: Record<string, unknown> = {}) => {
+      const created = await createStore({ externalId, ...over });
+      await waitFor(async () => ((await (await t.call('GET', `/v1/tenants?tenantId=${created.body.id}`)).json()) as { statusCode: number }[])[0]?.statusCode === Status.Done);
+      return calls.filter((c) => c.storeId === created.body.id).map((c) => `${c.request.method} ${c.request.path}`);
+    };
+    // Saved content is a draft until the template is used.
+    expect(await asked('draft-store')).toEqual([]);
+    expect((await t.call('POST', '/v1/template-content/use', { body: {} })).status).toBe(200);
+    expect(await asked('template-store')).toEqual(['PUT /parts/footer', 'GET /pages', 'PUT /pages/11']);
+    // A later change waits for the next use; stores keep getting what was used.
+    const changed = { pages: templateContent.pages };
+    expect(((await (await t.call('PUT', '/v1/template-content/website', { body: { content: changed } })).json()) as { inUse: boolean }).inUse).toBe(false);
+    expect(await asked('used-store')).toEqual(['PUT /parts/footer', 'GET /pages', 'PUT /pages/11']);
+    // Another site type has none; a demo draft wins over it.
+    expect(await asked('bookings-store', { phpConstants: { ANYPRESS_TENANT_ROLES: { value: 'bookings', isPrivate: false } } })).toEqual([]);
+    const saved = await save({ siteType: 'website', content: content({ menus: [], business: undefined, styles: undefined, header: undefined }) });
+    expect(await asked('demo-store', { demoDraftId: saved.body.id })).toEqual(['GET /pages', 'PUT /pages/11', 'POST /pages']);
+    expect((await t.call('DELETE', '/v1/template-content/website')).status).toBe(200);
+  });
+
   it('are removed with their photos when nobody used them in time', async () => {
     const saved = await save({ siteType: 'website', content: content(), images: ['team.jpg'] });
     t.provisioner.uploadDemoImage(saved.body.id, 'team.jpg', 10);

@@ -269,6 +269,23 @@
       ]
     },
     {
+      "name": "fluent-comments",
+      "source": "wordpress-plugin:fluent-comments",
+      "places": [
+        {
+          "file": "templates/anypress-store/build.sh",
+          "match": "^fluent\\-comments (?<version>\\S+) (?<sha>[0-9a-f]{64})$"
+        },
+        {
+          "file": "templates/anypress-store/README.md",
+          "match": "^\\| [^|]+ \\| `fluent-comments` \\| (?<version>[^ |]+) \\|$"
+        }
+      ],
+      "run": [
+        "node templates/anypress-store/playground/blueprints.mjs"
+      ]
+    },
+    {
       "name": "easy-code-manager",
       "source": "wordpress-plugin:easy-code-manager",
       "places": [
@@ -484,6 +501,16 @@
         {
           "file": "templates/seller-storefront/build.sh",
           "match": "^betterdocs (?<version>\\S+) (?<sha>[0-9a-f]{64})$"
+        }
+      ]
+    },
+    {
+      "name": "Dolt (stores with History, Dolt check)",
+      "source": "github:dolthub/dolt",
+      "places": [
+        {
+          "file": "src/provisioner/coolify/compose.ts",
+          "match": "dolthub/dolt-sql-server:(?<version>[0-9.]+)'"
         }
       ]
     }

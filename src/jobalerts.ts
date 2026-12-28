@@ -62,6 +62,7 @@ const VERBS: Record<JobData['type'], string> = {
   'tenant.download': 'Make a download of',
   'tenant.email-packs': 'Update the email packs of',
   'tenant.storage-packs': 'Update the storage packs of',
+  'tenant.history': 'Turn History on or off for',
   'tenant.restore': 'Restore',
   'tenant.rollback': 'Roll back',
 };

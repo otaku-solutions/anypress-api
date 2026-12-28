@@ -54,6 +54,8 @@ class FakeCloud {
   execsDuringRestart = 0;
   private seq = 0;
 
+  /** Containers Coolify still lists after the compose file dropped their service, like a store's old Redis. */
+  leftoverDatabases: { name: string; status: string }[] = [];
   /** Answers 500 to a PATCH that saves a description. */
   failDescription = false;
   fetch: typeof fetch = async (input, init) => {
@@ -112,7 +114,7 @@ class FakeCloud {
           docker_compose_raw: service.compose,
           status,
           applications: [{ name: 'wordpress', status, fqdn }, { name: 'agent', status }],
-          databases: [{ name: 'db', status }],
+          databases: [{ name: 'db', status }, ...this.leftoverDatabases],
         });
       }
       if (rest === '' && method === 'PATCH') {
@@ -285,6 +287,7 @@ function provisioner(
   cloud: FakeCloud,
   extra: {
     restartSeenTimeoutMs?: number;
+    deployTimeoutMs?: number;
     mail?: typeof MAIL;
     mailKeys?: FakeMailKeys;
     siteKey?: (storeId: string) => string;
@@ -301,7 +304,7 @@ function provisioner(
     fetch: cloud.fetch,
     sleep: async () => undefined,
     pollMs: 0,
-    deployTimeoutMs: 5000,
+    deployTimeoutMs: extra.deployTimeoutMs ?? 5000,
   });
 }
 
@@ -532,6 +535,53 @@ describe('CoolifyProvisioner', () => {
     expect(parse(store.compose).services.redis).toBeUndefined();
     expect(store.description).toBe(`WaaS store, version ${VERSION_ID}, setup ${STORE_SETUP}, size small`);
     expect(store.started).toBe(starts + 1);
+  });
+
+  it("waits only for the compose file's containers: a Redis Coolify still lists, exited, doesn't fail a restart", async () => {
+    await p.createStore({ ...storeInput, phpConstants: { ANYPRESS_TENANT_ROLES: { value: 'community' } } });
+    const store = [...cloud.services.values()].find((s) => s.name === `store-${STORE_ID}`)!;
+    await p.updateStore({ storeId: STORE_ID, phpConstants: { ANYPRESS_TENANT_ROLES: { value: 'online-store' } } });
+    expect(parse(store.compose).services.redis).toBeUndefined();
+
+    // Coolify keeps the dropped Redis, exited, as it did for a live store: a resize still comes up.
+    cloud.leftoverDatabases = [{ name: 'redis', status: 'exited' }];
+    const starts = store.started;
+    await p.updateStore({ storeId: STORE_ID, size: 'medium' });
+    expect(store.started).toBe(starts + 1);
+  });
+
+  it('still waits for a container that is in the compose file but exited', async () => {
+    p = provisioner(cloud, { deployTimeoutMs: 0 });
+    await p.createStore(storeInput);
+    const store = [...cloud.services.values()].find((s) => s.name === `store-${STORE_ID}`)!;
+    store.compose = store.compose.replace(/^services:\n/m, 'services:\n  extra:\n    image: redis:8-alpine\n');
+    expect(parse(store.compose).services.extra).toBeDefined();
+    cloud.leftoverDatabases = [{ name: 'extra', status: 'exited' }];
+    await expect(p.updateStore({ storeId: STORE_ID, size: 'medium' })).rejects.toThrow('did not become healthy');
+  });
+
+  it("gives a community store its object cache back on a move when its record lost it", async () => {
+    await p.createStore({ ...storeInput, phpConstants: { ANYPRESS_TENANT_ROLES: { value: 'community' } } });
+    const store = [...cloud.services.values()].find((s) => s.name === `store-${STORE_ID}`)!;
+    // As the live community store was: site type community, but no cache in its record or its compose.
+    store.description = `WaaS store, version ${VERSION_ID}, setup ${STORE_SETUP}, size small`;
+    const lost = parse(store.compose);
+    delete lost.services.redis;
+    store.compose = stringify(lost);
+
+    cloud.addVersion('v9');
+    await p.moveStore({ storeId: STORE_ID, targetVersionId: 'v9' });
+    expect(parse(store.compose).services.redis).toBeDefined();
+    expect(store.description).toBe(`WaaS store, version v9, setup ${STORE_SETUP}, size small, cache`);
+  });
+
+  it('keeps a store without a cached site type uncached on a move', async () => {
+    await p.createStore(storeInput);
+    const store = [...cloud.services.values()].find((s) => s.name === `store-${STORE_ID}`)!;
+    cloud.addVersion('v9');
+    await p.moveStore({ storeId: STORE_ID, targetVersionId: 'v9' });
+    expect(parse(store.compose).services.redis).toBeUndefined();
+    expect(store.description).toBe(`WaaS store, version v9, setup ${STORE_SETUP}, size small`);
   });
 
   it("reads an older store's site types from its variables to give it the object cache with the new setup", async () => {

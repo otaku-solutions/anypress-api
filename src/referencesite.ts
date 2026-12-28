@@ -32,6 +32,11 @@ export interface ReferenceBundle {
   collections: { title: string; handle: string; description: string }[];
   /** For a website: every address found and what became of it. */
   coverage: Coverage | null;
+  /**
+   * For a website: the codes its home page shows search engines to prove who owns it (google, bing, baidu, yandex,
+   * pinterest, norton). Set them on the new site (site_seo) so Search Console and the others keep the site verified.
+   */
+  verification: Record<string, string>;
   /** Plain notes for the site builder: what was left out, links that expire, what to do with someone else's copy. */
   notes: string[];
 }
@@ -62,6 +67,19 @@ export interface ReferencePage {
   images: string[];
   /** The home page's links (its menus); empty on other pages. */
   links: string[];
+  /** For a web page: what search engines show for it. Keep the title and description on the new page (site_pages seo). */
+  seo: PageSeo | null;
+}
+
+export interface PageSeo {
+  /** The page's <title>, as search results show it. */
+  title: string | null;
+  /** Its meta description. */
+  description: string | null;
+  /** The address the page names as its own (rel=canonical), when it names one. */
+  canonical: string | null;
+  /** The picture shared with links to it (og:image). */
+  image: string | null;
 }
 
 interface ReferenceItem {
@@ -193,6 +211,64 @@ export function designFromBranding(b: BrandingProfile | undefined): ReferenceDes
   return { colors: colorsOf(b), fonts: fontsOf(b), fontSizes, radius: radiusOf(b), colorScheme: b.colorScheme ?? null, logo: b.logo ?? null };
 }
 
+/** A meta tag's value: Firecrawl gives a string, or a list when the page has the tag more than once. */
+function metaText(value: unknown): string | null {
+  const first = Array.isArray(value) ? value.find((v) => typeof v === 'string' && v.trim()) : value;
+  return typeof first === 'string' && first.trim() ? first.trim() : null;
+}
+
+function seoOf(doc: Document): PageSeo {
+  const m = (doc.metadata ?? {}) as Record<string, unknown>;
+  return { title: metaText(m.title), description: metaText(m.description), canonical: metaText(m.canonicalUrl), image: metaText(m.ogImage) };
+}
+
+/** Each search engine's ownership check, by the meta tag name it asks a site to show. */
+const VERIFICATION_TAGS: Record<string, string> = {
+  google: 'google-site-verification',
+  bing: 'msvalidate.01',
+  baidu: 'baidu-site-verification',
+  yandex: 'yandex-verification',
+  pinterest: 'p:domain_verify',
+  norton: 'norton-safeweb-site-verification',
+};
+
+/** The ownership checks the home page shows search engines. Firecrawl puts every named meta tag into the metadata. */
+function verificationOf(doc: Pick<Document, 'metadata'>): Record<string, string> {
+  const m = (doc.metadata ?? {}) as Record<string, unknown>;
+  const out: Record<string, string> = {};
+  for (const [engine, tag] of Object.entries(VERIFICATION_TAGS)) {
+    const code = metaText(m[tag]);
+    if (code && /^[A-Za-z0-9_\-.:=+/]{1,200}$/.test(code)) out[engine] = code;
+  }
+  return out;
+}
+
+/**
+ * The ownership checks on the site's own home page (/): the first read's when it started there, else fetched as plain
+ * HTML, at no reading cost, its named meta tags in Firecrawl's shape.
+ */
+async function homeVerification(home: URL, first: Document, get: typeof fetch): Promise<Record<string, string>> {
+  if (home.pathname === '/') return verificationOf(first);
+  const got = await follow(get, `${home.origin}/`, 'text/html');
+  const html = got?.res.ok ? await got.res.text().catch(() => '') : '';
+  return verificationOf({ metadata: namedMetaTags(html) });
+}
+
+/** A page's <meta name content> tags, by lower-case name. */
+function namedMetaTags(html: string): Record<string, string> {
+  const metadata: Record<string, string> = {};
+  const attr = (tag: string, name: string) => {
+    const m = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i').exec(tag);
+    return m ? (m[1] ?? m[2] ?? '') : null;
+  };
+  for (const [tag] of html.matchAll(/<meta\b[^>]*>/gi)) {
+    const name = attr(tag, 'name');
+    const content = attr(tag, 'content');
+    if (name && content !== null) metadata[name.toLowerCase()] = content;
+  }
+  return metadata;
+}
+
 export function pageOf(url: string, doc: Document): ReferencePage {
   return {
     url: doc.metadata?.sourceURL ?? doc.metadata?.url ?? url,
@@ -203,6 +279,7 @@ export function pageOf(url: string, doc: Document): ReferencePage {
     mobileScreenshot: null,
     images: [...new Set(doc.images ?? [])].slice(0, 60),
     links: [],
+    seo: seoOf(doc),
   };
 }
 
@@ -804,12 +881,31 @@ function capOf(run: Run, limits: { maxPages: number; credits: number }): string 
   return run.timedOut ? 'the time a read may take' : null;
 }
 
+const DOCUMENT_RE = /\.(pdf|docx?|xlsx?|pptx?)$/i;
+
+function pathOf(url: string): string {
+  try {
+    return new URL(url).pathname;
+  } catch {
+    return '';
+  }
+}
+
+/** Documents (PDFs and the like) the site links to: they aren't pages, so each must be uploaded and redirected. */
+function documentsNote(coverage: Coverage): string[] {
+  const docs = coverage.urls.filter((u) => u.kind === 'file' && DOCUMENT_RE.test(pathOf(u.url)));
+  if (!docs.length) return [];
+  const shown = docs.slice(0, 20).map((d) => d.url);
+  const more = docs.length > shown.length ? ` and ${docs.length - shown.length} more (coverage.urls)` : '';
+  return [`The site links to ${docs.length} documents search engines may have listed: ${shown.join(', ')}${more}. Add each the site keeps to the new site's media (add_image), then redirect its old address to the new file (site_redirects) so links and search results still reach it.`];
+}
+
 function siteNotes(native: NativeRead | null, coverage: Coverage, unread: number, cap: string | null): string[] {
   const notes = [COPY_NOTE, 'Screenshots expire within a day and image links can change: copy any image the site keeps into its media first.', ...(native?.notes ?? [])];
   notes.push(coverage.sitemaps.length ? `The sitemap listed ${coverage.fromSitemap} addresses (${coverage.sitemaps.join(', ')}); the rest were found by following links.` : 'The site has no sitemap, so its pages were found by following links.');
   notes.push(`${coverage.found} addresses found: ${coverage.read} read, ${coverage.failed} failed, ${coverage.skipped} skipped. Each one and why is in coverage.urls.`);
   if (unread && cap) notes.push(`${unread} pages were not read because ${cap} was reached. Read again with a higher maxPages to take them in.`);
-  return notes;
+  return [...notes, ...documentsNote(coverage)];
 }
 
 /** The platform's own products, or else those Firecrawl found on the pages. */
@@ -837,7 +933,8 @@ export async function readWebsite(requested: string, limits: { maxPages: number;
   const native = await readNative(platform, home, site.wpApi, links, readers.get);
   const ledger = new Ledger(home);
   ledger.read(page.url, 'firecrawl');
-  for (const l of [...sitemap.urls, ...links, ...(native?.pageUrls ?? [])]) ledger.found(l);
+  // Documents the home page links to go in for the documents note: files are skipped at once, so this reads nothing more.
+  for (const l of [...sitemap.urls, ...links, ...(native?.pageUrls ?? []), ...page.links.filter((l) => DOCUMENT_RE.test(pathOf(l)))]) ledger.found(l);
   const { samples, excluded } = takeNative(native, platform, ledger);
 
   const run: Run = { fc, pollMs: readers.pollMs ?? 5_000, ledger, out: { pages: [page], products: [] }, samples, spend, timedOut: false };
@@ -865,6 +962,7 @@ export async function readWebsite(requested: string, limits: { maxPages: number;
     products: productsOf(native, run.out, first),
     collections: native?.collections ?? [],
     coverage,
+    verification: await homeVerification(home, first, readers.get),
     notes: siteNotes(native, coverage, unread.length, cap),
   };
 }

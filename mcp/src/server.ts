@@ -127,7 +127,7 @@ export function createWaasMcpServer(client: WaasClient, options: WaasMcpOptions 
         'Most tools take an action, e.g. manage_domain with action add. ' +
         'Every store write is asynchronous: it returns once scheduled, and the store shows statusCode 0 (Pending) until the work finishes, then 1 (Done) or 2 (Failed). ' +
         'Call get_stores with action wait after creating, restoring, moving or changing domains, and before the next write to the same store. ' +
-        'The site tools (get_site, site_pages, page_section, site_patterns, site_styles, header_footer, site_menus, add_image, business_profile, site_languages, site_redirects) edit a store’s pages and design directly and take effect at once: ' +
+        'The site tools (get_site, site_pages, page_section, site_patterns, site_styles, header_footer, site_menus, add_image, business_profile, site_languages, site_seo, site_redirects) edit a store’s pages and design directly and take effect at once: ' +
         'read a page before changing it, build from the theme’s patterns and style slugs, create new pages as drafts, and publish only when the user says so. ' +
         'For a whole new page, start from a starter page (site_patterns with action find and category anypress/pages: home pages per site type, about, services, contact) and then rewrite its text for the business.' +
         (skill ? ` The skill ${skill} walks through the common jobs step by step.` : '') +
@@ -683,6 +683,14 @@ export function createWaasMcpServer(client: WaasClient, options: WaasMcpOptions 
       content: blocks.optional().describe('For create and update: the whole page as block markup. To change one part, use page_section'),
       revisionId: z.number().int().positive().optional().describe('For restore_revision'),
       language: z.string().optional().describe('For translate: a language code from site_languages read, e.g. es'),
+      seo: z
+        .object({
+          title: z.string().max(300).optional().describe('What search results show as the page’s title; an empty string hands it back to Rank Math'),
+          description: z.string().max(1000).optional().describe('What search results show under it; an empty string hands it back to Rank Math'),
+        })
+        .strict()
+        .optional()
+        .describe('For create and update: the page’s search title and description, kept in Rank Math. When rebuilding a site, copy each old page’s from the reference (pages[].seo). Needs AnyPress Client 2.63 or later'),
     },
     actions: {
       list: { access: 'read', does: 'id, title, slug, status and link of each page (a preview link for drafts)', run: (args) => site(args, { method: 'GET', path: '/pages' }) },
@@ -695,12 +703,12 @@ export function createWaasMcpServer(client: WaasClient, options: WaasMcpOptions 
       create: {
         access: 'write',
         does: 'adds a page, a draft with a preview link unless status is publish',
-        run: ({ title, content, status, ...args }) => site(args, { method: 'POST', path: '/pages', body: { title: need(title, 'title', 'create'), content, status } }),
+        run: ({ title, content, status, seo, ...args }) => site(args, { method: 'POST', path: '/pages', body: { title: need(title, 'title', 'create'), content, status, seo } }),
       },
       update: {
         access: 'write',
-        does: 'changes a page’s title, slug or status, or replaces all its content',
-        run: ({ pageId: id, title, slug, status, content, ...args }) => site(args, { method: 'PATCH', path: `/pages/${need(id, 'pageId', 'update')}`, body: { title, slug, status, content } }),
+        does: 'changes a page’s title, slug, status or search title and description, or replaces all its content',
+        run: ({ pageId: id, title, slug, status, content, seo, ...args }) => site(args, { method: 'PATCH', path: `/pages/${need(id, 'pageId', 'update')}`, body: { title, slug, status, content, seo } }),
       },
       translate: {
         access: 'write',
@@ -935,8 +943,10 @@ export function createWaasMcpServer(client: WaasClient, options: WaasMcpOptions 
     'add_image',
     {
       title: 'Add an image', area: 'site',
-      description: 'Copies an image from a public https link into the site’s media library and returns its id and address, to use in an image or cover block.',
-      input: { ...ref, url: z.string().url(), alt: z.string().optional().describe('What the image shows, for people who can’t see it.') },
+      description:
+        'Copies an image from a public https link into the site’s media library and returns its id and address, to use in an image or cover block. ' +
+        'Also takes a document (PDF, Word, Excel, PowerPoint) an old site linked to, so its old address can redirect to the new file (site_redirects); documents need AnyPress Client 2.63 or later.',
+      input: { ...ref, url: z.string().url(), alt: z.string().optional().describe('For an image: what it shows, for people who can’t see it.') },
       annotations: WRITE,
     },
     ({ url, alt, ...args }) => site(args, { method: 'POST', path: '/media', body: { url, alt } }),
@@ -966,6 +976,30 @@ export function createWaasMcpServer(client: WaasClient, options: WaasMcpOptions 
         access: 'write',
         does: 'turns Languages off: the switcher leaves the menus and translated pages stay as ordinary pages; turning it on again links them again',
         run: (args) => site(args, { method: 'PATCH', path: '/languages', body: { on: false } }),
+      },
+    },
+  });
+
+  const code = z.string().max(300).optional();
+  actionTool('site_seo', {
+    title: 'Search engine checks', area: 'site',
+    description:
+      'The codes a site shows search engines to prove who owns it (Google Search Console, Bing Webmaster Tools, Baidu, Yandex, Pinterest, Norton), kept in Rank Math. ' +
+      'When rebuilding the owner’s own site, set the codes from the reference’s verification so Search Console keeps the site verified once the domain points at the store. Needs AnyPress Client 2.63 or later.',
+    input: {
+      ...ref,
+      verification: z
+        .object({ google: code, bing: code, baidu: code, yandex: code, pinterest: code, norton: code })
+        .strict()
+        .optional()
+        .describe('For set: each code as the search engine gives it, or its whole <meta> tag; an empty string removes one. Engines left out keep their code'),
+    },
+    actions: {
+      read: { access: 'read', does: 'each search engine’s code, null where none is set', run: (args) => site(args, { method: 'GET', path: '/seo' }) },
+      set: {
+        access: 'write',
+        does: 'saves the codes; Rank Math shows them on the home page',
+        run: ({ verification, ...args }) => site(args, { method: 'PUT', path: '/seo', body: { verification: verification ?? {} } }),
       },
     },
   });

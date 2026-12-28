@@ -25,6 +25,15 @@ const CRON_FLAG = CONTENT . '/.waas-cron';
  * leaves the cron flag off while it is there. Kept out of archives; a restore of a held store keeps it held.
  */
 const HOLD_FLAG = CONTENT . '/.waas-hold';
+/**
+ * The files a moved site kept beside WordPress that search engines and ad networks read (robots.txt, ads.txt, the
+ * ownership files Google, Bing and others ask for), by the names AnyPress Export packs under root/. They live in
+ * wp-content, so backups and restores carry them, and the guard answers them at the site's top level.
+ */
+const ROOT_FILES_DIR = CONTENT . '/.anypress-root';
+const ROOT_FILES = '/^(robots\.txt|ads\.txt|app-ads\.txt|llms\.txt|BingSiteAuth\.xml|google[0-9a-f]{8,32}\.html|yandex_[0-9a-f]{8,32}\.html|baidu_verify_[A-Za-z0-9_-]{4,40}\.html|pinterest-[0-9a-f]{4,40}\.html)$/';
+/** Those Reprint is asked for by name (it can't list the old site's folder). */
+const ROOT_FILES_NAMED = ['robots.txt', 'ads.txt', 'app-ads.txt', 'llms.txt', 'BingSiteAuth.xml'];
 /** The lock the cron loop holds around each run (WP_LOCK in compose.ts): operations take it too, so one WordPress loads at a time. */
 const WP_LOCK = '/tmp/waas-wp.lock';
 /** The page a suspended store shows. Rendered on suspend; kept out of snapshots, so it never spreads to other stores. */
@@ -254,14 +263,57 @@ function reprint_fetch(array $source): array
         if (is_array($record) && isset($record['sourceSite'])) { $meta = $record['sourceSite']; break; }
     }
     $contentDir = is_array($meta) && is_string($meta['contentDirectory'] ?? null) ? $meta['contentDirectory'] : '';
+    $root = reprint_root_files($phar, $api, $base, $keyFile, $site, is_array($meta) && is_string($meta['wordpressAbsolutePath'] ?? null) ? $meta['wordpressAbsolutePath'] : '');
     $content = $contentDir !== '' && strpos($contentDir, '..') === false && is_dir($files . '/' . ltrim($contentDir, '/')) ? $files . '/' . ltrim($contentDir, '/') : null;
     $text = fn ($v) => is_string($v) && $v !== '' ? $v : null;
     return [
         'base' => $base,
         'content' => $content,
         'sql' => is_file("$state/db.sql") ? "$state/db.sql" : null,
+        'root' => $root,
         'info' => array_filter(['home' => $text($meta['homeUrl'] ?? null), 'siteurl' => $text($meta['siteUrl'] ?? null), 'tablePrefix' => $text($meta['tablePrefix'] ?? null)]),
     ];
+}
+
+/**
+ * The old site's top-level files (ROOT_FILES_NAMED) through Reprint: answers the folder they landed in, or null. One
+ * pull per file, as Reprint refuses a whole pull when one of the files it is asked for isn't there; a file the old site
+ * doesn't have, or a pull that fails, leaves the move as it is.
+ */
+function reprint_root_files(string $phar, string $api, string $base, string $keyFile, string $site, string $abspath): ?string
+{
+    if ($abspath === '' || $abspath[0] !== '/' || strpos($abspath, '..') !== false) return null;
+    $files = "$base/root-files";
+    // Reprint's state goes with the files: a retry after a failed restore pulls them again rather than counting them done.
+    run('rm -rf ' . escapeshellarg($files) . ' ' . escapeshellarg("$base/root-state"), true);
+    mkdir($files, 0700, true);
+    foreach (ROOT_FILES_NAMED as $name) {
+        $state = "$base/root-state/$name";
+        is_dir($state) || mkdir($state, 0700, true);
+        $args = ['pull-files', $api, '--private-key-path=' . $keyFile, '--state-dir=' . $state, '--fs-root=' . $files, '--include=' . rtrim($abspath, '/') . '/' . $name, '--on-fs-root-nonempty=preserve-local', ...(stripos($site, 'http://') === 0 ? ['--insecure'] : [])];
+        // Exit 2: Reprint stopped part-way and carries on when run again.
+        for ($run = 0; $run < 3; $run++) {
+            $out = run('timeout 60 php -d memory_limit=512M ' . escapeshellarg($phar) . ' ' . implode(' ', array_map('escapeshellarg', $args)) . ' 2>&1; echo "::$?"', true);
+            if ((int) substr($out, (int) strrpos($out, '::') + 2) !== 2) break;
+        }
+    }
+    $dir = $files . '/' . trim($abspath, '/');
+    return is_dir($dir) ? $dir : null;
+}
+
+/** Keeps the old site's top-level files from `$from` (only ROOT_FILES names, plain files of at most 64 KB) in ROOT_FILES_DIR. Answers their names. */
+function keep_root_files(?string $from): array
+{
+    run('rm -rf ' . escapeshellarg(ROOT_FILES_DIR), true);
+    $kept = [];
+    foreach ($from && is_dir($from) ? (scandir($from) ?: []) : [] as $name) {
+        $path = "$from/$name";
+        if (!preg_match(ROOT_FILES, $name) || is_link($path) || !is_file($path) || filesize($path) > 65536) continue;
+        is_dir(ROOT_FILES_DIR) || mkdir(ROOT_FILES_DIR, 0755, true) || fail('cannot keep the old site\'s top-level files');
+        copy($path, ROOT_FILES_DIR . "/$name") || fail("cannot keep $name");
+        $kept[] = $name;
+    }
+    return $kept;
 }
 
 /**
@@ -345,6 +397,12 @@ function set_import_home(string $oldHome, array $oldSiteurls, ?string $contentUr
     }
     if ($contentUrl && rtrim($contentUrl, '/') !== rtrim($oldHome, '/') . '/wp-content') $pairs += url_pairs($contentUrl, "$home/wp-content");
     replace_urls($pairs);
+    // The kept robots.txt names its sitemaps on the old address, path included (a WordPress in /blog now at the root).
+    $robots = ROOT_FILES_DIR . '/robots.txt';
+    if (is_file($robots)) {
+        uksort($pairs, fn($a, $b) => strlen($b) <=> strlen($a));
+        file_put_contents($robots, strtr((string) file_get_contents($robots), $pairs));
+    }
     wp('option', 'update', 'home', $home);
     wp('option', 'update', 'siteurl', $home);
 }
@@ -753,6 +811,24 @@ $waas_host = strtolower(preg_replace('/:\d+$/', '', $_SERVER['HTTP_HOST'] ?? '')
 // addresses: AI apps frame it from the platform address, whatever the store's main domain is.
 if ($waas_home !== '' && $waas_host !== '' && $waas_host !== $waas_home && !isset($_GET['anypress_preview'])) {
     header('Location: https://' . $waas_home . ($_SERVER['REQUEST_URI'] ?? '/'), true, 301);
+    exit;
+}
+// The top-level files a moved site kept (wp-content/.anypress-root), answered as they were, whatever the site's
+// permalinks: ads.txt, the search engines' ownership files, and robots.txt with its sitemap lines on the site's own
+// address. While the site is held, robots.txt keeps search engines out, as the hold does.
+$waas_root_file = ltrim((string) parse_url((string) ($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH), '/');
+if (preg_match('/^(robots\.txt|ads\.txt|app-ads\.txt|llms\.txt|BingSiteAuth\.xml|google[0-9a-f]{8,32}\.html|yandex_[0-9a-f]{8,32}\.html|baidu_verify_[A-Za-z0-9_-]{4,40}\.html|pinterest-[0-9a-f]{4,40}\.html)$/', $waas_root_file) && is_file(WP_CONTENT_DIR . '/.anypress-root/' . $waas_root_file)) {
+    $waas_types = ['txt' => 'text/plain', 'html' => 'text/html', 'xml' => 'application/xml'];
+    header('Content-Type: ' . $waas_types[pathinfo($waas_root_file, PATHINFO_EXTENSION)] . '; charset=utf-8');
+    $waas_text = (string) file_get_contents(WP_CONTENT_DIR . '/.anypress-root/' . $waas_root_file);
+    if ($waas_root_file === 'robots.txt') {
+        header('Cache-Control: no-cache');
+        $waas_text = file_exists(WP_CONTENT_DIR . '/.waas-hold') ? "User-agent: *\nDisallow: /\n" : preg_replace('#^([ \t]*Sitemap:[ \t]*)https?://[^/\s]+#mi', '${1}https://' . $waas_home, $waas_text);
+    } else {
+        header('Cache-Control: public, max-age=3600');
+        if (file_exists(WP_CONTENT_DIR . '/.waas-hold')) header('X-Robots-Tag: noindex, nofollow');
+    }
+    echo $waas_text;
     exit;
 }
 PHP);
@@ -2338,6 +2414,7 @@ switch ($op) {
             $sql = $fetched['sql'];
             if (!$content || !$sql) fail('the copy must hold database.sql and wp-content');
             $info = $fetched['info'];
+            $rootFiles = $fetched['root'];
         } else {
             curlTransfer($args['url'], "$tmp/archive", false);
             mkdir("$tmp/x");
@@ -2347,6 +2424,7 @@ switch ($op) {
             if ($import && (!$content || !$sql)) fail('the export must hold database.sql and wp-content');
             $info = $import && is_file("$tmp/x/anypress.json") ? json_decode((string) file_get_contents("$tmp/x/anypress.json"), true) : null;
             $info = is_array($info) ? $info : [];
+            $rootFiles = "$tmp/x/root";
         }
         $suspended = file_exists(FLAG);
         $cron = file_exists(CRON_FLAG);
@@ -2369,6 +2447,8 @@ switch ($op) {
             run('cp -a ' . escapeshellarg($content) . '/. ' . CONTENT . '/');
             if ($import) {
                 $result['removed'] = clean_import();
+                // robots.txt, ads.txt and the search engines' ownership files the old site kept beside WordPress.
+                $result['rootFiles'] = keep_root_files($rootFiles);
                 // What the site keeps, for support to see.
                 $result['muPlugins'] = array_values(array_map('basename', glob(CONTENT . '/mu-plugins/*') ?: []));
             }

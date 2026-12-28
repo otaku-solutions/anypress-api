@@ -520,9 +520,17 @@ function database_bytes(): int
     foreach ($tables as $table => $lengths) {
         $parts[] = '(SELECT COALESCE(SUM(' . implode(' + ', $lengths) . '), 0) FROM `' . str_replace('`', '``', (string) $table) . '`)';
     }
-    $out = wp('db', 'query', 'SELECT ' . implode(' + ', $parts), '--skip-column-names');
-    preg_match('/(\d+)\s*$/', $out, $m) || fail('could not read the database size');
-    return (int) $m[1];
+    // The query grows with every column: from a file, as a command-line argument it can pass Linux's 128 KB limit.
+    $sql = tempnam(sys_get_temp_dir(), 'waas-size');
+    file_put_contents($sql, 'SELECT ' . implode(' + ', $parts) . ';');
+    try {
+        $out = run('wp --path=' . ROOT . ' --skip-plugins --skip-themes db query --skip-column-names < ' . escapeshellarg($sql));
+    } finally {
+        @unlink($sql);
+    }
+    // Only the number: stderr isn't in $out (run reports it when the query fails), so anything else is wrong.
+    ctype_digit($out) || fail('could not read the database size');
+    return (int) $out;
 }
 
 /**
@@ -1671,7 +1679,7 @@ function waas_plan_dolt_size_sql(array $columns): string
     foreach ($tables as $table => $lengths) {
         $parts[] = '(SELECT COALESCE(SUM(' . implode(' + ', $lengths) . '), 0) FROM `' . str_replace('`', '``', $table) . '`)';
     }
-    return $parts ? 'SELECT ' . implode(' + ', $parts) : '';
+    return $parts ? 'SELECT ' . implode(' + ', $parts) : 'SELECT 0';
 }
 
 /**
@@ -1695,8 +1703,13 @@ function waas_plan_measure(): array
             "SELECT c.table_name AS tbl, c.column_name AS col FROM information_schema.columns c JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name WHERE c.table_schema = %s AND t.table_type = 'BASE TABLE' ORDER BY c.table_name, c.ordinal_position",
             DB_NAME
         ), ARRAY_A);
-        $sql = waas_plan_dolt_size_sql((array) $columns);
-        $bytes += $sql === '' ? 0 : (int) $wpdb->get_var($sql);
+        $size = $wpdb->last_error === '' ? $wpdb->get_var(waas_plan_dolt_size_sql((array) $columns)) : null;
+        // A read that failed keeps the last measurement: a database counted as 0 bytes would let uploads past the plan.
+        if ($wpdb->last_error !== '' || !is_numeric($size)) {
+            $usage = get_option('waas_plan_usage');
+            return is_array($usage) ? $usage : ['bytes' => 0, 'at' => 0];
+        }
+        $bytes += (int) $size;
     } else {
         $bytes += (int) $wpdb->get_var($wpdb->prepare(
             'SELECT COALESCE(SUM(data_length + index_length), 0) FROM information_schema.tables WHERE table_schema = %s',

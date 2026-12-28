@@ -801,56 +801,81 @@ esac
     });
     afterEach(() => rmSync(join(repo, '..'), { recursive: true, force: true }));
 
-    it("measures the rows Dolt holds, not information_schema's sizes", () => {
-      const reported = Number(/(\d{6,})/.exec(dolt('SELECT SUM(data_length) FROM information_schema.tables WHERE table_schema = DATABASE()'))![1]);
-      expect(reported).toBeGreaterThan(10 * GB);
-      // A $wpdb that sends its queries to the Dolt database.
-      const db = `
-        define('ARRAY_A', 'ARRAY_A');
-        class DoltDb {
-          function prepare($sql, ...$args) { return vsprintf(str_replace('%s', "'%s'", $sql), $args); }
-          function get_results($sql, $output) { return $this->rows($sql); }
-          function get_var($sql) { $rows = $this->rows($sql); return $rows ? reset($rows[0]) : null; }
-          function rows($sql) {
-            $out = shell_exec('cd ' . escapeshellarg(${JSON.stringify(repo)}) . ' && dolt sql -r json -q ' . escapeshellarg($sql));
-            return json_decode((string) $out, true)['rows'] ?? [];
-          }
+    /** A $wpdb that sends its queries to the Dolt database; with failSize, the size query fails. */
+    const doltDb = (failSize = false) => `
+      define('ARRAY_A', 'ARRAY_A');
+      class DoltDb {
+        public $last_error = '';
+        function prepare($sql, ...$args) { return vsprintf(str_replace('%s', "'%s'", $sql), $args); }
+        function get_results($sql, $output) { return $this->rows($sql); }
+        function get_var($sql) {
+          if (${failSize ? 'true' : 'false'}) { $this->last_error = 'table not found: wp_gone'; return null; }
+          $rows = $this->rows($sql);
+          return $rows ? reset($rows[0]) : null;
         }
-        $wpdb = new DoltDb();`;
-      const files = readdirSync(content(), { recursive: true, withFileTypes: true })
+        function rows($sql) {
+          $out = shell_exec('cd ' . escapeshellarg(${JSON.stringify(repo)}) . ' && dolt sql -r json -q ' . escapeshellarg($sql) . ' 2>/dev/null');
+          $json = json_decode((string) $out, true);
+          $this->last_error = is_array($json) ? '' : 'query failed';
+          return $json['rows'] ?? [];
+        }
+      }
+      $wpdb = new DoltDb();`;
+    const filesBytes = () =>
+      readdirSync(content(), { recursive: true, withFileTypes: true })
         .filter((f) => f.isFile())
         .reduce((sum, f) => sum + statSync(join(f.parentPath, f.name)).size, 0);
-      const { options } = plan({ ...quotas, WAAS_DATABASE: 'dolt' }, {}, `do_action('waas_plan_measure');`, db);
-      expect(options.waas_plan_usage.bytes).toBe(files + ROW_BYTES);
-    });
-
-    it('reports the same through the agent', () => {
+    /** Runs the agent's usage operation with a stand-in WP-CLI whose db query runs on the Dolt database. */
+    const agentUsage = () => {
       const bin = mkdtempSync(join(tmpdir(), 'waas-bin-'));
       chmodSync(bin, 0o755);
-      // A stand-in WP-CLI whose db query runs on the Dolt database, printing rows tab-separated as WP-CLI does.
+      // The agent calls wp --path=... --skip-plugins --skip-themes <command>. WP-CLI prints rows tab-separated, and
+      // reads the query from standard input when none is given.
       writeFileSync(
         join(bin, 'wp'),
         `#!/bin/sh
-# The agent calls wp --path=... --skip-plugins --skip-themes <command>.
 case "$4 $5" in
-  "db query") cd ${JSON.stringify(repo)} && dolt sql -r csv -q "$6" | tail -n +2 | tr ',' '\\t' ;;
+  "db query") cd ${JSON.stringify(repo)} && if [ "$6" = --skip-column-names ]; then dolt sql -r csv; else dolt sql -r csv -q "$6"; fi | tail -n +2 | tr ',' '\\t' ;;
   "option update") [ "$6" = waas_plan_usage ] && printf '%s' "$7" > "$WAAS_ROOT/usage.json" ;;
 esac
 `,
       );
       chmodSync(join(bin, 'wp'), 0o755);
       try {
-        const files = readdirSync(content(), { recursive: true, withFileTypes: true })
-          .filter((f) => f.isFile())
-          .reduce((sum, f) => sum + statSync(join(f.parentPath, f.name)).size, 0);
         const out = execFileSync('php', [AGENT, 'usage', Buffer.from('{}').toString('base64')], {
           env: { ...process.env, WAAS_ROOT: root, PATH: `${bin}:${process.env.PATH}`, WAAS_DATABASE: 'dolt' },
           encoding: 'utf8',
         });
-        expect(JSON.parse(/^WAAS_RESULT (.*)$/m.exec(out)![1]!).storageBytes).toBe(files + ROW_BYTES);
+        return JSON.parse(/^WAAS_RESULT (.*)$/m.exec(out)![1]!).storageBytes as number;
       } finally {
         rmSync(bin, { recursive: true, force: true });
       }
+    };
+
+    it("measures the rows Dolt holds, not information_schema's sizes", () => {
+      const reported = Number(/(\d{6,})/.exec(dolt('SELECT SUM(data_length) FROM information_schema.tables WHERE table_schema = DATABASE()'))![1]);
+      expect(reported).toBeGreaterThan(10 * GB);
+      const { options } = plan({ ...quotas, WAAS_DATABASE: 'dolt' }, {}, `do_action('waas_plan_measure');`, doltDb());
+      expect(options.waas_plan_usage.bytes).toBe(filesBytes() + ROW_BYTES);
+    });
+
+    it('keeps the last measurement when reading the database fails', () => {
+      const last = { bytes: 5 * GB, at: 1 };
+      const { options } = plan({ ...quotas, WAAS_DATABASE: 'dolt' }, { waas_plan_usage: last }, `do_action('waas_plan_measure');`, doltDb(true));
+      expect(options.waas_plan_usage).toEqual(last);
+    });
+
+    it('reports the same through the agent', () => {
+      expect(agentUsage()).toBe(filesBytes() + ROW_BYTES);
+    });
+
+    it('measures a database whose size query is longer than a command line may be', () => {
+      // 30 empty tables of 60 long-named columns: a size query of about 160 KB, past Linux's 128 KB for one argument.
+      const columns = Array.from({ length: 60 }, (_, i) => `c_${String(i).padStart(2, '0')}_${'x'.repeat(58)} varchar(10)`).join(', ');
+      const sql = Array.from({ length: 30 }, (_, t) => `CREATE TABLE wp_wide_${t} (id int PRIMARY KEY, ${columns});`).join('\n');
+      execFileSync('dolt', ['sql'], { cwd: repo, input: sql });
+      execFileSync('chmod', ['-R', 'a+rwX', repo]);
+      expect(agentUsage()).toBe(filesBytes() + ROW_BYTES);
     });
   });
 });

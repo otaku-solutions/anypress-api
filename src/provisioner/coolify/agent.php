@@ -284,7 +284,8 @@ function reprint_root_files(string $phar, string $api, string $base, string $key
 {
     if ($abspath === '' || $abspath[0] !== '/' || strpos($abspath, '..') !== false) return null;
     $files = "$base/root-files";
-    run('rm -rf ' . escapeshellarg($files), true);
+    // Reprint's state goes with the files: a retry after a failed restore pulls them again rather than counting them done.
+    run('rm -rf ' . escapeshellarg($files) . ' ' . escapeshellarg("$base/root-state"), true);
     mkdir($files, 0700, true);
     foreach (ROOT_FILES_NAMED as $name) {
         $state = "$base/root-state/$name";
@@ -396,6 +397,12 @@ function set_import_home(string $oldHome, array $oldSiteurls, ?string $contentUr
     }
     if ($contentUrl && rtrim($contentUrl, '/') !== rtrim($oldHome, '/') . '/wp-content') $pairs += url_pairs($contentUrl, "$home/wp-content");
     replace_urls($pairs);
+    // The kept robots.txt names its sitemaps on the old address, path included (a WordPress in /blog now at the root).
+    $robots = ROOT_FILES_DIR . '/robots.txt';
+    if (is_file($robots)) {
+        uksort($pairs, fn($a, $b) => strlen($b) <=> strlen($a));
+        file_put_contents($robots, strtr((string) file_get_contents($robots), $pairs));
+    }
     wp('option', 'update', 'home', $home);
     wp('option', 'update', 'siteurl', $home);
 }
@@ -819,6 +826,7 @@ if (preg_match('/^(robots\.txt|ads\.txt|app-ads\.txt|llms\.txt|BingSiteAuth\.xml
         $waas_text = file_exists(WP_CONTENT_DIR . '/.waas-hold') ? "User-agent: *\nDisallow: /\n" : preg_replace('#^([ \t]*Sitemap:[ \t]*)https?://[^/\s]+#mi', '${1}https://' . $waas_home, $waas_text);
     } else {
         header('Cache-Control: public, max-age=3600');
+        if (file_exists(WP_CONTENT_DIR . '/.waas-hold')) header('X-Robots-Tag: noindex, nofollow');
     }
     echo $waas_text;
     exit;

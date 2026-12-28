@@ -233,7 +233,7 @@ const VERIFICATION_TAGS: Record<string, string> = {
 };
 
 /** The ownership checks the home page shows search engines. Firecrawl puts every named meta tag into the metadata. */
-function verificationOf(doc: Document): Record<string, string> {
+function verificationOf(doc: Pick<Document, 'metadata'>): Record<string, string> {
   const m = (doc.metadata ?? {}) as Record<string, unknown>;
   const out: Record<string, string> = {};
   for (const [engine, tag] of Object.entries(VERIFICATION_TAGS)) {
@@ -241,6 +241,23 @@ function verificationOf(doc: Document): Record<string, string> {
     if (code && /^[A-Za-z0-9_\-.:=+/]{1,200}$/.test(code)) out[engine] = code;
   }
   return out;
+}
+
+/**
+ * The ownership checks on the site's own home page (/), for a read that started on another page: fetched as plain
+ * HTML, at no reading cost, its named meta tags in Firecrawl's shape.
+ */
+async function rootVerification(home: URL, get: typeof fetch): Promise<Record<string, string>> {
+  const got = await follow(get, `${home.origin}/`, 'text/html');
+  const html = got?.res.ok ? await got.res.text().catch(() => '') : '';
+  const metadata: Record<string, string> = {};
+  for (const [tag] of html.matchAll(/<meta\b[^>]*>/gi)) {
+    const attr = (name: string) => new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i').exec(tag);
+    const name = attr('name');
+    const content = attr('content');
+    if (name && content) metadata[(name[1] ?? name[2] ?? '').toLowerCase()] = content[1] ?? content[2] ?? '';
+  }
+  return verificationOf({ metadata });
 }
 
 export function pageOf(url: string, doc: Document): ReferencePage {
@@ -855,9 +872,19 @@ function capOf(run: Run, limits: { maxPages: number; credits: number }): string 
   return run.timedOut ? 'the time a read may take' : null;
 }
 
+const DOCUMENT_RE = /\.(pdf|docx?|xlsx?|pptx?)$/i;
+
+function pathOf(url: string): string {
+  try {
+    return new URL(url).pathname;
+  } catch {
+    return '';
+  }
+}
+
 /** Documents (PDFs and the like) the site links to: they aren't pages, so each must be uploaded and redirected. */
 function documentsNote(coverage: Coverage): string[] {
-  const docs = coverage.urls.filter((u) => u.kind === 'file' && /\.(pdf|docx?|xlsx?|pptx?)$/i.test(new URL(u.url).pathname));
+  const docs = coverage.urls.filter((u) => u.kind === 'file' && DOCUMENT_RE.test(pathOf(u.url)));
   if (!docs.length) return [];
   const shown = docs.slice(0, 20).map((d) => d.url);
   const more = docs.length > shown.length ? ` and ${docs.length - shown.length} more (coverage.urls)` : '';
@@ -898,6 +925,8 @@ export async function readWebsite(requested: string, limits: { maxPages: number;
   const ledger = new Ledger(home);
   ledger.read(page.url, 'firecrawl');
   for (const l of [...sitemap.urls, ...links, ...(native?.pageUrls ?? [])]) ledger.found(l);
+  // Documents the home page links to, for the documents note: files are skipped at once, so this reads nothing more.
+  for (const l of page.links) if (DOCUMENT_RE.test(pathOf(l))) ledger.found(l);
   const { samples, excluded } = takeNative(native, platform, ledger);
 
   const run: Run = { fc, pollMs: readers.pollMs ?? 5_000, ledger, out: { pages: [page], products: [] }, samples, spend, timedOut: false };
@@ -925,7 +954,7 @@ export async function readWebsite(requested: string, limits: { maxPages: number;
     products: productsOf(native, run.out, first),
     collections: native?.collections ?? [],
     coverage,
-    verification: verificationOf(first),
+    verification: home.pathname === '/' ? verificationOf(first) : await rootVerification(home, readers.get),
     notes: siteNotes(native, coverage, unread.length, cap),
   };
 }

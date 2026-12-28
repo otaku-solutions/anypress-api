@@ -552,7 +552,7 @@ describe("the files a moved site kept beside WordPress", () => {
     JSON.parse(
       inAgent(
         'php', '-r',
-        `$c = curl_init('http://wordpress${path}'); curl_setopt_array($c, [CURLOPT_HTTPHEADER => ['Host: store.example.test', 'X-Forwarded-Proto: https'], CURLOPT_RETURNTRANSFER => true]); $b = curl_exec($c); echo json_encode(['status' => curl_getinfo($c, CURLINFO_RESPONSE_CODE), 'to' => curl_getinfo($c, CURLINFO_REDIRECT_URL), 'type' => curl_getinfo($c, CURLINFO_CONTENT_TYPE), 'body' => $b]);`,
+        `$r = null; $c = curl_init('http://wordpress${path}'); curl_setopt_array($c, [CURLOPT_HTTPHEADER => ['Host: store.example.test', 'X-Forwarded-Proto: https'], CURLOPT_RETURNTRANSFER => true, CURLOPT_HEADERFUNCTION => function ($c, $h) use (&$r) { if (stripos($h, 'X-Robots-Tag:') === 0) $r = trim(substr($h, 13)); return strlen($h); }]); $b = curl_exec($c); echo json_encode(['status' => curl_getinfo($c, CURLINFO_RESPONSE_CODE), 'to' => curl_getinfo($c, CURLINFO_REDIRECT_URL), 'type' => curl_getinfo($c, CURLINFO_CONTENT_TYPE), 'robots' => $r, 'body' => $b]);`,
       ),
     );
   const robots = 'User-agent: *\nDisallow: /private/\nSitemap: https://old.example.com/sitemap_index.xml\n';
@@ -575,13 +575,25 @@ describe("the files a moved site kept beside WordPress", () => {
     expect(fetchPath('/google1a2b3c4d5e6f7a8b.html')).toMatchObject({ status: 200, type: 'text/html; charset=utf-8', body: 'google-site-verification: google1a2b3c4d5e6f7a8b.html' });
     expect(fetchPath('/BingSiteAuth.xml')).toMatchObject({ status: 200, type: 'application/xml; charset=utf-8' });
     expect(fetchPath('/notes.html')).not.toMatchObject({ status: 200, body: 'private' });
-    // Held: search engines are still told to stay out.
+    // Held: search engines are still told to stay out, of robots.txt and of each file it answers.
     const held = fetchPath('/robots.txt');
     expect(held, JSON.stringify(held)).toMatchObject({ body: 'User-agent: *\nDisallow: /\n' });
+    expect(fetchPath('/google1a2b3c4d5e6f7a8b.html').robots).toBe('noindex, nofollow');
     agent('go-live');
+    expect(fetchPath('/google1a2b3c4d5e6f7a8b.html').robots).toBeNull();
     expect(fetchPath('/robots.txt').body).toBe('User-agent: *\nDisallow: /private/\nSitemap: https://store.example.test/sitemap_index.xml\n');
     // A backup carries them: they live in wp-content.
     expect(fileExists('/var/www/html/wp-content/.anypress-root/ads.txt')).toBe(true);
+  });
+
+  it('names the sitemap at the store root for a site that ran WordPress in a folder', () => {
+    moveIn('rooted-blog', {
+      home: 'https://old.example.com/blog',
+      sql: "UPDATE `{p}options` SET option_value = 'https://old.example.com/blog' WHERE option_name IN ('home', 'siteurl');",
+      root: { 'robots.txt': 'User-agent: *\nSitemap: https://old.example.com/blog/wp-sitemap.xml\n' },
+    });
+    agent('go-live');
+    expect(fetchPath('/robots.txt').body).toBe('User-agent: *\nSitemap: https://store.example.test/wp-sitemap.xml\n');
   });
 
   it('keeps none from a site moved in without them, and drops what an earlier move kept', () => {

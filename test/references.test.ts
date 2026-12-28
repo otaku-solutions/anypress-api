@@ -70,7 +70,7 @@ const firecrawl = {
   scrape: async (url: string, options: any) => {
     scraped.push({ url, options });
     if (url.includes('broken')) throw new Error('Request failed with status 500');
-    const home = doc(url, { branding, links: [abs(url, '/about'), abs(url, '/contact')] });
+    const home = doc(url, { branding, links: [abs(url, '/about'), abs(url, '/contact'), ...(url.includes('seo.example') ? [abs(url, '/flyer.pdf')] : [])] });
     return url.includes('seo.example') ? { ...home, metadata: { ...home.metadata, ...seoMeta } } : home;
   },
   map: async (url: string) => ({ links: siteOf(url).map.map((p) => ({ url: abs(url, p) })) }),
@@ -158,6 +158,10 @@ const siteFetch = (async (input: string | URL | Request) => {
       break;
     case 'plain.example':
       if (url.pathname === '/') return html('<p>plain</p>');
+      break;
+    case 'seo.example':
+      // Its home page's ownership checks, for a read that starts on another page.
+      if (url.pathname === '/') return html(`<meta content="abc-DEF_123" name="google-site-verification"><meta name='msvalidate.01' content='0123ABCD'><meta name="description" content="Bread">`);
       break;
   }
   return new Response('not found', { status: 404, headers: { 'content-type': 'text/html' } });
@@ -258,7 +262,7 @@ describe('reading references', () => {
   });
 
   it('reads every page of a Shopify shop, its products from products.json, and accounts for every address', async () => {
-    t.deps.config.references = { firecrawlApiKey: 'fc-test', figmaToken: 'figma-test-token', readsPerMonth: 7, creditsPerMonth: 1000, maxPagesPerRead: 50 };
+    t.deps.config.references = { firecrawlApiKey: 'fc-test', figmaToken: 'figma-test-token', readsPerMonth: 8, creditsPerMonth: 1000, maxPagesPerRead: 50 };
     const r = await read({ url: 'https://example.com' });
     expect(r.statusCode).toBe(1);
     const b = r.bundle;
@@ -329,11 +333,18 @@ describe('reading references', () => {
     // Codes with other characters than a search engine's are left out.
     expect(b.verification).toEqual({ google: 'abc-DEF_123', bing: '0123ABCD' });
     const note = b.notes.find((n: string) => n.includes('documents'));
-    expect(note).toContain('2 documents');
+    // Two the map found, and one only the home page links to.
+    expect(note).toContain('3 documents');
+    expect(note).toContain('https://seo.example/flyer.pdf');
     expect(note).toContain('https://seo.example/files/Price-List.PDF');
     expect(note).toContain('https://seo.example/menu.docx');
     expect(note).not.toContain('logo.png');
     expect(note).toContain('site_redirects');
+  });
+
+  it("takes the ownership checks from the site's home page when the read starts on another page", async () => {
+    const r = await read({ url: 'https://seo.example/a' });
+    expect(r.bundle.verification).toEqual({ google: 'abc-DEF_123', bing: '0123ABCD' });
   });
 
   it("reads a Squarespace site's collections from ?format=json", async () => {
@@ -410,8 +421,8 @@ describe('reading references', () => {
   it('keeps to the monthly reads and credits, not counting failed reads as reads, and to the storefront', async () => {
     const usage = await (await t.call('GET', '/v1/references/usage')).json();
     valid('getReferenceUsage', usage);
-    // Shop, WordPress, the site with search details, Squarespace, plain site, Figma frame and document were read; the broken site and missing Figma file failed.
-    expect(usage).toMatchObject({ available: true, used: 7, limit: 7 });
+    // Shop, WordPress, the site with search details (from its home page and from another page), Squarespace, plain site, Figma frame and document were read; the broken site and missing Figma file failed.
+    expect(usage).toMatchObject({ available: true, used: 8, limit: 8 });
     expect(usage.creditsUsed).toBeGreaterThan(11);
     expect((await start({ url: 'https://example.com' })).status).toBe(429);
     t.deps.config.references!.readsPerMonth = 50;

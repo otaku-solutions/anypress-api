@@ -498,6 +498,34 @@ function is_dolt(): bool
 }
 
 /**
+ * The database's size in bytes, for the storage check. On Dolt this adds up the bytes the rows hold, as the
+ * waas-plan mu-plugin does (waas_plan_dolt_size_sql explains why); on MariaDB it is information_schema's size.
+ */
+function database_bytes(): int
+{
+    if (!is_dolt()) {
+        $out = wp('db', 'query', 'SELECT COALESCE(SUM(data_length + index_length), 0) FROM information_schema.tables WHERE table_schema = DATABASE()', '--skip-column-names');
+        preg_match('/(\d+)\s*$/', $out, $m) || fail('could not read the database size');
+        return (int) $m[1];
+    }
+    $out = wp('db', 'query', "SELECT c.table_name, c.column_name FROM information_schema.columns c JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name WHERE c.table_schema = DATABASE() AND t.table_type = 'BASE TABLE' ORDER BY c.table_name, c.ordinal_position", '--skip-column-names');
+    $tables = [];
+    foreach (preg_split('/\R/', trim($out)) as $line) {
+        $pair = explode("\t", $line);
+        if (count($pair) !== 2) continue;
+        $tables[$pair[0]][] = 'COALESCE(LENGTH(`' . str_replace('`', '``', $pair[1]) . '`), 0)';
+    }
+    if (!$tables) return 0;
+    $parts = [];
+    foreach ($tables as $table => $lengths) {
+        $parts[] = '(SELECT COALESCE(SUM(' . implode(' + ', $lengths) . '), 0) FROM `' . str_replace('`', '``', (string) $table) . '`)';
+    }
+    $out = wp('db', 'query', 'SELECT ' . implode(' + ', $parts), '--skip-column-names');
+    preg_match('/(\d+)\s*$/', $out, $m) || fail('could not read the database size');
+    return (int) $m[1];
+}
+
+/**
  * Writes the store's database to a database.sql that loads into MariaDB or MySQL. On MariaDB `wp db export`
  * (mariadb-dump). mariadb-dump can't read Dolt (it sends MariaDB-only settings, dolthub/dolt#12793), so a store on Dolt
  * is written here: each table's CREATE TABLE and its rows, read a row at a time. Dolt's CREATE TABLE gives an enum or
@@ -1628,6 +1656,25 @@ function waas_plan_used(): int
 }
 
 /**
+ * The query that adds up the bytes a Dolt database's rows hold, from rows of tbl and col (base tables only). Dolt's
+ * information_schema gives each table's size from its columns' largest possible values (a longtext counts 4 GB a
+ * row, dolthub/dolt#6624), so a store with History measures its rows instead. History's save points aren't counted.
+ * The agent's usage operation builds the same query (database_bytes).
+ */
+function waas_plan_dolt_size_sql(array $columns): string
+{
+    $tables = [];
+    foreach ($columns as $row) {
+        $tables[(string) $row['tbl']][] = 'COALESCE(LENGTH(`' . str_replace('`', '``', (string) $row['col']) . '`), 0)';
+    }
+    $parts = [];
+    foreach ($tables as $table => $lengths) {
+        $parts[] = '(SELECT COALESCE(SUM(' . implode(' + ', $lengths) . '), 0) FROM `' . str_replace('`', '``', $table) . '`)';
+    }
+    return $parts ? 'SELECT ' . implode(' + ', $parts) : '';
+}
+
+/**
  * Measures the storage used: wp-content, without wp-content/cache (saved pages and other caches, which come back on
  * their own), and the database. Walking every file is too slow for each upload, so a daily WP-cron event measures
  * and uploads are checked against the saved number. Cron runs from the agent through WP-CLI, not on page loads.
@@ -1643,10 +1690,19 @@ function waas_plan_measure(): array
     foreach (new RecursiveIteratorIterator($dirs, RecursiveIteratorIterator::LEAVES_ONLY, RecursiveIteratorIterator::CATCH_GET_CHILD) as $file) {
         if ($file->isFile() && !$file->isLink()) $bytes += $file->getSize();
     }
-    $bytes += (int) $wpdb->get_var($wpdb->prepare(
-        'SELECT COALESCE(SUM(data_length + index_length), 0) FROM information_schema.tables WHERE table_schema = %s',
-        DB_NAME
-    ));
+    if ((string) getenv('WAAS_DATABASE') === 'dolt') {
+        $columns = $wpdb->get_results($wpdb->prepare(
+            "SELECT c.table_name AS tbl, c.column_name AS col FROM information_schema.columns c JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name WHERE c.table_schema = %s AND t.table_type = 'BASE TABLE' ORDER BY c.table_name, c.ordinal_position",
+            DB_NAME
+        ), ARRAY_A);
+        $sql = waas_plan_dolt_size_sql((array) $columns);
+        $bytes += $sql === '' ? 0 : (int) $wpdb->get_var($sql);
+    } else {
+        $bytes += (int) $wpdb->get_var($wpdb->prepare(
+            'SELECT COALESCE(SUM(data_length + index_length), 0) FROM information_schema.tables WHERE table_schema = %s',
+            DB_NAME
+        ));
+    }
     $usage = ['bytes' => $bytes, 'at' => time()];
     update_option('waas_plan_usage', $usage, false);
     return $usage;
@@ -2891,9 +2947,7 @@ switch ($op) {
         foreach (new RecursiveIteratorIterator($dirs, RecursiveIteratorIterator::LEAVES_ONLY, RecursiveIteratorIterator::CATCH_GET_CHILD) as $file) {
             if ($file->isFile() && !$file->isLink()) $bytes += $file->getSize();
         }
-        $db = wp('db', 'query', 'SELECT COALESCE(SUM(data_length + index_length), 0) FROM information_schema.tables WHERE table_schema = DATABASE()', '--skip-column-names');
-        preg_match('/(\d+)\s*$/', $db, $m) || fail('could not read the database size');
-        $bytes += (int) $m[1];
+        $bytes += database_bytes();
         $at = time();
         wp('option', 'update', 'waas_plan_usage', json_encode(['bytes' => $bytes, 'at' => $at]), '--format=json', '--autoload=no');
         $month = gmdate('Y-m');

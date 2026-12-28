@@ -44,6 +44,12 @@ jobs:
           # The runner's own Postgres 16 would win the pg_wrapper choice; put 18 first.
           echo /usr/lib/postgresql/18/bin >> "$GITHUB_PATH"
           /usr/lib/postgresql/18/bin/pg_dump --version | grep -q ' 18\.'
+      - name: Dolt (the storage check tests run on a real Dolt database, the version stores with History run)
+        run: |
+          version=$(sed -n "s/.*dolt-sql-server:\([0-9.]*\)'.*/\1/p" src/provisioner/coolify/compose.ts)
+          curl -fsSL "https://github.com/dolthub/dolt/releases/download/v$version/dolt-linux-amd64.tar.gz" | tar xz -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/dolt-linux-amd64/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/dolt-linux-amd64/bin/dolt" version | grep -q "$version"
       - uses: actions/setup-node@v7
         with:
           # The Node line the API's Docker image runs (the active LTS).

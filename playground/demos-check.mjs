@@ -15,7 +15,9 @@ async function page(path) {
   return res.text();
 }
 
-const unescape = (s) => s.replaceAll('&quot;', '"').replaceAll('&#038;', '&').replaceAll('&amp;', '&');
+/** HTML attribute entities, in one pass so an unescaped '&' is never read again. */
+const ENTITIES = { '&quot;': '"', '&#038;': '&', '&amp;': '&' };
+const unescape = (s) => s.replace(/&quot;|&#038;|&amp;/g, (entity) => ENTITIES[entity]);
 
 async function list() {
   const tryPage = await page('/try/');

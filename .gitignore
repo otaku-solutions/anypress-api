@@ -22,3 +22,6 @@ templates/*/dist/
 integrations/zapier/.zapierapprc
 integrations/make/.secrets/
 .fallow/
+
+# The demo files playground/files.sh gathers for the demo.anypress.site image
+playground/files/

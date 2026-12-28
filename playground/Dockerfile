@@ -12,5 +12,7 @@ RUN sed -i -e 's|<title>WordPress Playground</title>|<title>AnyPress demo</title
       -e 's|<link rel="icon" type="image/x-icon" href="/favicon.ico" />|<link rel="icon" type="image/svg+xml" href="/icon.svg" /><link rel="icon" sizes="48x48" href="/favicon.ico" />|' \
       /srv/index.html /srv/remote.html \
  && grep -q '<title>AnyPress demo</title>' /srv/index.html && grep -q '<title>AnyPress demo</title>' /srv/remote.html
+# The files the demos load (playground/files.sh, run before the build), served at /files/ instead of from GitHub.
+COPY files/ /srv/files/
 COPY Caddyfile /etc/caddy/Caddyfile
 EXPOSE 80

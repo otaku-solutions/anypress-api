@@ -1,0 +1,48 @@
+# Every day, opens each demo anypress.io links to (/try: each site type, each industry demo, each kit and block demo)
+# in a real browser with raw.githubusercontent.com blocked, as a visitor would (playground/demos-check.mjs). A demo that
+# doesn't start fails this run, and GitHub emails about the failed run.
+name: Demos start
+
+on:
+  schedule:
+    # 5 AM Pacific (13:00 UTC), after the nightly store moves.
+    - cron: '0 13 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  list:
+    runs-on: ubuntu-24.04
+    outputs:
+      links: ${{ steps.list.outputs.links }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: cd playground && npm install --no-save --no-audit --no-fund playwright
+      - id: list
+        run: echo "links=$(node playground/demos-check.mjs --list)" >> "$GITHUB_OUTPUT"
+
+  open:
+    needs: list
+    name: ${{ matrix.link }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        link: ${{ fromJson(needs.list.outputs.links) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: cd playground && npm install --no-save --no-audit --no-fund playwright && npx playwright install --with-deps chromium
+      - name: Open the demo
+        env:
+          LINK: ${{ matrix.link }}
+        run: node playground/demos-check.mjs "$LINK"

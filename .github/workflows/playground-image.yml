@@ -1,17 +1,21 @@
-# WordPress Playground for demo.anypress.site (Coolify app anypress-demo-playground).
-# Builds its image on GitHub and, on main, publishes it and moves release/anypress-demo-playground (image.yml).
+# WordPress Playground for demo.anypress.site (Coolify app anypress-demo-playground), with the files the demos load
+# (playground/files.sh): the store template's, so it is built again whenever they change, and the kit demos of the
+# theme release the template pins (theme.sh). Builds its image on GitHub and, on main, publishes it and moves
+# release/anypress-demo-playground (image.yml).
 name: Demo playground image
 
 on:
   pull_request:
     paths:
       - 'playground/**'
+      - 'templates/anypress-store/**'
       - '.github/workflows/image.yml'
       - '.github/workflows/playground-image.yml'
   push:
     branches: [main]
     paths:
       - 'playground/**'
+      - 'templates/anypress-store/**'
       - '.github/workflows/image.yml'
       - '.github/workflows/playground-image.yml'
   workflow_dispatch:
@@ -34,4 +38,6 @@ jobs:
       context: playground
       file: playground/Dockerfile
       check-port: '80'
-      check-path: /
+      # A file the demos load, so the check fails if the image left them out.
+      check-path: /files/anypress-api/templates/anypress-store/roles.json
+      prepare: playground/files.sh playground/files

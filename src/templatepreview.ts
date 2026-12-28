@@ -17,8 +17,8 @@ import { parseSiteType, templateContentService } from './templatecontent.ts';
 
 /** Our own WordPress Playground, which opens a blueprint from an address (blueprint-url). */
 const PLAYGROUND_SITE = 'https://demo.anypress.site';
-/** The site types' blueprints (templates/anypress-store/playground), from this repository's main branch. */
-const BLUEPRINTS = 'https://raw.githubusercontent.com/otaku-solutions/anypress-api/main/templates/anypress-store/playground';
+/** The site types' blueprints (templates/anypress-store/playground), as of this repository's main branch (playground/files.sh). */
+const BLUEPRINTS = `${PLAYGROUND_SITE}/files/anypress-api/templates/anypress-store/playground`;
 /** The site types with a blueprint; `store` is the older name of `everything`. Back-office sites have no front end to try. */
 const BLUEPRINT_OF: Record<string, string> = {
   website: 'website',
@@ -102,7 +102,7 @@ foreach ($c['menus'] ?? [] as $menu) {
 }
 `;
 
-/** The blueprints from GitHub, cached for a while: they change only when the template does. */
+/** The blueprints from demo.anypress.site, cached for a while: they change only when the template does. */
 function blueprintSource(fetcher: typeof fetch) {
   const cache = new Map<string, { at: number; blueprint: Blueprint }>();
   return async (name: string): Promise<Blueprint> => {

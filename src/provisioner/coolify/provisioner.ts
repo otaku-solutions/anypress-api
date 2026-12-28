@@ -7,6 +7,7 @@ import { CoolifyClient, CoolifyError, type CoolifyEnv, type CoolifyService, type
 import { AGENT_GZ, AGENT_SCRIPT, encodeConstants, renderCompose } from './compose.ts';
 import { readZipEntry } from '../../zipentry.ts';
 import { step, type StepKey } from '../../progress.ts';
+import { parse as parseYaml } from 'yaml';
 
 /**
  * Where Service uuids are kept between restarts (src/coolifyids.ts), keyed by "<environment id>/<name>".
@@ -537,10 +538,17 @@ export class CoolifyProvisioner implements Provisioner {
     throw new Error(`Coolify: service ${uuid} did not become healthy (${last})`);
   }
 
-  /** The status of each of the Service's containers, as Coolify last saw them. */
+  /**
+   * The status of each of the Service's containers, as Coolify last saw them. Coolify keeps listing a container
+   * after the compose file drops its service (a store that lost its Redis still shows it, exited), and such a
+   * container never runs again, so only the services in the compose file count.
+   */
   private async statuses(uuid: string): Promise<string[]> {
     const service = await this.coolify.getService(uuid);
-    const statuses = [...(service.applications ?? []), ...(service.databases ?? [])].map((c) => c.status ?? '');
+    const inCompose = composeServices(service.docker_compose_raw);
+    const statuses = [...(service.applications ?? []), ...(service.databases ?? [])]
+      .filter((c) => !inCompose || inCompose.has(c.name))
+      .map((c) => c.status ?? '');
     if (!statuses.length && service.status) statuses.push(service.status);
     return statuses;
   }
@@ -1169,11 +1177,14 @@ export class CoolifyProvisioner implements Provisioner {
     const store = await this.requireService(STORES_ENV, storeName(storeId));
     // The agent's files are not reinstalled here, so the store keeps its setup for ensureStoreSetup to finish.
     // It keeps its size, its object cache, its database (Dolt with History) and its domains' website assistant router too.
+    // A store whose site types want the object cache gets it back here when its record lost it (a community store
+    // ran a week without Redis that way); taking a cache away is left to updateStore, which has the full set.
     const current = parseMeta(store.description);
+    const constants = decodeConstants(envValue(await this.coolify.listEnvs(store.uuid), 'WAAS_CONSTANTS_B64'));
     const want: StoreMeta =
       current?.kind === 'store'
-        ? { ...current, versionId: targetVersionId }
-        : { kind: 'store', versionId: targetVersionId, setup: 1, size: DEFAULT_SIZE };
+        ? { ...current, versionId: targetVersionId, cache: current.cache || wantsCache(constants) }
+        : { kind: 'store', versionId: targetVersionId, setup: 1, size: DEFAULT_SIZE, cache: wantsCache(constants) };
     await this.coolify.updateService(store.uuid, {
       description: formatMeta(want),
       docker_compose_raw: await this.storeCompose(storeId, want, store.uuid),
@@ -1493,6 +1504,17 @@ const runsDolt = (compose: string) => compose.includes('dolthub/dolt-sql-server'
 
 /** .invalid never resolves (RFC 2606), so no visitor can reach a test store. */
 const restoreTestDomain = (testId: string) => `restore-test-${testId}.invalid`;
+
+/** The service names in a compose file; null when there is none or it can't be read, so every container counts. */
+function composeServices(compose: string | null | undefined): Set<string> | null {
+  if (!compose) return null;
+  try {
+    const services = (parseYaml(compose) as { services?: Record<string, unknown> } | null)?.services;
+    return services && typeof services === 'object' ? new Set(Object.keys(services)) : null;
+  } catch {
+    return null;
+  }
+}
 
 /** Every container runs and none is unhealthy or still starting. */
 function allHealthy(statuses: string[]): boolean {

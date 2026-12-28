@@ -249,8 +249,10 @@ function wantsCache(phpConstants: Record<string, { value: string }> | null | und
  * 25: Nginx hides readme.html, license.txt and wp-config-sample.php, which name WordPress's version.
  * 26: the agent container gets an init process (no more zombie processes), 384 MB, and one WordPress at a time:
  *    cron commands and agent operations share WP_LOCK.
+ * 27: the plan mu-plugin and the agent's usage operation measure a database on Dolt (a store with History) by the
+ *    bytes its rows hold, not information_schema's sizes, which Dolt overstates by terabytes.
  */
-export const STORE_SETUP = 26;
+export const STORE_SETUP = 27;
 
 const storeName = (storeId: string) => `store-${storeId}`;
 const versionName = (versionId: string) => `version-${versionId}`;

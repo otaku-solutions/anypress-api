@@ -264,18 +264,39 @@ function reprint_fetch(array $source): array
     ];
 }
 
+/**
+ * Moves the store to `$home` (a new main domain, or a backup restored at another address): the old address in every
+ * form pages keep it (url_pairs: JSON-escaped in block attributes and page builders, URL-encoded in links) becomes the
+ * new one, then home and siteurl are set.
+ */
 function set_home(string $home): void
 {
     $old = wpMayFail('option', 'get', 'home');
-    if ($old && rtrim($old, '/') !== rtrim($home, '/')) {
-        $oldHost = parse_url($old, PHP_URL_HOST);
-        $newHost = parse_url($home, PHP_URL_HOST);
-        foreach (['https://', 'http://'] as $scheme) {
-            wp('search-replace', $scheme . $oldHost, 'https://' . $newHost, '--all-tables-with-prefix', '--skip-columns=guid', '--quiet');
-        }
-    }
+    if ($old && rtrim($old, '/') !== rtrim($home, '/')) replace_urls(url_pairs($old, $home), true);
     wp('option', 'update', 'home', $home);
     wp('option', 'update', 'siteurl', $home);
+}
+
+/**
+ * Runs each search-replace pair over the site's tables, longest first: a path goes before the bare host it starts with.
+ * GUIDs keep the old address, as WordPress wants. With `$whole` (a store's own domain changing), or when one pair's
+ * address is part of another's new address (www.example.com and example.com moving to example.com.au), an address
+ * only matches where its host ends (https://example.com is not the start of https://example.com.au), so no pair
+ * rewrites another's result; WP-CLI's regex mode reads every row, so plain pairs keep the faster search otherwise.
+ */
+function replace_urls(array $pairs, bool $whole = false): void
+{
+    uksort($pairs, fn ($a, $b) => strlen($b) <=> strlen($a) ?: strcmp($a, $b));
+    foreach (array_keys($pairs) as $from) {
+        foreach ($pairs as $to) $whole = $whole || strpos($to, $from) !== false;
+    }
+    foreach ($pairs as $from => $to) {
+        if (!$whole) {
+            wp('search-replace', $from, $to, '--all-tables-with-prefix', '--skip-columns=guid', '--quiet');
+            continue;
+        }
+        wp('search-replace', preg_quote($from, '#') . '(?![\\w.-])', strtr($to, ['\\' => '\\\\', '$' => '\\$']), '--regex', '--regex-delimiter=#', '--all-tables-with-prefix', '--skip-columns=guid', '--quiet');
+    }
 }
 
 /**
@@ -323,11 +344,7 @@ function set_import_home(string $oldHome, array $oldSiteurls, ?string $contentUr
         if (rtrim($oldSiteurl, '/') !== rtrim($oldHome, '/')) $pairs += url_pairs($oldSiteurl, $home);
     }
     if ($contentUrl && rtrim($contentUrl, '/') !== rtrim($oldHome, '/') . '/wp-content') $pairs += url_pairs($contentUrl, "$home/wp-content");
-    // Longest first: a path or content address goes before the bare host it starts with.
-    uksort($pairs, fn ($a, $b) => strlen($b) <=> strlen($a) ?: strcmp($a, $b));
-    foreach ($pairs as $from => $to) {
-        wp('search-replace', $from, $to, '--all-tables-with-prefix', '--skip-columns=guid', '--quiet');
-    }
+    replace_urls($pairs);
     wp('option', 'update', 'home', $home);
     wp('option', 'update', 'siteurl', $home);
 }
@@ -519,6 +536,8 @@ function clean_import_db(string $prefix, string $home): array
         $cleared[] = 'anypress_export_state';
     }
     if (wpMayFail('cron', 'event', 'delete', 'anypress_export_cleanup') !== null) $cleared[] = 'anypress_export_cleanup';
+    // A site moved in from an AnyPress store that never launched brings the template's launch flag: its own blog_public stays.
+    if (wpMayFail('option', 'get', 'anypress_index_at_launch') !== null && wpMayFail('option', 'delete', 'anypress_index_at_launch') !== null) $cleared[] = 'anypress_index_at_launch';
     // Reprint's access settings from the old site (the store's own key among them); the plugin itself is left behind (IMPORT_DROP).
     foreach (['reprint_server_public_keys', 'reprint_server_connection_token', 'reprint_server_push_authorized_token_fingerprint'] as $option) {
         if (wpMayFail('option', 'get', $option) !== null && wpMayFail('option', 'delete', $option) !== null) $cleared[] = $option;
@@ -2400,6 +2419,14 @@ switch ($op) {
     case 'configure': {
         install_guard();
         if (!empty($args['home'])) set_home($args['home']);
+        // A store from a template is hidden from search engines while it is on its temporary address (the template's
+        // build sets anypress_index_at_launch). The first time it has its own domain they are let in, once: a site moved
+        // in keeps its own setting (clean_import_db drops the flag), an owner who hides the site again later keeps it
+        // hidden, and a blog_public sent in options below wins.
+        if (!empty($args['launch']) && wpMayFail('option', 'get', 'anypress_index_at_launch') === '1') {
+            wp('option', 'update', 'blog_public', '1');
+            wp('option', 'delete', 'anypress_index_at_launch');
+        }
         foreach ($args['options'] ?? [] as $name => $value) wp('option', 'update', (string) $name, (string) $value);
         // Who still gets email while the store is held (mu-plugins/waas-hold.php), besides its administration address.
         if (isset($args['holdAllow']) && is_array($args['holdAllow'])) {

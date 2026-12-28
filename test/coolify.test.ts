@@ -346,6 +346,16 @@ describe('CoolifyProvisioner', () => {
       `traefik.http.routers.store-${STORE_ID}-assistant.rule=(Host(\`shop.example.com\`) || Host(\`t-0b8f6a0e.stores.example.com\`)) && (Path(\`/.assistant\`) || PathPrefix(\`/.assistant/\`))`,
     );
     expect(compose.services.wordpress.labels).toContain(`traefik.http.routers.store-${STORE_ID}-assistant.service=website-assistant-panel@docker`);
+    // Plain http on any of its domains gets one permanent redirect to https on the main domain, path kept.
+    expect(compose.services.wordpress.labels).toEqual(
+      expect.arrayContaining([
+        `traefik.http.routers.store-${STORE_ID}-http.entryPoints=http`,
+        `traefik.http.routers.store-${STORE_ID}-http.rule=Host(\`shop.example.com\`) || Host(\`t-0b8f6a0e.stores.example.com\`)`,
+        `traefik.http.routers.store-${STORE_ID}-http.priority=10000`,
+        `traefik.http.middlewares.store-${STORE_ID}-http.redirectregex.replacement=https://shop.example.com$\${1}`,
+        `traefik.http.middlewares.store-${STORE_ID}-http.redirectregex.permanent=true`,
+      ]),
+    );
     // The agent loads WordPress with every plugin for the store's cron each minute.
     expect(compose.services.agent.mem_limit).toBe('384m');
     // An init process as PID 1 reaps the watchers BusyBox's timeout leaves behind.
@@ -358,8 +368,10 @@ describe('CoolifyProvisioner', () => {
     expect(cloud.agentOps.map((o) => o.op)).toEqual(['ping', 'restore', 'code-import', 'configure']);
     expect(cloud.agentOps[1]!.args).toMatchObject({ home: 'https://shop.example.com' });
     expect(String(cloud.agentOps[1]!.args.url)).toMatch(/^https:\/\/s3\.test\/waas-stores\/snapshots\/snap-1\.zip\?.*X-Amz-Signature=/);
+    // On its own domain from the start, so open to search engines (launch).
     expect(cloud.agentOps[3]!.args).toEqual({
       home: 'https://shop.example.com',
+      launch: true,
       options: { blogname: 'Example Store' },
       user: { name: 'owner', email: 'owner@example.com', role: 'administrator' },
     });
@@ -1294,7 +1306,20 @@ describe('CoolifyProvisioner', () => {
     const rule = parse(store.compose).services.wordpress.labels.find((l: string) => l.includes('.rule='));
     expect(rule).toContain('(Host(`new-shop.example.com`) || Host(`shop.example.com`)) &&');
     expect(rule).not.toContain('t-0b8f6a0e');
-    expect(cloud.agentOps.at(-1)).toMatchObject({ op: 'configure', args: { home: 'https://new-shop.example.com' } });
+    expect(cloud.agentOps.at(-1)).toMatchObject({ op: 'configure', args: { home: 'https://new-shop.example.com', launch: true } });
+    // Back on its temporary address, search engines are not let in.
+    await p.setDomains({ storeId: STORE_ID, mainDomain: 't-0b8f6a0e.stores.example.com', redirectDomains: [] });
+    expect(cloud.agentOps.at(-1)).toEqual(expect.objectContaining({ op: 'configure', args: { home: 'https://t-0b8f6a0e.stores.example.com' } }));
+  });
+
+  it('keeps search engines out on a temporary address whose id starts with eight digits (t-<id8>-s)', async () => {
+    const storeId = '12345678-6f43-4a51-9d0a-3f5d6a1e2c11';
+    await p.createStore({ ...storeInput, storeId, mainDomain: 't-12345678-s.stores.example.com', redirectDomains: [] });
+    expect(cloud.agentOps.find((o) => o.op === 'configure')!.args).not.toHaveProperty('launch');
+    await p.setDomains({ storeId, mainDomain: 't-12345678-s.stores.example.com', redirectDomains: [] });
+    expect(cloud.agentOps.at(-1)).toEqual(expect.objectContaining({ op: 'configure', args: { home: 'https://t-12345678-s.stores.example.com' } }));
+    await p.setDomains({ storeId, mainDomain: 'bakery.example.com', redirectDomains: [] });
+    expect(cloud.agentOps.at(-1)).toMatchObject({ op: 'configure', args: { home: 'https://bakery.example.com', launch: true } });
   });
 
   it('after a restart, waits for Coolify to show it before waiting for healthy (statuses lag the call)', async () => {

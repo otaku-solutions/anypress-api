@@ -345,6 +345,32 @@ function assistantLabels(router: string, domains: string[]): string[] {
 }
 
 /**
+ * The labels that answer plain http on every one of the store's domains with one permanent redirect to https on its
+ * main domain (`domains[0]`), path and query kept. Coolify's own http router redirects to https on the same host with a
+ * temporary 307, which search engines don't treat as a move, and http://www then takes a second hop to the main
+ * domain. The explicit priority puts this router before Coolify's; Let's Encrypt's http challenge keeps its own
+ * router, which Traefik always tries first.
+ */
+function httpLabels(router: string, domains: string[]): string[] {
+  if (!/^[a-z0-9-]+$/.test(router)) throw new Error(`Invalid router name: ${router}`);
+  const hosts = domains.map((d) => d.toLowerCase());
+  for (const host of hosts) if (!DOMAIN.test(host)) throw new Error(`Invalid store domain: ${host}`);
+  if (!hosts.length) return [];
+  const name = `traefik.http.routers.${router}`;
+  const middleware = `traefik.http.middlewares.${router}`;
+  return [
+    `${name}.entryPoints=http`,
+    `${name}.rule=${hosts.map((h) => `Host(\`${h}\`)`).join(' || ')}`,
+    `${name}.priority=10000`,
+    `${name}.middlewares=${router}@docker`,
+    `${name}.service=noop@internal`,
+    `${middleware}.redirectregex.regex=^http://[^/]+(.*)`,
+    `${middleware}.redirectregex.replacement=https://${hosts[0]}$\${1}`,
+    `${middleware}.redirectregex.permanent=true`,
+  ];
+}
+
+/**
  * The Docker Compose file of one store (or version site): Nginx, WordPress on PHP-FPM, MariaDB and the WP-CLI agent. A store has a
  * size (plans.ts); a version site has none and runs as small, without quotas. A store also has `assistant`: its
  * router name and domains for the website assistant on its own domain (assistantLabels).
@@ -398,7 +424,14 @@ export function renderCompose(input: {
         mem_limit: LIMITS.web.mem,
         cpus: size.cpus,
         healthcheck: { test: ['CMD', 'wget', '-q', '-O', '/dev/null', `http://127.0.0.1${NGINX_HEALTH}`], ...HEALTH },
-        ...(input.assistant ? { labels: assistantLabels(input.assistant.router, input.assistant.domains) } : {}),
+        ...(input.assistant
+          ? {
+              labels: [
+                ...assistantLabels(input.assistant.router, input.assistant.domains),
+                ...httpLabels(input.assistant.router.replace(/-assistant$/, '-http'), input.assistant.domains),
+              ],
+            }
+          : {}),
       },
       php: {
         image,

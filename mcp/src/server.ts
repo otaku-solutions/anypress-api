@@ -127,7 +127,7 @@ export function createWaasMcpServer(client: WaasClient, options: WaasMcpOptions 
         'Most tools take an action, e.g. manage_domain with action add. ' +
         'Every store write is asynchronous: it returns once scheduled, and the store shows statusCode 0 (Pending) until the work finishes, then 1 (Done) or 2 (Failed). ' +
         'Call get_stores with action wait after creating, restoring, moving or changing domains, and before the next write to the same store. ' +
-        'The site tools (get_site, site_pages, page_section, site_patterns, site_styles, header_footer, site_menus, add_image, business_profile, site_languages) edit a store’s pages and design directly and take effect at once: ' +
+        'The site tools (get_site, site_pages, page_section, site_patterns, site_styles, header_footer, site_menus, add_image, business_profile, site_languages, site_redirects) edit a store’s pages and design directly and take effect at once: ' +
         'read a page before changing it, build from the theme’s patterns and style slugs, create new pages as drafts, and publish only when the user says so. ' +
         'For a whole new page, start from a starter page (site_patterns with action find and category anypress/pages: home pages per site type, about, services, contact) and then rewrite its text for the business.' +
         (skill ? ` The skill ${skill} walks through the common jobs step by step.` : '') +
@@ -966,6 +966,35 @@ export function createWaasMcpServer(client: WaasClient, options: WaasMcpOptions 
         access: 'write',
         does: 'turns Languages off: the switcher leaves the menus and translated pages stay as ordinary pages; turning it on again links them again',
         run: (args) => site(args, { method: 'PATCH', path: '/languages', body: { on: false } }),
+      },
+    },
+  });
+
+  actionTool('site_redirects', {
+    title: 'Redirects', area: 'site',
+    description:
+      'Redirects from the addresses of an old site’s pages to the store’s new pages, kept in Rank Math’s Redirections, so links and search results that point at the old addresses still land on the right page once the domain points at the store. ' +
+      'After rebuilding a site from a reference (read_reference), pair each old page in its coverage with the new page that replaces it, show the owner the list, and add them only when they agree. Needs AnyPress Client 2.62 or later on the store.',
+    input: {
+      ...ref,
+      redirects: z
+        .array(
+          z.object({
+            from: z.string().min(1).describe('The old page’s address: a path such as /about-us, or its full link on the old site'),
+            to: z.union([z.number().int().positive(), z.string().refine((to) => /^\/(?![/\\])/.test(to.replace(/[\t\r\n]/g, '')), 'a path on this site, starting with one /')]).describe('The new page: its id (site_pages list) or a path on this site, such as /about'),
+          }),
+        )
+        .min(1)
+        .max(200)
+        .optional()
+        .describe('For add: the old address and new page of each redirect'),
+    },
+    actions: {
+      list: { access: 'read', does: 'the redirects the site has: each old address, where it sends visitors and how often it was used', run: (args) => site(args, { method: 'GET', path: '/redirects' }) },
+      add: {
+        access: 'write',
+        does: 'adds each as a permanent (301) redirect and says which were added and which were skipped and why (the home page, an address a page already has, one that already redirects, an unpublished page, a redirect to itself). The owner can change or delete them under Rank Math > Redirections',
+        run: ({ redirects, ...args }) => site(args, { method: 'POST', path: '/redirects', body: { redirects: redirects ?? [] } }),
       },
     },
   });

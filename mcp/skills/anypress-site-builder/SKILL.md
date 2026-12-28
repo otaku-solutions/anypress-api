@@ -92,5 +92,7 @@ Fix every FAIL, re-run the check that found it, and write `check.md`: what each 
 ## 7. Launch: only on the owner's word
 
 1. Show the owner the preview links one last time with the one-line summary of `check.md`.
-2. When they say go: publish each page (`site_pages` update with `status: "publish"`), set the home page, update the menus, and if the site has its own domain follow "Put a store on the customer's own domain" in `anypress-stores`.
-3. Tell them in one line: "Your site is live at <address>: <pages>, with <what visitors can do>." Add anything that was skipped and why.
+2. When they say go: publish each page (`site_pages` update with `status: "publish"`), set the home page and update the menus.
+3. Rebuilt from the owner's own site: keep its old addresses working. Pair every page in the reference's `coverage` whose address the new site doesn't have (`/about-us.html`, `/our-team`) with the published page that replaces it, show the owner the list ("old address → new page"), and on their OK add them with `site_redirects` add. Leave out pages with no new home and say so. Read back the answer's `skipped` and tell the owner any that were left out and why.
+4. If the site has its own domain, follow "Put a store on the customer's own domain" in `anypress-stores`.
+5. Tell them in one line: "Your site is live at <address>: <pages>, with <what visitors can do>." Add anything that was skipped and why.

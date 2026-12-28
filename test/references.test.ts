@@ -71,7 +71,8 @@ const firecrawl = {
     scraped.push({ url, options });
     if (url.includes('broken')) throw new Error('Request failed with status 500');
     const home = doc(url, { branding, links: [abs(url, '/about'), abs(url, '/contact'), ...(url.includes('seo.example') ? [abs(url, '/flyer.pdf')] : [])] });
-    return url.includes('seo.example') ? { ...home, metadata: { ...home.metadata, ...seoMeta } } : home;
+    // Only the home page carries the meta tags, so a read that starts on /a must find the codes on / itself.
+    return url.includes('seo.example') && new URL(url).pathname === '/' ? { ...home, metadata: { ...home.metadata, ...seoMeta } } : home;
   },
   map: async (url: string) => ({ links: siteOf(url).map.map((p) => ({ url: abs(url, p) })) }),
   startCrawl: async (url: string, options: any) => {

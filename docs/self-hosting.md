@@ -300,6 +300,7 @@ Everything the API reads, in `src/config.ts` and the modules it loads:
 | `REQUEST_LOG_DAYS` | `30` | How long the request log (`GET /admin/requests`) keeps each call; `0` turns it off |
 | `WEBHOOK_LOG_DAYS` | `30` | How long webhook events and deliveries are kept ([webhooks.md](webhooks.md)) |
 | `HIGHLEVEL_CLIENT_ID`, `HIGHLEVEL_CLIENT_SECRET` | off | Your HighLevel Marketplace app's client ID and secret, for its install and its triggers' tokens ([integrations/highlevel](../integrations/highlevel/README.md)). Set both or neither |
+| `HIGHLEVEL_WEBHOOK_PUBLIC_KEYS` | HighLevel's published key | The Ed25519 key HighLevel signs the app's webhooks with (PEM or base64), comma-separated to accept an old and a new key while HighLevel changes it |
 | `WEBHOOK_ALLOW_PRIVATE` | off | `true` lets webhook endpoints be `http://` and on private addresses, for an API on a private network |
 | `DB_BACKUP`, `DB_BACKUP_SCHEDULE`, `DB_BACKUP_PREFIX`, `DB_BACKUP_KEEP_DAILY`, `DB_BACKUP_KEEP_WEEKLY` | on, 02:30 UTC, `db-backups/`, 14, 8 | [db-backups.md](db-backups.md) |
 | `STRIPE_SECRET_KEY`, `RESELLER_INVOICE`, `RESELLER_INVOICE_SCHEDULE`, `RESELLER_INVOICE_DAYS_DUE` | off, on with a key, 07:00 UTC on the 1st, 14 | Resellers' monthly bill as a Stripe invoice ([resellers.md](resellers.md#automatic-invoices)) |

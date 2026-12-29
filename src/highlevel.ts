@@ -39,7 +39,15 @@ export interface HighLevelConfig {
   clientSecret: string;
   /** HighLevel's API, https://services.leadconnectorhq.com unless HIGHLEVEL_API_URL says otherwise. */
   apiUrl: string;
+  /**
+   * The Ed25519 keys HighLevel signs its app webhooks with (X-GHL-Signature), PEM or base64: HIGHLEVEL_WEBHOOK_PUBLIC_KEYS
+   * (comma-separated, so the old and new key both work while HighLevel rotates them), or HighLevel's published key.
+   */
+  webhookPublicKeys?: string[];
 }
+
+/** HighLevel's published webhook key since 2026-12-21 (marketplace.gohighlevel.com/docs/webhook/WebhookIntegrationGuide). */
+const HIGHLEVEL_WEBHOOK_KEY = 'MCowBQYDK2VwAyEAzhX2Zu2n99HuGVhwjXS13e9gkypdaI/p6YN8XLpFLOY=';
 
 export function loadHighLevelConfig(env: NodeJS.ProcessEnv): HighLevelConfig | undefined {
   const clientId = env.HIGHLEVEL_CLIENT_ID?.trim();
@@ -47,7 +55,8 @@ export function loadHighLevelConfig(env: NodeJS.ProcessEnv): HighLevelConfig | u
   if (!clientId && !clientSecret) return undefined;
   if (!clientId || !clientSecret) throw new Error('HIGHLEVEL_CLIENT_ID and HIGHLEVEL_CLIENT_SECRET go together: set both, or neither');
   const apiUrl = (env.HIGHLEVEL_API_URL?.trim() || 'https://services.leadconnectorhq.com').replace(/\/+$/, '');
-  return { clientId, clientSecret, apiUrl };
+  const keys = (env.HIGHLEVEL_WEBHOOK_PUBLIC_KEYS ?? '').split(',').map((k) => k.trim()).filter(Boolean);
+  return { clientId, clientSecret, apiUrl, webhookPublicKeys: keys.length ? keys : [HIGHLEVEL_WEBHOOK_KEY] };
 }
 
 /** The API version HighLevel's OAuth and trigger calls are made with. */
@@ -55,6 +64,9 @@ const API_VERSION = '2021-07-28';
 
 /** Where a HighLevel site asks for its sub-account and token, signed with its site key (outside /v1: no API key). */
 export const SITE_LINK_ROUTE = '/apps/site/crm-link';
+
+/** Where HighLevel sends the app's own events (install, uninstall), signed with its webhook key. */
+export const APP_EVENTS_ROUTE = '/apps/events';
 
 /** /v1 paths that take the app's headers and need no productId with a partner key. */
 export const APP_PATHS = /^\/v1\/apps(\/|$)/;
@@ -130,6 +142,22 @@ function sdk(hl: HighLevelConfig, agencyToken?: string): HighLevel {
   return new HighLevel({ clientId: hl.clientId, clientSecret: hl.clientSecret, apiVersion: API_VERSION, logLevel: 'warn', ...(agencyToken && { agencyAccessToken: agencyToken }) });
 }
 
+/** A HighLevel OAuth call that failed, with the status HighLevel answered (none when it didn't answer). */
+class HighLevelCallError extends Error {
+  constructor(
+    message: string,
+    readonly status?: number,
+  ) {
+    super(message);
+  }
+}
+
+/**
+ * HighLevel turned the token down for good: the app was uninstalled, the sub-account deleted, or the refresh token
+ * used or revoked. A 4xx other than a timeout or rate limit; a 5xx or no answer may work next time.
+ */
+const refused = (err: unknown) => err instanceof HighLevelCallError && err.status !== undefined && err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429;
+
 async function oauthCall(hl: HighLevelConfig, path: string, run: (client: HighLevel, options: { baseURL: string }) => Promise<unknown>, agencyToken?: string): Promise<TokenAnswer> {
   let answer: TokenAnswer;
   try {
@@ -138,8 +166,7 @@ async function oauthCall(hl: HighLevelConfig, path: string, run: (client: HighLe
     const status = err?.statusCode ?? err?.response?.status;
     const detail = err?.response?.data ? JSON.stringify(err.response.data) : String(err?.message ?? err);
     // The SDK's error carries the request, tokens included, so it stays out of anything that logs this one.
-    // eslint-disable-next-line preserve-caught-error
-    throw new Error(`HighLevel ${path} answered ${status ?? 'with an error'}: ${detail.slice(0, 200)}`);
+    throw new HighLevelCallError(`HighLevel ${path} answered ${status ?? 'with an error'}: ${detail.slice(0, 200)}`, typeof status === 'number' ? status : undefined);
   }
   if (!answer?.access_token) throw new Error(`HighLevel ${path} gave no access token`);
   return answer;
@@ -172,6 +199,26 @@ async function exchangeCode(pool: Pool, secrets: Secrets, hl: HighLevelConfig, c
   return saveToken(pool, secrets, answer);
 }
 
+/** Its sites' pages in the dashboard show them as not connected, until a check-in is given a token again. */
+async function markDisconnected(pool: Pool, column: 'highlevel_location_id' | 'highlevel_company_id', id: string) {
+  await pool.query(`UPDATE tenants SET highlevel_connected_at = NULL WHERE ${column} = $1 AND highlevel_connected_at IS NOT NULL`, [id]);
+}
+
+/**
+ * The app was uninstalled from a sub-account (locationId) or a whole agency (companyId only), which takes it off the
+ * agency's sub-accounts too. Its tokens and workflow triggers go; its sites keep running and keep their sub-account,
+ * so installing the app again reconnects them. Until then their WP Fusion is left alone ({crm: null}).
+ */
+async function forgetInstall(pool: Pool, uninstall: { locationId?: string; companyId?: string }) {
+  const [column, id] = uninstall.locationId ? (['location_id', uninstall.locationId] as const) : uninstall.companyId ? (['company_id', uninstall.companyId] as const) : [];
+  if (!column || !id) return;
+  await withTransaction(pool, async (client) => {
+    await client.query(`DELETE FROM highlevel_tokens WHERE ${column} = $1`, [id]);
+    await client.query(`DELETE FROM webhook_endpoints WHERE kind = 'highlevel' AND highlevel_${column} = $1`, [id]);
+  });
+  await markDisconnected(pool, `highlevel_${column}`, id);
+}
+
 interface Token {
   token: string;
   expiresAt: Date;
@@ -186,7 +233,17 @@ async function storedToken(pool: Pool, secrets: Secrets, hl: HighLevelConfig, us
   if (row.expires_at.getTime() - Date.now() > 5 * 60_000) return { token: secrets.decrypt(row.access_token), expiresAt: row.expires_at };
   if (!row.refresh_token) return null;
   const refresh = secrets.decrypt(row.refresh_token);
-  const answer = await oauthCall(hl, '/oauth/token', (client, options) => client.oauth.refreshToken(refresh, hl.clientId, hl.clientSecret, 'refresh_token', userType, options));
+  let answer: TokenAnswer;
+  try {
+    answer = await oauthCall(hl, '/oauth/token', (client, options) => client.oauth.refreshToken(refresh, hl.clientId, hl.clientSecret, 'refresh_token', userType, options));
+  } catch (err) {
+    if (!refused(err)) throw err;
+    // The install is gone: drop its token, so nothing keeps asking with it, and treat it as never installed.
+    console.error(`highlevel: ${userType === 'Company' ? 'agency' : 'sub-account'} ${id}'s token refused, dropped: ${(err as Error).message}`);
+    await pool.query('DELETE FROM highlevel_tokens WHERE id = $1', [row.id]);
+    if (userType === 'Location') await markDisconnected(pool, 'highlevel_location_id', id);
+    return null;
+  }
   const saved = await saveToken(pool, secrets, answer, { userType, companyId: row.company_id ?? undefined, locationId: row.location_id ?? undefined });
   return { token: answer.access_token, expiresAt: saved.expiresAt };
 }
@@ -200,7 +257,16 @@ async function locationTokenWithExpiry(pool: Pool, secrets: Secrets, hl: HighLev
   if (own || !companyId) return own;
   const agency = await storedToken(pool, secrets, hl, 'Company', companyId);
   if (!agency) return null;
-  const answer = await oauthCall(hl, '/oauth/locationToken', (client, options) => client.oauth.getLocationAccessToken({ companyId, locationId }, options), agency.token);
+  let answer: TokenAnswer;
+  try {
+    answer = await oauthCall(hl, '/oauth/locationToken', (client, options) => client.oauth.getLocationAccessToken({ companyId, locationId }, options), agency.token);
+  } catch (err) {
+    if (!refused(err)) throw err;
+    // The agency's install no longer covers this sub-account (deleted, or the app taken off it).
+    console.error(`highlevel: no token for sub-account ${locationId} from agency ${companyId}: ${(err as Error).message}`);
+    await markDisconnected(pool, 'highlevel_location_id', locationId);
+    return null;
+  }
   const saved = await saveToken(pool, secrets, answer, { userType: 'Location', companyId, locationId });
   return { token: answer.access_token, expiresAt: saved.expiresAt };
 }
@@ -508,6 +574,33 @@ export function highLevelRoutes(app: Hono<AppEnv>, deps: Deps) {
       return page('Something went wrong', 'The install could not be finished. Try installing the app again, or write to support@anypress.io.', 400);
     }
     return page('AnyPress is connected', 'Your workflows can now use AnyPress. You can close this tab.', 200);
+  });
+
+  // HighLevel's app webhooks (the app's Webhook URL in its developer portal), signed with HighLevel's key. An UNINSTALL,
+  // or a LocationDelete for a deleted sub-account, forgets that install (forgetInstall). Every other event, and another app's, is answered 200 and left alone, so
+  // HighLevel doesn't send it again.
+  app.post(APP_EVENTS_ROUTE, async (c) => {
+    const hl = config.webhooks?.highlevel;
+    if (!hl) throw new HttpError(503, 'This AnyPress server is not connected to HighLevel');
+    const raw = await c.req.text();
+    const signature = c.req.header('X-GHL-Signature') ?? '';
+    const webhooks = sdk(hl).webhooks;
+    const keys = hl.webhookPublicKeys?.length ? hl.webhookPublicKeys : [HIGHLEVEL_WEBHOOK_KEY];
+    if (!signature || !keys.some((key) => webhooks.verifyEd25519Signature(raw, signature, key))) throw new HttpError(403, 'This request is not signed by HighLevel');
+    let event: { type?: string; appId?: string; companyId?: string; locationId?: string; id?: string };
+    try {
+      event = JSON.parse(raw) as typeof event;
+    } catch {
+      throw badRequest('The body must be JSON');
+    }
+    // The app's id is the first part of its client id. Install events name the app; location events don't.
+    if (event.appId && event.appId !== hl.clientId.split('-')[0]) return c.json({ ok: true });
+    if (event.type === 'UNINSTALL' && event.appId) {
+      await forgetInstall(pool, { locationId: text(event.locationId) || undefined, companyId: text(event.companyId) || undefined });
+    }
+    // A sub-account the agency deleted (the LocationDelete event, turned on in the app's Webhooks).
+    if (event.type === 'LocationDelete' && text(event.id)) await forgetInstall(pool, { locationId: text(event.id) });
+    return c.json({ ok: true });
   });
 
   // A HighLevel site's CRM link (AnyPress Client's HighLevel link): the store, signing with its site key, asks which

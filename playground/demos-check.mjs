@@ -52,7 +52,11 @@ async function open(link) {
   tab.on('pageerror', (err) => errors.push(String(err)));
   const started = Date.now();
   try {
-    await tab.goto(`${SITE}${link}`, { waitUntil: 'domcontentloaded' });
+    // As with page(), one slow connection to the site is not a demo that fails: load the page twice before giving up.
+    await tab.goto(`${SITE}${link}`, { waitUntil: 'domcontentloaded', timeout: 60_000 }).catch((error) => {
+      console.warn(`${link}: ${error.message.split('\n')[0]}, trying again`);
+      return tab.goto(`${SITE}${link}`, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+    });
     const outcome = await Promise.race([
       tab.waitForSelector('.wp-block-anypress-io-try.is-ready', { timeout: READY_MS }).then(() => 'ready'),
       tab.waitForSelector('.wp-block-anypress-io-try__failed:not([hidden])', { timeout: READY_MS }).then(() => 'failed'),

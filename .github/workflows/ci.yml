@@ -36,6 +36,17 @@ jobs:
       TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/waas_test
     steps:
       - uses: actions/checkout@v7
+      # test/storesetup.test.ts keeps the store compose file per STORE_SETUP. Editing an existing setup's file means the
+      # compose changed without a STORE_SETUP bump, which later restarts every store by surprise.
+      - name: Store compose changes come with a STORE_SETUP bump
+        if: github.event_name == 'pull_request'
+        run: |
+          git fetch --depth=1 origin "$GITHUB_BASE_REF"
+          edited=$(git diff --name-only --diff-filter=M FETCH_HEAD HEAD -- test/store-compose/)
+          if [ -n "$edited" ]; then
+            echo "::error file=$edited::The store compose file changed without a STORE_SETUP bump. Raise STORE_SETUP in src/provisioner/coolify/provisioner.ts, then run npx vitest run test/storesetup.test.ts -u and delete the old setup's file."
+            exit 1
+          fi
       - name: pg_dump 18 (the database backup tests dump the postgres:18 service)
         run: |
           sudo apt-get install -y postgresql-common

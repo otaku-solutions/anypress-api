@@ -1,10 +1,23 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { parse, stringify } from 'yaml';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { loadConfig } from '../src/config.ts';
-import { AGENT_COMMAND, AGENT_GZ, AGENT_SCRIPT, CRON_LIMIT, ENV_VALUE_LIMIT, NGINX_IMAGE, renderCompose, WP_LOCK } from '../src/provisioner/coolify/compose.ts';
+import { AGENT_COMMAND, AGENT_FILE, AGENT_GZ, AGENT_SCRIPT, CRON_LIMIT, ENV_VALUE_LIMIT, NGINX_IMAGE, renderCompose, WP_LOCK } from '../src/provisioner/coolify/compose.ts';
 import { CRON_TASK, CoolifyProvisioner, formatMeta, moveReport, parseMeta, STORE_SETUP } from '../src/provisioner/coolify/provisioner.ts';
 import { S3 } from '../src/provisioner/s3.ts';
+
+const hasPhp = (() => {
+  try {
+    execFileSync('php', ['-v'], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+})();
 
 const COOLIFY = 'https://coolify.test';
 const S3_ENDPOINT = 'https://s3.test';
@@ -44,6 +57,8 @@ class FakeCloud {
     message: `WAAS_RESULT ${JSON.stringify(op === 'snapshot' ? { sizeBytes: 42 } : op === 'home' ? { home: 'https://shop.example.com' } : {})}`,
   });
   agentOps: { op: string; args: Record<string, unknown>; service: string }[] = [];
+  /** Every task command run, in order. */
+  commands: string[] = [];
   /** Each plugin-choices manifest as it was when the agent's plugins step ran. */
   manifests: unknown[] = [];
   staged = new Map<string, string>();
@@ -167,6 +182,7 @@ class FakeCloud {
       if ((m = /^\/scheduled-tasks\/([^/]+)\/execute$/.exec(rest)) && method === 'POST') {
         const task = this.tasks.get(m[1]!)!;
         if (service.restarting) this.execsDuringRestart++;
+        this.commands.push(task.command);
         if (task.command.startsWith('base64 -d ')) {
           // swapAgent's step: the staged PHP, which downloads the agent script from the bucket.
           const id = /waas-args-([0-9a-f]+)/.exec(task.command)![1]!;
@@ -503,7 +519,11 @@ describe('CoolifyProvisioner', () => {
     await p.createStore(storeInput);
     const store = [...cloud.services.values()].find((s) => s.name === `store-${STORE_ID}`)!;
     store.description = `WaaS store, version ${VERSION_ID}, setup ${STORE_SETUP - 1}, size small`;
-    store.compose = store.compose.replace(/WAAS_AGENT_GZ: \S+/, 'WAAS_AGENT_GZ: H4sIOLDAGENT');
+    // An older agent script and an older start command: both go in without a restart.
+    const old = parse(store.compose);
+    old.services.agent.environment.WAAS_AGENT_GZ = 'H4sIOLDAGENT';
+    old.services.agent.command = ['php', '-r', "file_put_contents('/tmp/waas-agent.php', gzdecode(base64_decode(getenv('WAAS_AGENT_GZ')))); sleep(60);"];
+    store.compose = stringify(old, { lineWidth: 0 });
     const starts = store.started;
     cloud.agentOps = [];
 
@@ -515,10 +535,13 @@ describe('CoolifyProvisioner', () => {
     expect(gunzipSync(object).toString()).toBe(AGENT_SCRIPT);
     const script = String(cloud.agentOps[0]!.args.script);
     expect(script).toContain(key.slice('agents/'.length, -'.gz'.length));
-    expect(script).toContain("rename('/tmp/waas-agent.new', '/tmp/waas-agent.php')");
+    // It writes the script under its own name, which operations run, and as /tmp/waas-agent.php.
+    expect(script).toContain(`foreach (['${AGENT_FILE}', '/tmp/waas-agent.php'] as $f)`);
+    expect(script).toContain('@rename("$f.new", $f)');
     expect(cloud.longestCommand).toBeLessThanOrEqual(255);
     // The compose file is saved for the next restart, and the description last.
     expect(parse(store.compose).services.agent.environment.WAAS_AGENT_GZ).toBe(AGENT_GZ);
+    expect(parse(store.compose).services.agent.command[2]).toBe(AGENT_COMMAND);
     expect(store.description).toBe(`WaaS store, version ${VERSION_ID}, setup ${STORE_SETUP}, size small`);
     expect(await p.ensureStoreSetup({ storeId: STORE_ID, size: 'small' })).toBe('unchanged');
   });
@@ -636,6 +659,40 @@ describe('CoolifyProvisioner', () => {
     cloud.agentOps = [];
     expect(await p.exec(store.uuid, 'usage', {})).toEqual({ ok: true });
     expect(cloud.agentOps.map((o) => o.op)).toEqual(['usage', 'swap-agent', 'usage']);
+  });
+
+  it('runs operations on the agent script it swapped in, after a restart outside Coolify wrote the old one back', async () => {
+    await p.createStore(storeInput);
+    const store = [...cloud.services.values()].find((s) => s.name === `store-${STORE_ID}`)!;
+    // The container restarted from its old variables: it has its old /tmp/waas-agent.php, and no AGENT_FILE yet.
+    let swapped = false;
+    cloud.agent = (op) => {
+      if (op === 'swap-agent') swapped = true;
+      if (!swapped) return { status: 'failed', message: `Could not open input file: ${AGENT_FILE}` };
+      return { status: 'success', message: 'WAAS_RESULT {"bytes":1017}' };
+    };
+    cloud.agentOps = [];
+    cloud.commands = [];
+    expect(await p.exec(store.uuid, 'usage', {})).toEqual({ bytes: 1017 });
+    expect(cloud.agentOps.map((o) => o.op)).toEqual(['usage', 'swap-agent', 'usage']);
+    // Operations run the script named by its hash; staging runs whichever script the container has.
+    expect(AGENT_FILE).toMatch(/^\/tmp\/waas-agent-[0-9a-f]{12}\.php$/);
+    expect(cloud.commands[0]).toMatch(new RegExp(`^php ${AGENT_FILE} usage `));
+    expect(cloud.commands.filter((c) => c.includes(' stage ')).every((c) => c.startsWith('php /tmp/waas-agent.php stage '))).toBe(true);
+    expect(cloud.commands.at(-1)).toMatch(new RegExp(`^php ${AGENT_FILE} usage `));
+  });
+
+  it.skipIf(!hasPhp)('starts the agent container with its script under the name operations run', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'waas-start-'));
+    try {
+      // The start command's first steps, writing into a scratch folder instead of /tmp.
+      const start = AGENT_COMMAND.slice(0, AGENT_COMMAND.indexOf('sleep(')).replaceAll('/tmp/', `${dir}/`);
+      execFileSync('php', ['-r', start], { env: { ...process.env, WAAS_AGENT_GZ: AGENT_GZ } });
+      expect(readFileSync(join(dir, 'waas-agent.php'), 'utf8')).toBe(AGENT_SCRIPT);
+      expect(readFileSync(join(dir, AGENT_FILE.slice('/tmp/'.length)), 'utf8')).toBe(AGENT_SCRIPT);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('gives a store its site key, when created and when an older store is brought to the current setup', async () => {

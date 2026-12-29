@@ -16,6 +16,15 @@ const hasPhp = (() => {
     return false;
   }
 })();
+// The storage check on a store with History runs its queries on a real Dolt database when the dolt binary is here.
+const hasDolt = (() => {
+  try {
+    execFileSync('dolt', ['version'], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+})();
 
 describe.skipIf(!hasPhp)('store agent: suspension page', () => {
   let root: string;
@@ -451,9 +460,9 @@ describe.skipIf(!hasPhp)('store agent: plan mu-plugin', () => {
   const month = () => new Date().toISOString().slice(0, 7);
   /**
    * Loads the mu-plugin with a stand-in WordPress holding `options`, runs `script`, and returns the options after it
-   * and what the script printed. The database is 1000 bytes.
+   * and what the script printed. The database is 1000 bytes, unless `db` is PHP that sets $wpdb to another stand-in.
    */
-  const plan = (env: Record<string, string>, options: Record<string, unknown>, script: string) =>
+  const plan = (env: Record<string, string>, options: Record<string, unknown>, script: string, db = '') =>
     JSON.parse(
       execFileSync(
         'php',
@@ -477,6 +486,7 @@ describe.skipIf(!hasPhp)('store agent: plan mu-plugin', () => {
           function esc_html($s) { return htmlspecialchars($s); }
           class StandInDb { function prepare($sql, ...$args) { return $sql; } function get_var($sql) { return '1000'; } }
           $wpdb = new StandInDb();
+          ${db}
           define('WP_CONTENT_DIR', ${JSON.stringify(content())});
           define('DB_NAME', 'wordpress');
           include WP_CONTENT_DIR . '/mu-plugins/waas-plan.php';
@@ -769,6 +779,121 @@ esac
     } finally {
       rmSync(bin, { recursive: true, force: true });
     }
+  });
+
+  describe.skipIf(!hasDolt)('on Dolt (a store with History)', () => {
+    let repo: string;
+    // Three options, one 1000 bytes long, in a longtext column: Dolt's information_schema calls this table 12 GB.
+    // The rows hold 1017 bytes (ids 1-3, names a-c, the values, three autoload "yes"); a view adds nothing.
+    const ROW_BYTES = 1017;
+    const dolt = (query: string) => execFileSync('dolt', ['sql', '-q', query], { cwd: repo, encoding: 'utf8' });
+    beforeEach(() => {
+      repo = join(mkdtempSync(join(tmpdir(), 'waas-dolt-')), 'wordpress');
+      mkdirSync(repo);
+      execFileSync('dolt', ['init', '--name', 'test', '--email', 'test@anypress.example'], { cwd: repo, stdio: 'ignore' });
+      dolt(
+        "CREATE TABLE wp_options (option_id bigint unsigned AUTO_INCREMENT PRIMARY KEY, option_name varchar(191) NOT NULL UNIQUE, option_value longtext NOT NULL, autoload varchar(20) NOT NULL DEFAULT 'yes'); " +
+          "INSERT INTO wp_options (option_name, option_value) VALUES ('a', REPEAT('x', 1000)), ('b', 'y'), ('c', 'z'); " +
+          'CREATE VIEW wp_names AS SELECT option_name FROM wp_options;',
+      );
+      // The agent runs WP-CLI as the web server's user, as on a store.
+      execFileSync('chmod', ['-R', 'a+rwX', join(repo, '..')]);
+    });
+    afterEach(() => rmSync(join(repo, '..'), { recursive: true, force: true }));
+
+    /** A $wpdb that sends its queries to the Dolt database; with failSize, the size query fails. */
+    const doltDb = (failSize = false) => `
+      define('ARRAY_A', 'ARRAY_A');
+      class DoltDb {
+        public $last_error = '';
+        function prepare($sql, ...$args) { return vsprintf(str_replace('%s', "'%s'", $sql), $args); }
+        function get_results($sql, $output) { return $this->rows($sql); }
+        function get_var($sql) {
+          if (${failSize ? 'true' : 'false'}) { $this->last_error = 'table not found: wp_gone'; return null; }
+          $rows = $this->rows($sql);
+          return $rows ? reset($rows[0]) : null;
+        }
+        function rows($sql) {
+          $out = shell_exec('cd ' . escapeshellarg(${JSON.stringify(repo)}) . ' && dolt sql -r json -q ' . escapeshellarg($sql) . ' 2>/dev/null');
+          $json = json_decode((string) $out, true);
+          $this->last_error = is_array($json) ? '' : 'query failed';
+          return $json['rows'] ?? [];
+        }
+      }
+      $wpdb = new DoltDb();`;
+    const filesBytes = () =>
+      readdirSync(content(), { recursive: true, withFileTypes: true })
+        .filter((f) => f.isFile())
+        .reduce((sum, f) => sum + statSync(join(f.parentPath, f.name)).size, 0);
+    /** Runs the agent's usage operation with a stand-in WP-CLI whose db query runs on the Dolt database. */
+    const agentUsage = (failSize = false, tmp = tmpdir()) => {
+      const bin = mkdtempSync(join(tmpdir(), 'waas-bin-'));
+      chmodSync(bin, 0o755);
+      // The agent calls wp --path=... --skip-plugins --skip-themes <command>. WP-CLI prints rows tab-separated, and
+      // reads the query from standard input when none is given.
+      writeFileSync(
+        join(bin, 'wp'),
+        `#!/bin/sh
+case "$4 $5" in
+  "db query") ${failSize ? 'if [ "$6" = --skip-column-names ]; then cat >/dev/null; echo "ERROR 1105: out of memory" >&2; exit 1; fi;' : ''} cd ${JSON.stringify(repo)} && if [ "$6" = --skip-column-names ]; then dolt sql -r csv; else dolt sql -r csv -q "$6"; fi | tail -n +2 | tr ',' '\\t' ;;
+  "option update") [ "$6" = waas_plan_usage ] && printf '%s' "$7" > "$WAAS_ROOT/usage.json" ;;
+esac
+`,
+      );
+      chmodSync(join(bin, 'wp'), 0o755);
+      try {
+        const out = execFileSync('php', [AGENT, 'usage', Buffer.from('{}').toString('base64')], {
+          env: { ...process.env, WAAS_ROOT: root, PATH: `${bin}:${process.env.PATH}`, WAAS_DATABASE: 'dolt', TMPDIR: tmp },
+          encoding: 'utf8',
+        });
+        return JSON.parse(/^WAAS_RESULT (.*)$/m.exec(out)![1]!).storageBytes as number;
+      } finally {
+        rmSync(bin, { recursive: true, force: true });
+      }
+    };
+
+    it("measures the rows Dolt holds, not information_schema's sizes", () => {
+      const reported = Number(/(\d{6,})/.exec(dolt('SELECT SUM(data_length) FROM information_schema.tables WHERE table_schema = DATABASE()'))![1]);
+      expect(reported).toBeGreaterThan(10 * GB);
+      const { options } = plan({ ...quotas, WAAS_DATABASE: 'dolt' }, {}, `do_action('waas_plan_measure');`, doltDb());
+      expect(options.waas_plan_usage.bytes).toBe(filesBytes() + ROW_BYTES);
+    });
+
+    it('keeps the last measurement when reading the database fails', () => {
+      const last = { bytes: 5 * GB, at: 1 };
+      const { options } = plan({ ...quotas, WAAS_DATABASE: 'dolt' }, { waas_plan_usage: last }, `do_action('waas_plan_measure');`, doltDb(true));
+      expect(options.waas_plan_usage).toEqual(last);
+    });
+
+    it('reports the same through the agent', () => {
+      expect(agentUsage()).toBe(filesBytes() + ROW_BYTES);
+    });
+
+    it('leaves no query file behind when reading the size fails', () => {
+      const tmp = mkdtempSync(join(tmpdir(), 'waas-tmp-'));
+      chmodSync(tmp, 0o777);
+      try {
+        let out = '';
+        try {
+          agentUsage(true, tmp);
+        } catch (err) {
+          out = String((err as { stdout?: string }).stdout);
+        }
+        expect(out).toMatch(/WAAS_ERROR/);
+        expect(readdirSync(tmp).filter((f) => f.startsWith('waas-size'))).toEqual([]);
+      } finally {
+        rmSync(tmp, { recursive: true, force: true });
+      }
+    });
+
+    it('measures a database whose size query is longer than a command line may be', () => {
+      // 30 empty tables of 60 long-named columns: a size query of about 160 KB, past Linux's 128 KB for one argument.
+      const columns = Array.from({ length: 60 }, (_, i) => `c_${String(i).padStart(2, '0')}_${'x'.repeat(58)} varchar(10)`).join(', ');
+      const sql = Array.from({ length: 30 }, (_, t) => `CREATE TABLE wp_wide_${t} (id int PRIMARY KEY, ${columns});`).join('\n');
+      execFileSync('dolt', ['sql'], { cwd: repo, input: sql });
+      execFileSync('chmod', ['-R', 'a+rwX', repo]);
+      expect(agentUsage()).toBe(filesBytes() + ROW_BYTES);
+    });
   });
 });
 

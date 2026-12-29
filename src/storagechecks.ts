@@ -99,49 +99,59 @@ export async function runStorageCheck(pool: Pool, provisioner: Provisioner, aler
   const worker = async () => {
     while (next < stores.length) {
       const store = stores[next++]!;
-      let reading: StorageReading | undefined;
-      let error: string | null = null;
-      try {
-        reading = await provisioner.measureStorage({ storeId: store.id, history: store.history });
-        outcome.measured++;
-      } catch (err) {
-        error = (err instanceof Error ? err.message : String(err)).slice(0, 2000);
-      }
+      const { reading, error } = await measure(provisioner, store);
+      if (reading) outcome.measured++;
       const flags = reading ? storageFlags(store, reading) : ['measure_failed' as const];
-      await pool.query(
-        `INSERT INTO store_storage (tenant_id, bytes, dolt_bytes, self_measured_at, self_measure_error, error, flags, checked_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, now())
-         ON CONFLICT (tenant_id) DO UPDATE SET
-           bytes = COALESCE(EXCLUDED.bytes, store_storage.bytes), dolt_bytes = COALESCE(EXCLUDED.dolt_bytes, store_storage.dolt_bytes),
-           self_measured_at = COALESCE(EXCLUDED.self_measured_at, store_storage.self_measured_at),
-           self_measure_error = EXCLUDED.self_measure_error, error = EXCLUDED.error, flags = EXCLUDED.flags, checked_at = now()`,
-        [store.id, reading?.bytes ?? null, reading?.doltBytes ?? null, reading?.selfMeasuredAt ?? null, reading?.selfMeasureError ?? null, error, flags],
-      );
+      await saveReading(pool, store.id, reading, error, flags);
       if (!flags.length) continue;
       outcome.flagged.push({ tenantId: store.id, name: store.name, flags });
       const added = flags.filter((f) => !(store.last_flags ?? []).includes(f));
-      if (added.length) await alert(pool, alerts, store, flags, reading, error, log);
+      if (added.length) await alert(pool, alerts, store, flags, alertDetails(reading, error), log);
     }
   };
   await Promise.all(Array.from({ length: Math.min(AT_ONCE, stores.length) }, worker));
   return outcome;
 }
 
-async function alert(pool: Pool, alerts: StorageCheckAlerts, store: Store, flags: StorageFlag[], reading: StorageReading | undefined, error: string | null, log: Pick<Console, 'error'>) {
+async function measure(provisioner: Provisioner, store: Store): Promise<{ reading?: StorageReading; error: string | null }> {
+  try {
+    return { reading: await provisioner.measureStorage({ storeId: store.id, history: store.history }), error: null };
+  } catch (err) {
+    return { error: (err instanceof Error ? err.message : String(err)).slice(0, 2000) };
+  }
+}
+
+/** A failed measurement keeps the last reading. */
+async function saveReading(pool: Pool, tenantId: string, reading: StorageReading | undefined, error: string | null, flags: StorageFlag[]) {
+  await pool.query(
+    `INSERT INTO store_storage (tenant_id, bytes, dolt_bytes, self_measured_at, self_measure_error, error, flags, checked_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, now())
+     ON CONFLICT (tenant_id) DO UPDATE SET
+       bytes = COALESCE(EXCLUDED.bytes, store_storage.bytes), dolt_bytes = COALESCE(EXCLUDED.dolt_bytes, store_storage.dolt_bytes),
+       self_measured_at = COALESCE(EXCLUDED.self_measured_at, store_storage.self_measured_at),
+       self_measure_error = EXCLUDED.self_measure_error, error = EXCLUDED.error, flags = EXCLUDED.flags, checked_at = now()`,
+    [tenantId, reading?.bytes ?? null, reading?.doltBytes ?? null, reading?.selfMeasuredAt ?? null, reading?.selfMeasureError ?? null, error, flags],
+  );
+}
+
+function alertDetails(reading: StorageReading | undefined, error: string | null): string[] {
+  const details: string[] = [];
+  if (reading) details.push(`Storage: ${(reading.bytes / GB).toFixed(2)} GB`);
+  if (reading?.doltBytes != null) details.push(`History's database on disk: ${(reading.doltBytes / GB).toFixed(2)} GB`);
+  if (reading?.selfMeasureError) details.push(`The store's own check said: ${reading.selfMeasureError}`);
+  if (error) details.push(`The measurement said: ${error}`);
+  return details;
+}
+
+async function alert(pool: Pool, alerts: StorageCheckAlerts, store: Store, flags: StorageFlag[], details: string[], log: Pick<Console, 'error'>) {
   const reasons = flags.map((f) => FLAG_TEXT[f]);
   await recordNotification(pool, { productId: null, type: 'store_storage.flagged', title: `${store.name}: ${reasons.join('; ')}`, tenantId: store.id }).catch(() => undefined);
-  const details = [
-    ...(reading ? [`Storage: ${(reading.bytes / GB).toFixed(2)} GB`] : []),
-    ...(reading?.doltBytes != null ? [`History's database on disk: ${(reading.doltBytes / GB).toFixed(2)} GB`] : []),
-    ...(reading?.selfMeasureError ? [`The store's own check said: ${reading.selfMeasureError}`] : []),
-    ...(error ? [`The measurement said: ${error}`] : []),
-  ];
-  for (const address of alerts.mail ? (alerts.to ?? []) : []) {
-    try {
-      await sendStorageFlags(alerts.mail!, address, { store: store.name, reasons, details });
-    } catch (err) {
-      log.error(`storage check: alert for ${store.id} to ${address} not sent: ${(err as Error).message}`);
-    }
+  const mail = alerts.mail;
+  if (!mail) return;
+  for (const address of alerts.to ?? []) {
+    await sendStorageFlags(mail, address, { store: store.name, reasons, details }).catch((err: Error) =>
+      log.error(`storage check: alert for ${store.id} to ${address} not sent: ${err.message}`),
+    );
   }
 }
 

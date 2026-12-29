@@ -1,10 +1,10 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { DEFAULT_SIZE, isSize, type Size } from '../../plans.ts';
 import { ImportPartsError, storeFromAddress, type Brand, type CreateStoreInput, type Provisioner, type RestoreTestResult, type MoveReport, type SiteCheck, type StoreMailFrom } from '../provisioner.ts';
 import { S3, type S3Config } from '../s3.ts';
 import type { StoreMailKeys } from '../../tosend.ts';
 import { CoolifyClient, CoolifyError, type CoolifyEnv, type CoolifyService, type CoolifyTask } from './client.ts';
-import { AGENT_GZ, AGENT_SCRIPT, encodeConstants, renderCompose } from './compose.ts';
+import { AGENT_FILE, AGENT_GZ, AGENT_SHA, encodeConstants, renderCompose } from './compose.ts';
 import { readZipEntry } from '../../zipentry.ts';
 import { step, type StepKey } from '../../progress.ts';
 import { parse as parseYaml } from 'yaml';
@@ -119,7 +119,10 @@ const STORES_ENV = 'stores';
 const VERSIONS_ENV = 'versions';
 /** On-demand tasks are created disabled; Coolify still wants a valid schedule (it rejects Feb 31st). */
 const NEVER = '0 0 1 1 *';
-const AGENT = 'php /tmp/waas-agent.php';
+/** Runs this API's agent script (AGENT_FILE); a container without it runs an older one, and exec swaps it in. */
+const AGENT = `php ${AGENT_FILE}`;
+/** Stages a long argument. Every agent script has `stage`, so it runs whichever one the container started with. */
+const STAGE = 'php /tmp/waas-agent.php stage';
 /** Coolify stores a scheduled task's command in a varchar(255). */
 const MAX_COMMAND = 255;
 /** The progress step each long agent command is (src/progress.ts); quick ones aren't shown. */
@@ -135,6 +138,12 @@ const OP_STEPS: Partial<Record<string, StepKey>> = {
 const STAGE_CHUNK = 200;
 /** What a task's output says when Coolify ran it in the database or WordPress container: the agent never started. */
 const WRONG_CONTAINER = /php: not found|Could not open input file: \/tmp\/waas-agent\.php/;
+/**
+ * What an operation's error says when the agent container doesn't run this API's agent script: it has no AGENT_FILE
+ * (it started from an older compose file, or was restarted outside Coolify before the script was swapped in), or an
+ * agent older than this API got the command. exec then swaps the current script in and runs the operation again.
+ */
+const STALE_AGENT = new RegExp(`unknown operation|Could not open input file: ${AGENT_FILE.replace(/[.]/g, '\\.')}`);
 /** Tries per agent command when it keeps landing in the wrong container. */
 const WRONG_CONTAINER_ATTEMPTS = 4;
 
@@ -250,7 +259,8 @@ function wantsCache(phpConstants: Record<string, { value: string }> | null | und
  * 26: the agent container gets an init process (no more zombie processes), 384 MB, and one WordPress at a time:
  *    cron commands and agent operations share WP_LOCK.
  * 27: the plan mu-plugin and the agent's usage operation measure a database on Dolt (a store with History) by the
- *    bytes its rows hold, not information_schema's sizes, which Dolt overstates by terabytes.
+ *    bytes its rows hold, not information_schema's sizes, which Dolt overstates by terabytes. Operations run the agent
+ *    script by its hash (AGENT_FILE), which a container restarted outside Coolify keeps.
  */
 export const STORE_SETUP = 27;
 
@@ -303,11 +313,19 @@ const keys = {
   agent: (sha: string) => `agents/${sha}.gz`,
 };
 
-/** The agent script's hash: what swapAgent checks the downloaded script against. */
-const AGENT_SHA = createHash('sha256').update(AGENT_SCRIPT).digest('hex');
-
-/** A compose file without the agent's code: two that match differ in nothing but the agent script. */
-const withoutAgent = (compose: string) => compose.replace(/WAAS_AGENT_GZ: \S+/, 'WAAS_AGENT_GZ: -').trim();
+/**
+ * A compose file without the agent's script and start command: two that match differ in nothing swapAgent can't put
+ * into the running container.
+ */
+const withoutAgent = (compose: string) => {
+  const parsed = parseYaml(compose) as { services?: { agent?: { environment?: Record<string, unknown>; command?: unknown } } };
+  const agent = parsed?.services?.agent;
+  if (agent) {
+    delete agent.command;
+    if (agent.environment) delete agent.environment.WAAS_AGENT_GZ;
+  }
+  return JSON.stringify(parsed);
+};
 
 /** A PHP single-quoted string. */
 const phpString = (value: string) => `'${value.replace(/[\\']/g, '\\$&')}'`;
@@ -582,8 +600,8 @@ export class CoolifyProvisioner implements Provisioner {
     try {
       return await this.execOnce(uuid, op, args);
     } catch (err) {
-      // An agent older than this API (its container restarted outside Coolify after a swapAgent): swap again, once.
-      if (!(err instanceof Error && /unknown operation/.test(err.message)) || !(await this.swapAgent(uuid))) throw err;
+      // The container doesn't run this API's agent script (STALE_AGENT): swap it in, once.
+      if (!(err instanceof Error && STALE_AGENT.test(err.message)) || !(await this.swapAgent(uuid))) throw err;
       return this.execOnce(uuid, op, args);
     }
   }
@@ -594,7 +612,7 @@ export class CoolifyProvisioner implements Provisioner {
     if (direct.length <= MAX_COMMAND) return this.runTask(uuid, op, direct);
     const id = randomBytes(6).toString('hex');
     for (let i = 0; i < payload.length; i += STAGE_CHUNK) {
-      await this.runTask(uuid, 'stage', `${AGENT} stage ${id} ${payload.slice(i, i + STAGE_CHUNK)}`);
+      await this.runTask(uuid, 'stage', `${STAGE} ${id} ${payload.slice(i, i + STAGE_CHUNK)}`);
     }
     return this.runTask(uuid, op, `${AGENT} ${op} @${id}`);
   }
@@ -961,10 +979,10 @@ export class CoolifyProvisioner implements Provisioner {
   /**
    * Puts the current agent script into the store's running agent container, without a restart. The script goes
    * through the bucket (far too long for task commands); a small PHP step, staged like long arguments, downloads
-   * it, checks its hash and only then replaces /tmp/waas-agent.php. Any agent can run it: it uses only `stage`.
-   * The container still holds the old script in its variables until Coolify next restarts it, which then starts it
-   * from the saved compose file; a restart outside Coolify (the server rebooting) brings the old script back, and
-   * exec swaps the new one in again when an operation is unknown to it. False when it didn't work.
+   * it, checks its hash and only then writes it as AGENT_FILE and /tmp/waas-agent.php. Any agent can run it: it uses
+   * only `stage`. The container still holds the old script in its variables until Coolify next restarts it from the
+   * saved compose file. A restart outside Coolify (the server rebooting) writes that old script back to
+   * /tmp/waas-agent.php, but operations run AGENT_FILE, which the container keeps. False when it didn't work.
    */
   private async swapAgent(uuid: string): Promise<boolean> {
     try {
@@ -973,12 +991,12 @@ export class CoolifyProvisioner implements Provisioner {
       const step = [
         `$s = @gzdecode((string) @file_get_contents(${phpString(await this.s3.presign('GET', key, 900))}));`,
         `if ($s === false || hash('sha256', $s) !== ${phpString(AGENT_SHA)}) { echo "WAAS_ERROR the agent script did not download\n"; exit(1); }`,
-        "if (@file_put_contents('/tmp/waas-agent.new', $s) === false || !@rename('/tmp/waas-agent.new', '/tmp/waas-agent.php')) { echo \"WAAS_ERROR cannot write the agent script\n\"; exit(1); }",
+        `foreach ([${phpString(AGENT_FILE)}, '/tmp/waas-agent.php'] as $f) if (@file_put_contents("$f.new", $s) === false || !@rename("$f.new", $f)) { echo "WAAS_ERROR cannot write the agent script\n"; exit(1); }`,
         "echo 'WAAS_RESULT {\"swapped\":true}', \"\n\";",
       ].join('\n');
       const payload = b64(`<?php\n${step}\n`);
       const id = randomBytes(6).toString('hex');
-      for (let i = 0; i < payload.length; i += STAGE_CHUNK) await this.runTask(uuid, 'stage', `${AGENT} stage ${id} ${payload.slice(i, i + STAGE_CHUNK)}`);
+      for (let i = 0; i < payload.length; i += STAGE_CHUNK) await this.runTask(uuid, 'stage', `${STAGE} ${id} ${payload.slice(i, i + STAGE_CHUNK)}`);
       await this.runTask(uuid, 'swap-agent', `base64 -d /tmp/waas-args-${id} > /tmp/waas-swap.php && php /tmp/waas-swap.php; rm -f /tmp/waas-args-${id} /tmp/waas-swap.php`);
       return true;
     } catch {

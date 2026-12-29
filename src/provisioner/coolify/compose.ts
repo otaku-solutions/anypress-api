@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { stringify } from 'yaml';
 import { DEFAULT_SIZE, SIZES, type Size } from '../../plans.ts';
@@ -11,6 +12,16 @@ export const AGENT_SCRIPT = readFileSync(new URL('./agent.php', import.meta.url)
  * environment variable over 128 KiB ("argument list too long"); the script alone passed that in base64 on 2026-10-30.
  */
 export const AGENT_GZ = gzipSync(AGENT_SCRIPT, { level: 9 }).toString('base64');
+
+/** The agent script's hash: what swapAgent checks the downloaded script against. */
+export const AGENT_SHA = createHash('sha256').update(AGENT_SCRIPT).digest('hex');
+
+/**
+ * Where a store's agent container keeps this agent script, named by its hash, beside /tmp/waas-agent.php. Operations
+ * run this file, so a container restarted outside Coolify (the server rebooting), which writes its older script back
+ * to /tmp/waas-agent.php, still runs the one this API swapped in: the container keeps its files across a restart.
+ */
+export const AGENT_FILE = `/tmp/waas-agent-${AGENT_SHA.slice(0, 12)}.php`;
 
 /** Linux's limit on one environment variable (MAX_ARG_STRLEN), with room for its name. */
 export const ENV_VALUE_LIMIT = 128 * 1024 - 64;
@@ -298,6 +309,8 @@ const cronRun = (wp: string) =>
 
 export const AGENT_COMMAND = [
   "file_put_contents('/tmp/waas-agent.php', gzdecode(base64_decode(getenv('WAAS_AGENT_GZ'))));",
+  // The same script under its own name (AGENT_FILE), which operations run.
+  "copy('/tmp/waas-agent.php', '/tmp/waas-agent-' . substr(hash_file('sha256', '/tmp/waas-agent.php'), 0, 12) . '.php');",
   'sleep(random_int(60, 300));',
   'while (true) {',
   `if (is_file('${CRON_FILE}') && !is_file('${SUSPENDED_FILE}')) {`,

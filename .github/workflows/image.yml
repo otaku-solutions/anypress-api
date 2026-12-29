@@ -28,6 +28,10 @@ on:
         description: The path the check asks for
         type: string
         default: /
+      prepare:
+        description: A command run in the checkout before the build, for files the image needs that are not in its context
+        type: string
+        default: ''
 
 jobs:
   image:
@@ -43,6 +47,11 @@ jobs:
         with:
           # Full history, so the release push can tell that it moves the branch forward (see Release).
           fetch-depth: 0
+      - name: Prepare
+        if: inputs.prepare != ''
+        env:
+          PREPARE: ${{ inputs.prepare }}
+        run: bash -c "$PREPARE"
       - uses: docker/setup-buildx-action@v3
       - name: Build
         uses: docker/build-push-action@v6

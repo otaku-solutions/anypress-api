@@ -67,7 +67,12 @@ jobs:
       - name: Check abilities through Playground's MCP server
         run: |
           cp -r upstream/dist/packages/playground/wasm-wordpress-net /tmp/site
-          mkdir /tmp/site/bp && cp templates/anypress-store/playground/website.json /tmp/site/bp/
+          # The blueprint loads its files from demo.anypress.site/files/, which this check serves from the checkout.
+          mkdir -p /tmp/site/bp /tmp/site/files/anypress-api/templates
+          cp -r templates/anypress-store /tmp/site/files/anypress-api/templates/
+          sed 's#https://demo.anypress.site/files/#http://localhost:8099/files/#g' \
+            templates/anypress-store/playground/website.json > /tmp/site/bp/website.json
+          if grep -q 'demo.anypress.site/files/' /tmp/site/bp/website.json; then exit 1; fi
           (cd /tmp/site && python3 -m http.server 8099 --bind 127.0.0.1 > /tmp/serve.log 2>&1 &)
           mkdir /tmp/check && cp playground/mcp-check.mjs /tmp/check/
           cd /tmp/check

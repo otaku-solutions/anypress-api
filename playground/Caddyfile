@@ -8,7 +8,10 @@
 	encode zstd gzip
 
 	# Hashed build files never change; the pages that load them do.
-	@hashed path /assets/* *.wasm *.zip
+	@hashed {
+		path /assets/* *.wasm *.zip
+		not path /files/*
+	}
 	header @hashed Cache-Control "public, max-age=31536000, immutable"
 	@pages path / /index.html /remote.html /sw.js
 	header @pages Cache-Control "no-cache"
@@ -20,6 +23,12 @@
 	# The client only starts this copy's remote.html when it is loaded from the same address.
 	@client path /client/*
 	header @client Access-Control-Allow-Origin "*"
+
+	# The files the demos load (playground/files.sh): any page, and Playground on any address, may read them. They
+	# change with each release of this image, so browsers keep them only briefly.
+	@files path /files/*
+	header @files Access-Control-Allow-Origin "*"
+	header @files Cache-Control "public, max-age=300"
 
 	file_server
 }

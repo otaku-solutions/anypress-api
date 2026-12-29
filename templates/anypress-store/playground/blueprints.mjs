@@ -10,8 +10,11 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const TEMPLATE = resolve(HERE, '..');
-/** The template's own files, from this repository's main branch (raw.githubusercontent.com lets any site read them). */
-const RAW = 'https://raw.githubusercontent.com/otaku-solutions/anypress-api/main/templates/anypress-store';
+/**
+ * The template's own files, as of this repository's main branch, from demo.anypress.site (playground/files.sh), which
+ * lets any site read them. Never raw.githubusercontent.com: it refuses requests at times, and the demo then doesn't start.
+ */
+const FILES = 'https://demo.anypress.site/files/anypress-api/templates/anypress-store';
 /**
  * Release zips through the AnyPress API: GitHub's release downloads don't let a page read them, so Playground in a
  * browser can't, and AnyPress Client's releases are not GitHub downloads at all (it gets its latest stable release).
@@ -110,7 +113,7 @@ export function blueprint(type, variant = null) {
   // LeadConnector only matters on HighLevel sites.
   const org = [...PLUGINS, ...OFF_PLUGINS.filter(([slug]) => slug === 'mcp-adapter' || (slug === 'leadconnector' && type === 'highlevel'))];
   const install = (url, caption) => ({ step: 'installPlugin', pluginData: { resource: 'url', url, caption }, options: { activate: false } });
-  const file = (path, name) => ({ step: 'writeFile', path, data: { resource: 'url', url: `${RAW}/${name}`, caption: 'Setting up the site' } });
+  const file = (path, name) => ({ step: 'writeFile', path, data: { resource: 'url', url: `${FILES}/${name}`, caption: 'Setting up the site' } });
   const slugs = [...PLUGINS.map(([slug]) => slug), ...VENDORED.map(([slug]) => slug), 'anypress-blocks'];
 
   return {
@@ -132,7 +135,7 @@ export function blueprint(type, variant = null) {
         options: { activate: true, targetFolderName: 'anypress' },
       },
       ...org.map(([slug, version]) => install(`https://downloads.wordpress.org/plugin/${slug}.${version}.zip`, `Installing ${slug}`)),
-      ...VENDORED.map(([slug, version]) => install(`${RAW}/plugins/${slug}-${version}.zip`, `Installing ${slug}`)),
+      ...VENDORED.map(([slug, version]) => install(`${FILES}/plugins/${slug}-${version}.zip`, `Installing ${slug}`)),
       install(`${ZIPS}/anypress-blocks-v${BLOCKS_VERSION}.zip`, 'Installing AnyPress Blocks'),
       install(CLIENT_ZIP, 'Installing AnyPress Client'),
       { step: 'mkdir', path: '/wordpress/wp-content/plugins/anypress-client-data' },
@@ -204,7 +207,7 @@ export function plainBlueprint(type, variant = null) {
       { step: 'login' },
       ...withAdapter.map((slug) =>
         vendored.has(slug)
-          ? install(`${RAW}/plugins/${slug}-${vendored.get(slug)}.zip`, slug)
+          ? install(`${FILES}/plugins/${slug}-${vendored.get(slug)}.zip`, slug)
           : install(`https://downloads.wordpress.org/plugin/${slug}.${org.get(slug)}.zip`, slug),
       ),
       {

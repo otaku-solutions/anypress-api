@@ -40,8 +40,18 @@ jobs:
         with:
           # Playground's CLI needs Node 24.18 or newer.
           node-version: 24
+      # The blueprint loads the template's files from demo.anypress.site, which holds main's. Serve this checkout's
+      # files on this machine instead, so the run tests the pull request's own files and never waits on that site.
+      - name: Serve this checkout's template files
+        run: |
+          mkdir -p "$RUNNER_TEMP/files/anypress-api/templates"
+          cp -R templates/anypress-store "$RUNNER_TEMP/files/anypress-api/templates/"
+          (cd "$RUNNER_TEMP/files" && python3 -m http.server 8099 --bind 127.0.0.1 > "$RUNNER_TEMP/serve.log" 2>&1 &)
+          sed 's|https://demo.anypress.site/files/|http://127.0.0.1:8099/|g' \
+            "templates/anypress-store/playground/${{ matrix.blueprint }}" > "$RUNNER_TEMP/blueprint.json"
+          grep -q 'http://127.0.0.1:8099/anypress-api/' "$RUNNER_TEMP/blueprint.json"
       - name: Run the blueprint
         run: |
           # The CLI release the assistant's Playground test uses (agent/package-lock.json), so both move together.
           cli=$(jq -r '.packages["node_modules/@wp-playground/cli"].version' agent/package-lock.json)
-          npx --yes "@wp-playground/cli@$cli" run-blueprint --blueprint="templates/anypress-store/playground/${{ matrix.blueprint }}"
+          npx --yes "@wp-playground/cli@$cli" run-blueprint --blueprint="$RUNNER_TEMP/blueprint.json"

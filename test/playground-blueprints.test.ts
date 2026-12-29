@@ -1,7 +1,7 @@
 // The site-type blueprints (templates/anypress-store/playground): one per site type sold, generated from the store
 // template, so "Try it" opens a site built like a real store of that type.
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 const DIR = new URL('../templates/anypress-store/playground/', import.meta.url);
@@ -12,6 +12,17 @@ describe('site-type Playground blueprints', () => {
   it('are up to date with the store template', () => {
     expect(() => execFileSync('node', [new URL('blueprints.mjs', DIR).pathname, '--check'], { stdio: 'pipe' })).not.toThrow();
   });
+
+  // raw.githubusercontent.com refuses requests at times, and a demo then doesn't start: every file a demo loads comes
+  // from demo.anypress.site (playground/files.sh).
+  it.each([...readdirSync(DIR).filter((f) => f.endsWith('.json')), ...readdirSync(new URL('plain/', DIR)).map((f) => `plain/${f}`)])(
+    '%s loads nothing from GitHub',
+    (file) => {
+      const text = readFileSync(new URL(file, DIR), 'utf8');
+      expect(text).not.toMatch(/raw\.githubusercontent\.com|github\.com\/[^"]*\/releases\/download/);
+      expect(text).toContain('https://demo.anypress.site/files/anypress-api/templates/anypress-store/');
+    },
+  );
 
   it.each(TYPES)('%s is a store of that type: AnyPress Client on, with ANYPRESS_TENANT_ROLES set', (type) => {
     expect(roles[type]).toBeDefined();

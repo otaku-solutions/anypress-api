@@ -9,10 +9,19 @@ const SITE = process.env.DEMOS_SITE ?? 'https://anypress.io';
 /** A demo that takes longer than this has failed for a visitor too. */
 const READY_MS = 8 * 60_000;
 
+/** Reads a page of the site, trying three times so one dropped connection doesn't fail the whole check. */
 async function page(path) {
-  const res = await fetch(`${SITE}${path}`, { headers: { 'user-agent': 'AnyPress demo check' } });
-  if (!res.ok) throw new Error(`${path}: ${res.status}`);
-  return res.text();
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const res = await fetch(`${SITE}${path}`, { headers: { 'user-agent': 'AnyPress demo check' } });
+      if (!res.ok) throw new Error(`${path}: ${res.status}`);
+      return await res.text();
+    } catch (error) {
+      if (attempt === 3) throw error;
+      console.warn(`${path}: ${error.cause?.code ?? error.message}, trying again`);
+      await new Promise((resolve) => setTimeout(resolve, attempt * 5000));
+    }
+  }
 }
 
 /** HTML attribute entities, in one pass so an unescaped '&' is never read again. */

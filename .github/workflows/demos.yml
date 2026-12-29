@@ -23,8 +23,15 @@ jobs:
         with:
           node-version: 24
       - run: cd playground && npm install --no-save --no-audit --no-fund playwright
+      # Node gives each address 250 ms to connect by default, less than a connection from GitHub's runners to
+      # anypress.io can take; a failed list fails this step instead of leaving the run with no demos.
       - id: list
-        run: echo "links=$(node playground/demos-check.mjs --list)" >> "$GITHUB_OUTPUT"
+        env:
+          NODE_OPTIONS: --network-family-autoselection-attempt-timeout=5000
+        run: |
+          links=$(node playground/demos-check.mjs --list)
+          echo "$links"
+          echo "links=$links" >> "$GITHUB_OUTPUT"
 
   open:
     needs: list
@@ -45,4 +52,5 @@ jobs:
       - name: Open the demo
         env:
           LINK: ${{ matrix.link }}
+          NODE_OPTIONS: --network-family-autoselection-attempt-timeout=5000
         run: node playground/demos-check.mjs "$LINK"

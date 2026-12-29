@@ -20,5 +20,7 @@ jobs:
     with:
       after-merge: release-templates.yml
       after-merge-paths: templates
-      # The Dolt pin is in the API's own code (compose.ts): the API image is built again so stores get it.
-      after-merge-also: api-image.yml=src
+      # The Dolt pin is in the API's own code (compose.ts): the API image is built again so stores get it. The demo
+      # site serves the store template's files and the pinned theme and Blocks demos (playground/files.sh), so its
+      # image is built again when the store template's pins move.
+      after-merge-also: api-image.yml=src playground-image.yml=templates/anypress-store

@@ -9,10 +9,24 @@ const SITE = process.env.DEMOS_SITE ?? 'https://anypress.io';
 /** A demo that takes longer than this has failed for a visitor too. */
 const READY_MS = 8 * 60_000;
 
+/** Reads a page of the site, trying three times so one dropped connection doesn't fail the whole check. */
 async function page(path) {
-  const res = await fetch(`${SITE}${path}`, { headers: { 'user-agent': 'AnyPress demo check' } });
-  if (!res.ok) throw new Error(`${path}: ${res.status}`);
-  return res.text();
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const res = await fetch(`${SITE}${path}`, { headers: { 'user-agent': 'AnyPress demo check' } });
+      if (!res.ok) {
+        // A missing or refused page won't come back on a second try; a server error or rate limit can.
+        const error = new Error(`${path}: ${res.status}`);
+        error.permanent = res.status < 500 && res.status !== 408 && res.status !== 429;
+        throw error;
+      }
+      return await res.text();
+    } catch (error) {
+      if (attempt === 3 || error.permanent) throw error;
+      console.warn(`${path}: ${error.cause?.code ?? error.message}, trying again`);
+      await new Promise((resolve) => setTimeout(resolve, attempt * 5000));
+    }
+  }
 }
 
 /** HTML attribute entities, in one pass so an unescaped '&' is never read again. */
@@ -43,7 +57,11 @@ async function open(link) {
   tab.on('pageerror', (err) => errors.push(String(err)));
   const started = Date.now();
   try {
-    await tab.goto(`${SITE}${link}`, { waitUntil: 'domcontentloaded' });
+    // As with page(), one slow connection to the site is not a demo that fails: load the page twice before giving up.
+    await tab.goto(`${SITE}${link}`, { waitUntil: 'domcontentloaded', timeout: 60_000 }).catch((error) => {
+      console.warn(`${link}: ${error.message.split('\n')[0]}, trying again`);
+      return tab.goto(`${SITE}${link}`, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+    });
     const outcome = await Promise.race([
       tab.waitForSelector('.wp-block-anypress-io-try.is-ready', { timeout: READY_MS }).then(() => 'ready'),
       tab.waitForSelector('.wp-block-anypress-io-try__failed:not([hidden])', { timeout: READY_MS }).then(() => 'failed'),

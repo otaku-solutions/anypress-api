@@ -14,10 +14,15 @@ async function page(path) {
   for (let attempt = 1; ; attempt++) {
     try {
       const res = await fetch(`${SITE}${path}`, { headers: { 'user-agent': 'AnyPress demo check' } });
-      if (!res.ok) throw new Error(`${path}: ${res.status}`);
+      if (!res.ok) {
+        // A missing or refused page won't come back on a second try; a server error or rate limit can.
+        const error = new Error(`${path}: ${res.status}`);
+        error.permanent = res.status < 500 && res.status !== 408 && res.status !== 429;
+        throw error;
+      }
       return await res.text();
     } catch (error) {
-      if (attempt === 3) throw error;
+      if (attempt === 3 || error.permanent) throw error;
       console.warn(`${path}: ${error.cause?.code ?? error.message}, trying again`);
       await new Promise((resolve) => setTimeout(resolve, attempt * 5000));
     }

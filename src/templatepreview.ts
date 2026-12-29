@@ -16,11 +16,11 @@ import { parseSiteType, templateContentService } from './templatecontent.ts';
  */
 
 /** Our own WordPress Playground, which opens a blueprint from an address (blueprint-url). */
-const PLAYGROUND_SITE = 'https://demo.anypress.site';
+export const PLAYGROUND_SITE = 'https://demo.anypress.site';
 /** The site types' blueprints (templates/anypress-store/playground), as of this repository's main branch (playground/files.sh). */
 const BLUEPRINTS = `${PLAYGROUND_SITE}/files/anypress-api/templates/anypress-store/playground`;
 /** The site types with a blueprint; `store` is the older name of `everything`. Back-office sites have no front end to try. */
-const BLUEPRINT_OF: Record<string, string> = {
+export const BLUEPRINT_OF: Record<string, string> = {
   website: 'website',
   bookings: 'bookings',
   'online-store': 'online-store',
@@ -35,7 +35,7 @@ const SAMPLE_DIR = '/wordpress/anypress-sample';
 const TEMPLATE_FILE = '/wordpress/anypress-template.json';
 const BLUEPRINT_CACHE_MS = 10 * 60_000;
 
-type Blueprint = { steps?: unknown[] } & Record<string, unknown>;
+export type Blueprint = { steps?: unknown[] } & Record<string, unknown>;
 type Step = Record<string, unknown>;
 
 /** Plugin choices as a version build applies them: wordpress.org plugins added to this site type, plugins switched off. */
@@ -120,7 +120,7 @@ function blueprintSource(fetcher: typeof fetch) {
 }
 
 /** The site type's blueprint up to its sample business, then the plugin choices and template content. */
-function previewBlueprint(base: Blueprint, siteType: string, content: DemoContent | null, plugins: { add: { slug: string; version: string }[]; off: string[] }): Blueprint {
+export function previewBlueprint(base: Blueprint, siteType: string, content: DemoContent | null, plugins: { add: { slug: string; version: string }[]; off: string[] }): Blueprint {
   const steps = (base.steps ?? []) as Step[];
   const sample = steps.findIndex((s) => s.step === 'mkdir' && s.path === SAMPLE_DIR);
   const meta = (base.meta ?? {}) as Record<string, unknown>;

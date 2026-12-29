@@ -943,6 +943,29 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /admin/products/{productId}/versions/{id}/preview/{siteType}:
+    parameters:
+      - $ref: '#/components/parameters/productId'
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: siteType, in: path, required: true, schema: { $ref: '../template-content.yaml#/components/schemas/SiteType' } }
+    post:
+      operationId: adminPreviewVersion
+      summary: A Playground link to try one version as a new store of one site type
+      description: >-
+        The site type's Playground blueprint as of the templates-v* release the version was published from (a
+        storefront's copy previews as the version it was copied from), opened on demo.anypress.site. 409 when the
+        version wasn't published from a template release, or that release has no blueprint for the site type.
+        Back-office sites have no preview.
+      responses:
+        '200':
+          description: The link
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VersionPreview' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /admin/products/{productId}/versions/{id}/production:
     parameters:
       - $ref: '#/components/parameters/productId'
@@ -3473,6 +3496,15 @@ components:
       description: Plugin updates are not configured (RELEASES_S3_BUCKET unset)
       content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
   schemas:
+    VersionPreview:
+      type: object
+      additionalProperties: false
+      required: [siteType, tag, url, blueprintUrl]
+      properties:
+        siteType: { $ref: '../template-content.yaml#/components/schemas/SiteType' }
+        tag: { type: string, pattern: '^templates-v\d+\.\d+\.\d+$', description: The template release the version was published from }
+        url: { type: string, format: uri, description: Opens the version in WordPress Playground }
+        blueprintUrl: { type: string, format: uri, description: The Playground blueprint the link opens }
     ProspectDemoSettings:
       type: object
       properties:

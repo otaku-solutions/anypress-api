@@ -36,6 +36,7 @@ import { askStore, reachableStore, siteLanguageRoutes } from './sitelanguages.ts
 import { pluginChoiceService } from '../pluginchoices.ts';
 import { templateContentService } from '../templatecontent.ts';
 import { templatePreview } from '../templatepreview.ts';
+import { versionPreviews } from '../versionpreview.ts';
 import { storeDomainConnect } from './domainconnect.ts';
 import { websiteSetup } from '../domainconnect.ts';
 import { buyDomain, listBoughtDomains, searchDomains, setAutoRenew, transferCode } from '../domainsales.ts';
@@ -1275,6 +1276,10 @@ export function adminRoutes(deps: Deps, { session = false } = {}) {
     await versions.remove(await product(c), versionId(c));
     return c.body(null, 200);
   });
+  // A Playground link to try one version as a new store of one site type (src/versionpreview.ts).
+  app.post('/products/:productId/versions/:id/preview/:siteType', async (c) =>
+    c.json(await versionPreviews(deps).link(await product(c), versionId(c), c.req.param('siteType'), publicBase(c, config.publicUrl))),
+  );
   // ?moveStores=false leaves the product's stores on their versions; otherwise they all move to it.
   app.put('/products/:productId/versions/:id/production', async (c) =>
     c.json(await versions.setProduction(await product(c), versionId(c), { moveStores: c.req.query('moveStores') !== 'false' })),

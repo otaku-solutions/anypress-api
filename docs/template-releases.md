@@ -33,3 +33,19 @@ Requests that fail only on Dolt are listed in `dolt-check/known.txt`, each with 
 
 Without `STORE_TEMPLATE_PRODUCT_ID` the API publishes nothing by itself. The `template_releases` table keeps each
 release the API published, its version and whether it became production.
+
+## Previews
+
+Each version on the dashboard's Templates page has a **Preview** menu with one entry per site type. It opens the
+version on WordPress Playground at demo.anypress.site, as a new store of that type starts (the site type's blueprint
+without the demo's sample business): the blueprint as of the `templates-v*` release the version was published from,
+its template files (roles, presets, must-use plugins, CRM set-up, bundled plugin zips) as of that release, and the
+AnyPress Client release the template pins (`CLIENT_VERSION`). The theme, Blocks and wordpress.org plugins are the
+versions that blueprint names. A storefront's copy of a version previews as the version it was copied from.
+
+- `POST /admin/products/{productId}/versions/{id}/preview/{siteType}` answers the link, or 409 when the version wasn't
+  published from a template release (versions made by hand) or that release has no blueprint for the site type.
+- `GET /demos/template-versions/{tag}/{siteType}` is the blueprint, and `/demos/template-versions/{tag}/files/<path>`
+  the template files it loads, read from GitHub at the tag and kept in memory. Only releases the API published are
+  served.
+- `GET /branding/demo-files/anypress-client-<version>.zip` is one AnyPress Client release from the update channel.

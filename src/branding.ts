@@ -9,7 +9,7 @@ import { isUuid, readJson, scopedProduct } from './http.ts';
 import { publicBase } from './oauth.ts';
 import { withTransaction } from './db.ts';
 import { enqueue } from './queue.ts';
-import { channelKey, parseManifest, type ReleaseStore } from './releases.ts';
+import { channelKey, manifestKey, parseManifest, type ReleaseStore } from './releases.ts';
 import { Status } from './status.ts';
 import { getStorefront } from './storefronts.ts';
 
@@ -89,6 +89,18 @@ function cachedZip(key: string, url: () => Promise<string>, download: typeof fet
  */
 export async function latestClientZip(releases: ReleaseStore, download: typeof fetch = fetch): Promise<Buffer | null> {
   const manifest = parseManifest(await releases.getJson(channelKey('anypress-client', 'stable')), 'anypress-client');
+  if (!manifest) return null;
+  return cachedZip(`anypress-client-${manifest.version}`, () => releases.presignGet(manifest.zip, 300), download, manifest.sha256);
+}
+
+/** anypress-client-1.2.3.zip: one stable AnyPress Client release, for previews of a template version that pins it. */
+const CLIENT_ZIP = /^anypress-client-(\d{1,3}\.\d{1,3}\.\d{1,3})\.zip$/;
+
+/** One AnyPress Client release zip by its file name, kept in memory once fetched. Null for any other name or an unknown release. */
+export async function clientZip(releases: ReleaseStore, file: string, download: typeof fetch = fetch): Promise<Buffer | null> {
+  const version = CLIENT_ZIP.exec(file)?.[1];
+  if (!version) return null;
+  const manifest = parseManifest(await releases.getJson(manifestKey('anypress-client', version)).catch(() => null), 'anypress-client', version);
   if (!manifest) return null;
   return cachedZip(`anypress-client-${manifest.version}`, () => releases.presignGet(manifest.zip, 300), download, manifest.sha256);
 }
@@ -466,8 +478,9 @@ export function publicBrandingRoutes(deps: Pick<Deps, 'pool' | 'config' | 'relea
   // anypress-theme.zip and anypress-blocks.zip are the newest releases, for demos that never pin a version.
   app.get('/demo-files/:file', async (c) => {
     const file = c.req.param('file');
-    const latest = !DEMO_ZIP.test(file);
-    const zip = latest ? await latestDemoZip(file) : await demoZip(file);
+    const client = CLIENT_ZIP.test(file);
+    const latest = !client && !DEMO_ZIP.test(file);
+    const zip = client ? (deps.releases ? await clientZip(deps.releases, file) : null) : latest ? await latestDemoZip(file) : await demoZip(file);
     // Not kept by any cache: a release published later, or a download that failed once, must work on the next try.
     if (!zip) return c.json({ statusCode: 404, message: 'Not found' }, 404, { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' });
     return c.body(new Uint8Array(zip), 200, {

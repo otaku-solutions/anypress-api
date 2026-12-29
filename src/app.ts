@@ -36,6 +36,7 @@ import type { WpOrg } from './wporg.ts';
 import { demoDraftRoutes } from './demodrafts.ts';
 import { templateContentRoutes } from './templatecontent.ts';
 import { publicTemplatePreviewRoutes, templatePreviewRoutes } from './templatepreview.ts';
+import { publicVersionPreviewRoutes } from './versionpreview.ts';
 import { templateUseRoutes } from './templateuse.ts';
 import { publicProspectDemoRoutes } from './prospectdemos.ts';
 import { importRoutes } from './imports.ts';
@@ -226,6 +227,7 @@ export function createApp(deps: Deps) {
   app.route('/demos/prospects', publicProspectDemoRoutes(deps, (c) => publicBase(c, deps.config.publicUrl)));
   // Playground previews of a storefront's template (src/templatepreview.ts). No API key: the code is the key.
   app.route('/demos/templates', publicTemplatePreviewRoutes(deps));
+  app.route('/demos/template-versions', publicVersionPreviewRoutes(deps, (c) => publicBase(c, deps.config.publicUrl)));
   // Dashboard logos and icons (src/branding.ts). Public: the sign-in page shows them.
   app.route('/branding', publicBrandingRoutes(deps));
   // The one price list (src/pricing.ts). Public: anypress.io and the dashboard show it.

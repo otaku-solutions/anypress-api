@@ -49,8 +49,66 @@ jobs:
         with:
           node-version: 24
       - run: cd playground && npm install --no-save --no-audit --no-fund playwright && npx playwright install --with-deps chromium
-      - name: Open the demo
+      # A runner that can't load anypress.io at all (exit 75) sets the demo aside for the again job instead of failing.
+      - id: open
+        name: Open the demo
         env:
           LINK: ${{ matrix.link }}
+          INDEX: ${{ strategy.job-index }}
           NODE_OPTIONS: --network-family-autoselection-attempt-timeout=5000
-        run: node playground/demos-check.mjs "$LINK"
+        run: |
+          code=0
+          node playground/demos-check.mjs "$LINK" || code=$?
+          if [ "$code" = 75 ]; then
+            echo "::warning::This runner couldn't reach anypress.io; the demo is opened again on another runner."
+            mkdir -p unreached && printf '%s\n' "$LINK" > "unreached/$INDEX.txt"
+            echo "unreached=true" >> "$GITHUB_OUTPUT"
+          else
+            exit "$code"
+          fi
+      - if: steps.open.outputs.unreached == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: unreached-${{ strategy.job-index }}
+          path: unreached/
+          retention-days: 1
+
+  # Opens the set-aside demos on a new runner. A demo fails here when it doesn't start, or when this runner can't reach
+  # anypress.io either (then the site is likely down for visitors too).
+  again:
+    needs: open
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: unreached-*
+          path: unreached
+          merge-multiple: true
+      - id: links
+        run: |
+          if ls unreached/*.txt > /dev/null 2>&1; then
+            echo "any=true" >> "$GITHUB_OUTPUT"
+            cat unreached/*.txt
+          else
+            echo "Every runner reached anypress.io."
+          fi
+      - if: steps.links.outputs.any == 'true'
+        uses: actions/checkout@v7
+        with:
+          path: repo
+      - if: steps.links.outputs.any == 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - if: steps.links.outputs.any == 'true'
+        run: cd repo/playground && npm install --no-save --no-audit --no-fund playwright && npx playwright install --with-deps chromium
+      - if: steps.links.outputs.any == 'true'
+        name: Open the set-aside demos
+        env:
+          NODE_OPTIONS: --network-family-autoselection-attempt-timeout=5000
+        run: |
+          failed=0
+          while read -r link; do node repo/playground/demos-check.mjs "$link" || failed=1; done < <(cat unreached/*.txt)
+          exit "$failed"

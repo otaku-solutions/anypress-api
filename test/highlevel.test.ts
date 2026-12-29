@@ -1,9 +1,10 @@
 // The AnyPress app for HighLevel (src/highlevel.ts): its key headers, actions, trigger subscriptions,
 // the OAuth install, and trigger deliveries with the sub-account's token, against a fake HighLevel.
+import { generateKeyPairSync, sign } from 'node:crypto';
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { SITE_LINK_ROUTE } from '../src/highlevel.ts';
+import { APP_EVENTS_ROUTE, SITE_LINK_ROUTE } from '../src/highlevel.ts';
 import { createApiKey } from '../src/keys.ts';
 import { signSiteRequest, siteKey, siteKeyMaster } from '../src/sitekeys.ts';
 import { Status } from '../src/status.ts';
@@ -21,6 +22,8 @@ let server: Server;
 let base: string;
 let received: Received[] = [];
 let keyHeaders: Record<string, string>;
+/** What the fake HighLevel answers a refresh: a new token, or a refusal (the install is gone). */
+let refreshRefused = false;
 
 beforeAll(async () => {
   t = await setup();
@@ -33,11 +36,22 @@ beforeAll(async () => {
       res.setHeader('Content-Type', 'application/json');
       const form = new URLSearchParams(body);
       if (req.url === '/oauth/token' && form.get('grant_type') === 'authorization_code') {
+        if (form.get('code') === 'own-code') {
+          // A sub-account's own install.
+          return res.end(JSON.stringify({ access_token: 'own-token', refresh_token: 'own-refresh', expires_in: 86399, userType: 'Location', companyId: 'company-2', locationId: 'loc-own' }));
+        }
         if (form.get('code') !== 'good-code') return res.writeHead(400).end('{"error":"invalid_grant"}');
         return res.end(JSON.stringify({ access_token: 'agency-token', refresh_token: 'agency-refresh', expires_in: 86399, userType: 'Company', companyId: 'company-1' }));
       }
+      if (req.url === '/oauth/token' && form.get('grant_type') === 'refresh_token') {
+        if (refreshRefused) return res.writeHead(401).end('{"error":"invalid_grant","error_description":"Invalid refresh token"}');
+        return res.end(JSON.stringify({ access_token: `${form.get('refresh_token')}-renewed`, refresh_token: 'own-refresh-2', expires_in: 86399, userType: 'Location', companyId: 'company-2', locationId: 'loc-own' }));
+      }
       if (req.url === '/oauth/locationToken') {
         if (req.headers.authorization !== 'Bearer agency-token') return res.writeHead(401).end('{}');
+        // A sub-account the agency deleted, and HighLevel having a bad moment.
+        if (form.get('locationId') === 'loc-deleted') return res.writeHead(400).end('{"message":"Location not found"}');
+        if (form.get('locationId') === 'loc-down') return res.writeHead(503).end('{}');
         return res.end(JSON.stringify({ access_token: `location-token-${form.get('locationId')}`, expires_in: 86399, userType: 'Location', companyId: form.get('companyId'), locationId: form.get('locationId') }));
       }
       if (req.method === 'GET' && req.url?.startsWith('/locations/loc-c')) {
@@ -346,5 +360,134 @@ describe("a HighLevel site's CRM link", () => {
     const res = await ask(domain, keyOf(siteId));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ crm: null });
+  });
+});
+
+describe('when an install ends', () => {
+  const keyOf = (storeId: string) => siteKey(siteKeyMaster(TEST_SECRETS_KEY), storeId);
+  const ask = async (site: { siteId: string; domain: string }) => {
+    const raw = JSON.stringify({ site: site.domain });
+    const headers = { 'Content-Type': 'application/json', 'X-AnyPress-Signature': signSiteRequest(keyOf(site.siteId), 'POST', SITE_LINK_ROUTE, raw) };
+    return t.call('POST', SITE_LINK_ROUTE, { auth: null, headers, body: raw });
+  };
+  const make = async (name: string, extras: Record<string, string>) => {
+    const made = await app('POST', '/v1/apps/actions/create-site', { data: { name, email: 'owner@example.com' }, extras });
+    const siteId = ((await made.json()) as { siteId: string }).siteId;
+    await ready(siteId);
+    const [site] = (await (await t.call('GET', `/v1/tenants?tenantId=${siteId}`)).json()) as { domainName: string }[];
+    return { siteId, domain: site!.domainName };
+  };
+  const connectedAt = async (siteId: string) => (await t.pool.query('SELECT highlevel_connected_at AS at FROM tenants WHERE id = $1', [siteId])).rows[0].at as Date | null;
+  const tokens = async (column: 'location_id' | 'company_id', id: string) => (await t.pool.query(`SELECT 1 FROM highlevel_tokens WHERE ${column} = $1`, [id])).rowCount;
+  const triggers = async (locationId: string) => (await t.pool.query("SELECT 1 FROM webhook_endpoints WHERE kind = 'highlevel' AND highlevel_location_id = $1", [locationId])).rowCount;
+  const subscribe = (id: string, locationId: string, companyId: string) =>
+    app('POST', '/v1/apps/triggers', {
+      triggerData: { id, eventType: 'CREATED', targetUrl: `${base}/workflows-marketplace/triggers/execute/abc/${id}`, filters: [] },
+      extras: { locationId, companyId },
+    });
+
+  // HighLevel's webhook key, played by a key made here.
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const event = (body: unknown, signer = privateKey) => {
+    const raw = JSON.stringify(body);
+    return t.call('POST', APP_EVENTS_ROUTE, { auth: null, headers: { 'Content-Type': 'application/json', 'X-GHL-Signature': sign(null, Buffer.from(raw), signer).toString('base64') }, body: raw });
+  };
+  beforeAll(() => {
+    t.deps.config.webhooks!.highlevel!.webhookPublicKeys = [publicKey.export({ type: 'spki', format: 'pem' }).toString()];
+  });
+
+  it("gives a site the token of its sub-account's own install, with no agency install", async () => {
+    expect((await t.app.request('/apps/oauth/callback?code=own-code')).status).toBe(200);
+    expect(await tokens('location_id', 'loc-own')).toBe(1);
+    const site = await make('Own Install Site', { contactId: 'contact-o1', locationId: 'loc-own', companyId: 'company-2' });
+    expect(await (await ask(site)).json()).toMatchObject({ crm: 'highlevel', locationId: 'loc-own', accessToken: 'own-token' });
+    // No agency was asked: company-2 never installed the app.
+    expect(received.some((r) => r.path === '/oauth/locationToken' && r.body.includes('loc-own'))).toBe(false);
+  });
+
+  it('refreshes a token that is about to end', async () => {
+    const site = await make('Refresh Site', { contactId: 'contact-o2', locationId: 'loc-own', companyId: 'company-2' });
+    await t.pool.query("UPDATE highlevel_tokens SET expires_at = now() + interval '1 minute' WHERE location_id = 'loc-own'");
+    received = [];
+    expect(await (await ask(site)).json()).toMatchObject({ crm: 'highlevel', accessToken: 'own-refresh-renewed' });
+    const refresh = new URLSearchParams(received.find((r) => r.path === '/oauth/token')!.body);
+    expect(refresh.get('grant_type')).toBe('refresh_token');
+    expect(refresh.get('refresh_token')).toBe('own-refresh');
+    const { rows } = await t.pool.query("SELECT expires_at FROM highlevel_tokens WHERE location_id = 'loc-own'");
+    expect(rows[0].expires_at.getTime()).toBeGreaterThan(Date.now() + 60 * 60_000);
+  });
+
+  it('drops a token HighLevel refuses to refresh, and the site goes unconnected', async () => {
+    const site = await make('Refused Site', { contactId: 'contact-o3', locationId: 'loc-own', companyId: 'company-2' });
+    expect((await ask(site)).status).toBe(200);
+    expect(await connectedAt(site.siteId)).not.toBeNull();
+    await t.pool.query("UPDATE highlevel_tokens SET expires_at = now() WHERE location_id = 'loc-own'");
+    refreshRefused = true;
+    try {
+      const res = await ask(site);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ crm: null });
+      expect(await tokens('location_id', 'loc-own')).toBe(0);
+      expect(await connectedAt(site.siteId)).toBeNull();
+      // The site itself keeps running, still in its sub-account, so a new install reconnects it.
+      const { rows } = await t.pool.query('SELECT highlevel_location_id, is_suspended FROM tenants WHERE id = $1', [site.siteId]);
+      expect(rows[0]).toEqual({ highlevel_location_id: 'loc-own', is_suspended: false });
+    } finally {
+      refreshRefused = false;
+    }
+    expect((await t.app.request('/apps/oauth/callback?code=own-code')).status).toBe(200);
+    expect(await (await ask(site)).json()).toMatchObject({ crm: 'highlevel', accessToken: 'own-token' });
+  });
+
+  it('answers crm null for a deleted sub-account, and asks again later when HighLevel is down', async () => {
+    const deleted = await make('Deleted Sub-account Site', { contactId: 'contact-d1', locationId: 'loc-deleted', companyId: 'company-1' });
+    const res = await ask(deleted);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ crm: null });
+    expect(await tokens('location_id', 'loc-deleted')).toBe(0);
+    // A 5xx is not a refusal: the site is told to try again, and the agency's token stays.
+    const down = await make('Down Site', { contactId: 'contact-d2', locationId: 'loc-down', companyId: 'company-1' });
+    expect((await ask(down)).status).toBe(502);
+    expect(await tokens('company_id', 'company-1')).toBeGreaterThan(0);
+  });
+
+  it("takes only HighLevel's signed events", async () => {
+    const body = { type: 'UNINSTALL', appId: 'client', locationId: 'loc-own' };
+    const unsigned = await t.call('POST', APP_EVENTS_ROUTE, { auth: null, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    expect(unsigned.status).toBe(403);
+    expect((await event(body, generateKeyPairSync('ed25519').privateKey)).status).toBe(403);
+    // Another app's uninstall, and events the app doesn't act on, change nothing.
+    expect((await event({ ...body, appId: 'another-app' })).status).toBe(200);
+    expect((await event({ type: 'INSTALL', appId: 'client', locationId: 'loc-own', companyId: 'company-2' })).status).toBe(200);
+    expect(await tokens('location_id', 'loc-own')).toBe(1);
+  });
+
+  it("forgets a sub-account's uninstall: its token and triggers go, its sites stay", async () => {
+    const site = await make('Uninstalled Site', { contactId: 'contact-u1', locationId: 'loc-own', companyId: 'company-2' });
+    expect((await ask(site)).status).toBe(200);
+    expect((await subscribe('trigger-own', 'loc-own', 'company-2')).status).toBe(200);
+    expect((await subscribe('trigger-kept', 'loc-c', 'company-1')).status).toBe(200);
+
+    expect((await event({ type: 'UNINSTALL', appId: 'client', locationId: 'loc-own' })).status).toBe(200);
+    expect(await tokens('location_id', 'loc-own')).toBe(0);
+    expect(await triggers('loc-own')).toBe(0);
+    expect(await triggers('loc-c')).toBe(1);
+    expect(await connectedAt(site.siteId)).toBeNull();
+    expect(await (await ask(site)).json()).toEqual({ crm: null });
+    expect((await t.call('GET', `/v1/tenants?tenantId=${site.siteId}`)).status).toBe(200);
+    // HighLevel sends it again when it doesn't hear back: the second time is a no-op.
+    expect((await event({ type: 'UNINSTALL', appId: 'client', locationId: 'loc-own' })).status).toBe(200);
+  });
+
+  it("forgets an agency's uninstall, with the sub-account tokens made from it", async () => {
+    const site = await make('Agency Site', { contactId: 'contact-u2', locationId: 'loc-c', companyId: 'company-1' });
+    expect((await ask(site)).status).toBe(200);
+    expect(await tokens('location_id', 'loc-c')).toBe(1);
+
+    expect((await event({ type: 'UNINSTALL', appId: 'client', companyId: 'company-1' })).status).toBe(200);
+    expect(await tokens('company_id', 'company-1')).toBe(0);
+    expect(await triggers('loc-c')).toBe(0);
+    expect(await connectedAt(site.siteId)).toBeNull();
+    expect(await (await ask(site)).json()).toEqual({ crm: null });
   });
 });

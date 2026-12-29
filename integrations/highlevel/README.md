@@ -13,6 +13,7 @@ HighLevel refuses addresses that mention it, so the routes are under `/v1/apps` 
 | Scopes | `workflows.readonly` (the app's actions and trigger), `oauth.readonly` and `oauth.write` (sub-account tokens from an agency's install), and for WP Fusion on each site (below): `contacts.readonly`, `contacts.write`, `locations.readonly`, `locations/tags.readonly`, `locations/tags.write`, `locations/customFields.readonly` |
 | Redirect URL | `API/apps/oauth/callback` |
 | Client ID and secret | Set them on the API as `HIGHLEVEL_CLIENT_ID` and `HIGHLEVEL_CLIENT_SECRET` (both or neither). `HIGHLEVEL_API_URL` changes HighLevel's address, for tests |
+| Webhook URL | `API/apps/events`, with the **App Uninstall** event turned on. HighLevel signs each event (`X-GHL-Signature`); the API checks it with HighLevel's published key, or `HIGHLEVEL_WEBHOOK_PUBLIC_KEYS` |
 
 ## Signing in: External Authentication
 
@@ -117,13 +118,19 @@ Sample data (the trigger's custom variables come from it):
 
 `externalId` is the contact's id when Create site made it up, so the workflow can tell which client the site is for.
 
+## When the app is uninstalled, or a sub-account deleted
+
+- **Uninstalled from a sub-account:** HighLevel's App Uninstall event reaches `API/apps/events`. The API drops that sub-account's token and its workflow triggers. Its sites keep running and stay in the sub-account; their WP Fusion is left alone (`{"crm": null}`) and the dashboard shows them as not connected. Installing the app again reconnects them.
+- **Uninstalled from an agency:** the same for the agency's token, every sub-account token made from it, and the triggers in its sub-accounts.
+- **A deleted sub-account, or a token HighLevel turns down** (a refresh or a sub-account token refused with a 4xx): the API drops that token and treats the sub-account as not installed, as above. A 5xx or no answer is not a refusal: the site's check-in gets a 502 and asks again later, and the token stays.
+
 ## Cost and reach
 
 HighLevel bills marketplace actions and triggers per run (LC Premium Triggers & Actions), to the sub-account. A private app installs in up to five agencies; a public listing needs HighLevel's review.
 
 ## Tests
 
-`test/highlevel.test.ts` runs the actions, the trigger and the install against a fake HighLevel.
+`test/highlevel.test.ts` runs the actions, the trigger, the agency's and a sub-account's own install, token refreshes (working and refused), a deleted sub-account and the uninstall events against a fake HighLevel.
 
 ## Contacts from each site: WP Fusion
 

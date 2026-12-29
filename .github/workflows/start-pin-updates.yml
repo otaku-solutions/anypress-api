@@ -1,0 +1,78 @@
+# Starts Update pins (update-pins.yml) in the repositories that pin a release, right after the release is published,
+# so they don't wait for the hourly timer (GitHub can skip scheduled runs for hours). A release workflow calls it with
+# the repositories that pin it. github.token can't start workflows in another repository, so it uses a token from the
+# organization's pin-updates GitHub App, allowed only to run workflows in those repositories and good for an hour.
+# Without the app it does nothing and passes, and the hourly timer still moves the pins.
+name: Start pin updates
+
+on:
+  workflow_call:
+    inputs:
+      repositories:
+        description: The repositories to start Update pins in, by name in this organization (space-separated)
+        type: string
+        required: true
+      client-id:
+        description: The pin-updates GitHub App's client ID (the organization variable PINS_APP_CLIENT_ID)
+        type: string
+        default: ''
+    secrets:
+      PINS_APP_PRIVATE_KEY:
+        description: The pin-updates GitHub App's private key (the organization secret PINS_APP_PRIVATE_KEY)
+        required: false
+
+permissions: {}
+
+jobs:
+  start:
+    name: Start Update pins
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check the app is set up
+        id: app
+        env:
+          CLIENT_ID: ${{ inputs.client-id }}
+          HAS_KEY: ${{ secrets.PINS_APP_PRIVATE_KEY != '' }}
+          REPOS: ${{ inputs.repositories }}
+        run: |
+          if [ -z "$CLIENT_ID" ] || [ "$HAS_KEY" != true ]; then
+            echo "::notice::The pin-updates app isn't set up (PINS_APP_CLIENT_ID and PINS_APP_PRIVATE_KEY), so the hourly Update pins will move the pins instead."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # An empty list would give the token every repository the app is installed on.
+          set -- $REPOS
+          if [ "$#" -eq 0 ]; then
+            echo "::error::No repositories were given to start Update pins in."
+            exit 1
+          fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+          echo "list=$(echo $REPOS | tr ' ' ',')" >> "$GITHUB_OUTPUT"
+      - name: Get a token for those repositories
+        id: token
+        if: steps.app.outputs.ready == 'true'
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ inputs.client-id }}
+          private-key: ${{ secrets.PINS_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ steps.app.outputs.list }}
+          permission-actions: write
+      - name: Start Update pins
+        if: steps.app.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          OWNER: ${{ github.repository_owner }}
+          REPOS: ${{ inputs.repositories }}
+        run: |
+          failed=0
+          for repo in $REPOS; do
+            if gh workflow run update-pins.yml -R "$OWNER/$repo" --ref main; then
+              echo "Started Update pins in $OWNER/$repo" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::error::Couldn't start Update pins in $OWNER/$repo"
+              failed=1
+            fi
+          done
+          exit $failed

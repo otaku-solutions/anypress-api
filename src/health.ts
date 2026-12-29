@@ -67,7 +67,10 @@ export async function checkHealth(pool: Pool, boss: PgBoss, dbBackupEnabled = fa
       failedLastDay = rows[0].n;
     }),
     check(async () => (restoreTest = await restoreTestStatus(pool, restoreTestEnabled))),
-    check(async () => (storage = await storageCheckStatus(pool, storageCheckEnabled))),
+    check(async () => (storage = await storageCheckStatus(pool, storageCheckEnabled))).then((state) => {
+      // A status that couldn't be read is not a healthy one.
+      if (state !== 'ok' && storageCheckEnabled) storage = { ...storage, ok: false };
+    }),
   ]);
   return { ok: database === 'ok' && queue === 'ok', database, queue, dbBackup, jobs: { ok: failedLastDay === 0, failedLastDay }, restoreTest, storage, cpu: cpuWatch?.status() ?? { ok: true, status: 'off' } };
 }

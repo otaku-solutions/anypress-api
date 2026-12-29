@@ -1707,20 +1707,20 @@ function waas_plan_measure(): array
             DB_NAME
         ), ARRAY_A);
         $size = $wpdb->last_error === '' ? $wpdb->get_var(waas_plan_dolt_size_sql((array) $columns)) : null;
-        // A read that failed keeps the last measurement: a database counted as 0 bytes would let uploads past the plan.
-        if ($wpdb->last_error !== '' || !is_numeric($size)) {
-            // Kept for the platform's daily storage check (the agent's usage operation), which flags it.
-            update_option('waas_plan_measure_error', ['at' => time(), 'error' => substr($wpdb->last_error ?: 'no number', 0, 300)], false);
-            $usage = get_option('waas_plan_usage');
-            return is_array($usage) ? $usage : ['bytes' => 0, 'at' => 0];
-        }
-        $bytes += (int) $size;
     } else {
-        $bytes += (int) $wpdb->get_var($wpdb->prepare(
-            'SELECT COALESCE(SUM(data_length + index_length), 0) FROM information_schema.tables WHERE table_schema = %s',
+        $size = $wpdb->get_var($wpdb->prepare(
+            'SELECT COALESCE(SUM(data_length + index_length), 0) AS bytes FROM information_schema.tables WHERE table_schema = %s',
             DB_NAME
         ));
     }
+    // A read that failed keeps the last measurement: a database counted as 0 bytes would let uploads past the plan.
+    if ($wpdb->last_error !== '' || !is_numeric($size)) {
+        // Kept for the platform's daily storage check (the agent's usage operation), which flags it.
+        update_option('waas_plan_measure_error', ['at' => time(), 'error' => substr($wpdb->last_error ?: 'no number', 0, 300)], false);
+        $usage = get_option('waas_plan_usage');
+        return is_array($usage) ? $usage : ['bytes' => 0, 'at' => 0];
+    }
+    $bytes += (int) $size;
     $usage = ['bytes' => $bytes, 'at' => time()];
     update_option('waas_plan_usage', $usage, false);
     // When the store last measured itself: the agent's usage operation also saves waas_plan_usage, so this is the

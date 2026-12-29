@@ -63,7 +63,10 @@ interface Store {
   history: boolean;
   date_created: Date;
   last_bytes: string | null;
-  last_flags: StorageFlag[] | null;
+  /** When the check first saw the store; null before its first reading. */
+  first_checked_at: Date | null;
+  /** The flags an alert was delivered for. */
+  alerted_flags: StorageFlag[] | null;
 }
 
 /** The flags a reading earns; `now` for tests. */
@@ -71,8 +74,11 @@ export function storageFlags(store: Store, reading: StorageReading, now = Date.n
   const flags: StorageFlag[] = [];
   const limit = ((SIZES[isSize(store.size) ? store.size : DEFAULT_SIZE].storageGb) + store.storage_packs * STORAGE_PACK_GB) * GB;
   if (reading.selfMeasureError) flags.push('self_check_failed');
-  // A store made in the last two days may not have measured itself yet.
-  const since = reading.selfMeasuredAt ? Date.parse(reading.selfMeasuredAt) : store.date_created.getTime();
+  // A store that never recorded a measurement gets two days from when it was made or the check first saw it,
+  // whichever is later: stores made before the record existed only write it at their next daily measurement.
+  const since = reading.selfMeasuredAt
+    ? Date.parse(reading.selfMeasuredAt)
+    : Math.max(store.date_created.getTime(), store.first_checked_at?.getTime() ?? now);
   if (now - since > STALE_HOURS * 3600_000) flags.push('self_check_stale');
   if (reading.bytes >= limit * NEAR_LIMIT) flags.push('near_limit');
   const last = store.last_bytes === null ? 0 : Number(store.last_bytes);
@@ -89,9 +95,10 @@ export interface StorageCheckOutcome {
 /** Measures every live store once, saves each reading and alerts on stores whose flags gained a new one. */
 export async function runStorageCheck(pool: Pool, provisioner: Provisioner, alerts: StorageCheckAlerts = {}, log: Pick<Console, 'error'> = console): Promise<StorageCheckOutcome> {
   const { rows: stores } = await pool.query<Store>(
-    `SELECT t.id, COALESCE(t.name, t.id::text) AS name, t.size, t.storage_packs, t.history, t.date_created, s.bytes AS last_bytes, s.flags AS last_flags
+    `SELECT t.id, COALESCE(t.name, t.id::text) AS name, t.size, t.storage_packs, t.history, t.date_created, s.bytes AS last_bytes,
+            s.first_checked_at, s.alerted_flags
        FROM tenants t LEFT JOIN store_storage s ON s.tenant_id = t.id
-      WHERE t.status = $1 ORDER BY t.date_created, t.id`,
+      WHERE t.status = $1 AND NOT t.is_suspended ORDER BY t.date_created, t.id`,
     [Status.Done],
   );
   const outcome: StorageCheckOutcome = { measured: 0, flagged: [] };
@@ -103,10 +110,12 @@ export async function runStorageCheck(pool: Pool, provisioner: Provisioner, aler
       if (reading) outcome.measured++;
       const flags = reading ? storageFlags(store, reading) : ['measure_failed' as const];
       await saveReading(pool, store.id, reading, error, flags);
-      if (!flags.length) continue;
-      outcome.flagged.push({ tenantId: store.id, name: store.name, flags });
-      const added = flags.filter((f) => !(store.last_flags ?? []).includes(f));
-      if (added.length) await alert(pool, alerts, store, flags, alertDetails(reading, error), log);
+      // Flags an alert reached stay delivered while they last; a cleared flag alerts again when it comes back.
+      const delivered = (store.alerted_flags ?? []).filter((f) => flags.includes(f));
+      if (flags.length) outcome.flagged.push({ tenantId: store.id, name: store.name, flags });
+      const added = flags.filter((f) => !delivered.includes(f));
+      const sent = added.length ? await alert(pool, alerts, store, flags, alertDetails(reading, error), log) : true;
+      await saveAlerted(pool, store.id, sent ? flags : delivered);
     }
   };
   await Promise.all(Array.from({ length: Math.min(AT_ONCE, stores.length) }, worker));
@@ -121,17 +130,22 @@ async function measure(provisioner: Provisioner, store: Store): Promise<{ readin
   }
 }
 
-/** A failed measurement keeps the last reading. */
+/** A good measurement is saved as it is, nulls included; a failed one keeps the last reading. */
 async function saveReading(pool: Pool, tenantId: string, reading: StorageReading | undefined, error: string | null, flags: StorageFlag[]) {
   await pool.query(
     `INSERT INTO store_storage (tenant_id, bytes, dolt_bytes, self_measured_at, self_measure_error, error, flags, checked_at)
      VALUES ($1, $2, $3, $4, $5, $6, $7, now())
      ON CONFLICT (tenant_id) DO UPDATE SET
-       bytes = COALESCE(EXCLUDED.bytes, store_storage.bytes), dolt_bytes = COALESCE(EXCLUDED.dolt_bytes, store_storage.dolt_bytes),
-       self_measured_at = COALESCE(EXCLUDED.self_measured_at, store_storage.self_measured_at),
+       bytes = CASE WHEN EXCLUDED.error IS NULL THEN EXCLUDED.bytes ELSE store_storage.bytes END,
+       dolt_bytes = CASE WHEN EXCLUDED.error IS NULL THEN EXCLUDED.dolt_bytes ELSE store_storage.dolt_bytes END,
+       self_measured_at = CASE WHEN EXCLUDED.error IS NULL THEN EXCLUDED.self_measured_at ELSE store_storage.self_measured_at END,
        self_measure_error = EXCLUDED.self_measure_error, error = EXCLUDED.error, flags = EXCLUDED.flags, checked_at = now()`,
     [tenantId, reading?.bytes ?? null, reading?.doltBytes ?? null, reading?.selfMeasuredAt ?? null, reading?.selfMeasureError ?? null, error, flags],
   );
+}
+
+async function saveAlerted(pool: Pool, tenantId: string, flags: StorageFlag[]) {
+  await pool.query('UPDATE store_storage SET alerted_flags = $2 WHERE tenant_id = $1', [tenantId, flags]);
 }
 
 function alertDetails(reading: StorageReading | undefined, error: string | null): string[] {
@@ -143,16 +157,22 @@ function alertDetails(reading: StorageReading | undefined, error: string | null)
   return details;
 }
 
-async function alert(pool: Pool, alerts: StorageCheckAlerts, store: Store, flags: StorageFlag[], details: string[], log: Pick<Console, 'error'>) {
+/** True when the bell notice and every email went out; otherwise the next day's check tries again. */
+async function alert(pool: Pool, alerts: StorageCheckAlerts, store: Store, flags: StorageFlag[], details: string[], log: Pick<Console, 'error'>): Promise<boolean> {
   const reasons = flags.map((f) => FLAG_TEXT[f]);
-  await recordNotification(pool, { productId: null, type: 'store_storage.flagged', title: `${store.name}: ${reasons.join('; ')}`, tenantId: store.id }).catch(() => undefined);
+  let ok = await recordNotification(pool, { productId: null, type: 'store_storage.flagged', title: `${store.name}: ${reasons.join('; ')}`, tenantId: store.id }).then(
+    () => true,
+    (err: Error) => (log.error(`storage check: notice for ${store.id} not saved: ${err.message}`), false),
+  );
   const mail = alerts.mail;
-  if (!mail) return;
+  if (!mail) return ok;
   for (const address of alerts.to ?? []) {
-    await sendStorageFlags(mail, address, { store: store.name, reasons, details }).catch((err: Error) =>
-      log.error(`storage check: alert for ${store.id} to ${address} not sent: ${err.message}`),
-    );
+    await sendStorageFlags(mail, address, { store: store.name, reasons, details }).catch((err: Error) => {
+      ok = false;
+      log.error(`storage check: alert for ${store.id} to ${address} not sent: ${err.message}`);
+    });
   }
+  return ok;
 }
 
 export interface StorageCheckStatus {
@@ -165,9 +185,10 @@ export interface StorageCheckStatus {
 /** For /health. */
 export async function storageCheckStatus(pool: Pool, enabled: boolean): Promise<StorageCheckStatus> {
   const { rows } = await pool.query<{ flagged: number; last: Date | null; live: boolean }>(
-    `SELECT (SELECT count(*)::int FROM store_storage s JOIN tenants t ON t.id = s.tenant_id WHERE t.status = $1 AND cardinality(s.flags) > 0) AS flagged,
+    `SELECT (SELECT count(*)::int FROM store_storage s JOIN tenants t ON t.id = s.tenant_id
+              WHERE t.status = $1 AND NOT t.is_suspended AND cardinality(s.flags) > 0) AS flagged,
             (SELECT max(checked_at) FROM store_storage) AS last,
-            EXISTS (SELECT 1 FROM tenants WHERE status = $1) AS live`,
+            EXISTS (SELECT 1 FROM tenants WHERE status = $1 AND NOT is_suspended) AS live`,
     [Status.Done],
   );
   const row = rows[0]!;

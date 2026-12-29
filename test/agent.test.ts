@@ -499,7 +499,7 @@ describe.skipIf(!hasPhp)('store agent: plan mu-plugin', () => {
           function wp_schedule_event($time, $recurrence, $hook) { global $options; $options['cron'][$hook] = $recurrence; }
           function current_user_can($cap) { return true; }
           function esc_html($s) { return htmlspecialchars($s); }
-          class StandInDb { function prepare($sql, ...$args) { return $sql; } function get_var($sql) { return '1000'; } }
+          class StandInDb { public $last_error = ''; function prepare($sql, ...$args) { return $sql; } function get_var($sql) { return '1000'; } }
           $wpdb = new StandInDb();
           ${db}
           define('WP_CONTENT_DIR', ${JSON.stringify(content())});
@@ -541,6 +541,16 @@ describe.skipIf(!hasPhp)('store agent: plan mu-plugin', () => {
     expect(options.cron).toEqual({ waas_plan_measure: 'daily' });
     expect(options.waas_plan_usage.bytes).toBe(files + 1000);
     expect(files).toBeLessThan(200000);
+  });
+
+  it('keeps the last measurement when the MariaDB size query fails', () => {
+    const last = { bytes: 5 * GB, at: 1 };
+    const failing = `$wpdb = new class extends StandInDb { function get_var($sql) { $this->last_error = 'query interrupted'; return null; } };`;
+    const { options } = plan(quotas, { waas_plan_usage: last, waas_plan_measured_at: 1 }, `do_action('waas_plan_measure');`, failing);
+    // Counted as 0 bytes, the database would let uploads past the plan and the failure would look like a success.
+    expect(options.waas_plan_usage).toEqual(last);
+    expect(options.waas_plan_measure_error.error).toBe('query interrupted');
+    expect(options.waas_plan_measured_at).toBe(1);
   });
 
   it('refuses an upload past the storage, counts the ones it lets through, and warns from 80%', () => {

@@ -129,77 +129,75 @@ export async function outsideChecks(
   fetchImpl: typeof fetch,
 ): Promise<{ httpsWorks: boolean; items: LaunchItem[] }> {
   const get = (url: string) => fetchImpl(url, { redirect: 'manual', signal: AbortSignal.timeout(PAGE_TIMEOUT_MS) });
-  const items: LaunchItem[] = [];
-  const home = `https://${domain}/`;
+  const https = await httpsCheck(domain, get);
+  const items: LaunchItem[] = [https.item];
+  items.push(
+    await redirectCheck(get, `http://${domain}/`, domain, {
+      id: 'http-redirect',
+      title: 'http:// sends visitors to https://',
+      status: 'fail',
+      pass: `Visitors who type http://${domain} are sent to the secure address.`,
+      wrong: (target) => `Visitors who type http://${domain} are not sent to the secure address${target ? ` (they go to ${target})` : ''}. If a redirect plugin or rule sends them elsewhere, remove it; otherwise write to support.`,
+      down: (why) => `http://${domain} did not answer (${why}). Check that the domain's A record is the only address it has, then write to support.`,
+    }),
+  );
+  if (baseDomain) {
+    items.push(
+      await redirectCheck(get, `https://${baseDomain}/`, domain, {
+        id: 'old-address',
+        title: 'Old address sends visitors to the new one',
+        status: 'warn',
+        pass: `Links to ${baseDomain} still work: they lead to ${domain}.`,
+        wrong: (target) => `${baseDomain} does not send visitors on to ${domain}${target ? ` (it goes to ${target})` : ''}. Links you shared with the old address may not reach the new one: write to support.`,
+        down: (why) => `${baseDomain} did not answer (${why}). Links you shared with the old address may not reach your website: write to support.`,
+      }),
+    );
+  }
+  if (https.homePage) items.push(await searchCheck(domain, https.homePage, pagePaths, get));
+  return { httpsWorks: https.works, items };
+}
 
+type Get = (url: string) => Promise<Response>;
+
+/** Whether the home page opens on https, with the page itself for the search check. */
+async function httpsCheck(domain: string, get: Get): Promise<{ works: boolean; item: LaunchItem; homePage: { response: Response; html: string } | null }> {
+  const home = `https://${domain}/`;
   let homePage: { response: Response; html: string } | null = null;
-  let httpsError: string | null = null;
+  let error: string | null = null;
   try {
     const response = await get(home);
     homePage = { response, html: await response.text() };
-    if (response.status >= 500) httpsError = `the website answered with an error (${response.status})`;
+    if (response.status >= 500) error = `the website answered with an error (${response.status})`;
   } catch (err) {
-    httpsError = reason(err);
+    error = reason(err);
   }
-  items.push(
-    httpsError === null
+  const item: LaunchItem =
+    error === null
       ? { id: 'https', title: 'Secure address', status: 'pass', detail: `Your website opens securely at ${home}` }
       : {
           id: 'https',
           title: 'Secure address',
           status: 'fail',
-          detail: `Your website does not open securely at ${home} yet (${httpsError}). Check that the domain's A record is the only address it has, then write to support so we can look at the certificate.`,
-        },
-  );
+          detail: `Your website does not open securely at ${home} yet (${error}). Check that the domain's A record is the only address it has, then write to support so we can look at the certificate.`,
+        };
+  return { works: error === null, item, homePage };
+}
 
+/** Whether `from` sends visitors on to `domain`; `status` is what a wrong answer counts as. */
+async function redirectCheck(
+  get: Get,
+  from: string,
+  domain: string,
+  text: { id: string; title: string; status: 'warn' | 'fail'; pass: string; wrong: (target: string | null) => string; down: (why: string) => string },
+): Promise<LaunchItem> {
+  const { id, title, status } = text;
   try {
-    const response = await get(`http://${domain}/`);
-    const target = redirectTarget(response, `http://${domain}/`);
-    items.push(
-      sendsTo(target, domain)
-        ? { id: 'http-redirect', title: 'http:// sends visitors to https://', status: 'pass', detail: `Visitors who type http://${domain} are sent to the secure address.` }
-        : {
-            id: 'http-redirect',
-            title: 'http:// sends visitors to https://',
-            status: 'fail',
-            detail: `Visitors who type http://${domain} are not sent to the secure address${target ? ` (they go to ${target})` : ''}. If a redirect plugin or rule sends them elsewhere, remove it; otherwise write to support.`,
-          },
-    );
+    const target = redirectTarget(await get(from), from);
+    if (sendsTo(target, domain)) return { id, title, status: 'pass', detail: text.pass };
+    return { id, title, status, detail: text.wrong(target) };
   } catch (err) {
-    items.push({
-      id: 'http-redirect',
-      title: 'http:// sends visitors to https://',
-      status: 'fail',
-      detail: `http://${domain} did not answer (${reason(err)}). Check that the domain's A record is the only address it has, then write to support.`,
-    });
+    return { id, title, status, detail: text.down(reason(err)) };
   }
-
-  if (baseDomain) {
-    try {
-      const response = await get(`https://${baseDomain}/`);
-      const target = redirectTarget(response, `https://${baseDomain}/`);
-      items.push(
-        sendsTo(target, domain)
-          ? { id: 'old-address', title: 'Old address sends visitors to the new one', status: 'pass', detail: `Links to ${baseDomain} still work: they lead to ${domain}.` }
-          : {
-              id: 'old-address',
-              title: 'Old address sends visitors to the new one',
-              status: 'warn',
-              detail: `${baseDomain} does not send visitors on to ${domain}${target ? ` (it goes to ${target})` : ''}. Links you shared with the old address may not reach the new one: write to support.`,
-            },
-      );
-    } catch (err) {
-      items.push({
-        id: 'old-address',
-        title: 'Old address sends visitors to the new one',
-        status: 'warn',
-        detail: `${baseDomain} did not answer (${reason(err)}). Links you shared with the old address may not reach your website: write to support.`,
-      });
-    }
-  }
-
-  if (homePage) items.push(await searchCheck(domain, homePage, pagePaths, get));
-  return { httpsWorks: httpsError === null, items };
 }
 
 /** Whether search engines may list the home page and every published page the store named. */
@@ -207,7 +205,7 @@ async function searchCheck(
   domain: string,
   homePage: { response: Response; html: string },
   pagePaths: string[],
-  get: (url: string) => Promise<Response>,
+  get: Get,
 ): Promise<LaunchItem> {
   const title = 'Search engines can list your pages';
   if (homePage.response.ok && hiddenFromSearch(homePage.response.headers, homePage.html)) {
@@ -281,52 +279,52 @@ async function storeChecks(deps: LaunchCheckDeps, row: Row, items: LaunchItem[],
 
 /** Checks one store whose domain points here; false when it should wait for its certificate and be tried again. */
 async function checkStore(deps: LaunchCheckDeps, row: Row, firstPointedAt: number): Promise<boolean> {
-  const fetchImpl = deps.fetch ?? publicFetch;
   const now = deps.now?.() ?? Date.now();
-  const outside = await outsideChecks(row.domain_name, row.base_domain, await storePages(deps, row), fetchImpl);
+  const outside = await outsideChecks(row.domain_name, row.base_domain, await storePages(deps, row), deps.fetch ?? publicFetch);
   // The certificate is made once the domain points here: give it time before calling https broken.
   if (!outside.httpsWorks && now - firstPointedAt < CERTIFICATE_WAIT_MS) return false;
 
-  const sendEmail = row.email !== false;
-  const to = sendEmail ? ownerEmail(row) : null;
+  const to = row.email !== false ? ownerEmail(row) : null;
   const store = outside.httpsWorks ? await storeChecks(deps, row, outside.items, to) : null;
-  const items: LaunchItem[] = store
-    ? store.items
-    : [
-        ...outside.items,
-        {
-          id: 'forms',
-          title: 'Forms send their entries',
-          status: 'fail',
-          detail: 'Your forms could not be tested because the website did not answer. Once the secure address works, press Check again.',
-        },
-      ];
-  let emailedTo: string | null = store?.emailed && to ? to : null;
-  if (to && !emailedTo) {
-    if (store && !items.some((i) => i.id === 'email')) {
-      items.push({
-        id: 'email',
-        title: 'Email from your website',
-        status: 'fail',
-        detail: 'Your website could not send this email, so it came from us instead. Check the sending domain on your My website card, or write to support.',
-      });
-    }
-    if (deps.mail) {
-      try {
-        const mail = await brandedMail(deps.pool, deps.mail, row.product_id);
-        await sendLaunchCheck({ ...mail, poweredBy: undefined }, to, { site: row.name, domain: row.domain_name, items });
-        emailedTo = to;
-      } catch (err) {
-        deps.log?.error(`Launch check of ${row.domain_name}: the email to ${to} failed: ${(err as Error).message}`);
-      }
-    }
-  }
+  const items: LaunchItem[] = store ? store.items : [...outside.items, FORMS_UNTESTED];
+  const emailedTo = store?.emailed && to ? to : to ? await emailInstead(deps, row, to, items, store !== null) : null;
   await deps.pool.query(
     'UPDATE tenant_launch_checks SET checked_at = now(), items = $2, emailed_to = $3 WHERE tenant_id = $1 AND domain_name = $4',
     [row.id, JSON.stringify(items), emailedTo, row.domain_name],
   );
   deps.log?.log(`Launch check of ${row.domain_name}: ${items.filter((i) => i.status !== 'pass').length} of ${items.length} need a look${emailedTo ? `, emailed ${emailedTo}` : ''}`);
   return true;
+}
+
+const FORMS_UNTESTED: LaunchItem = {
+  id: 'forms',
+  title: 'Forms send their entries',
+  status: 'fail',
+  detail: 'Your forms could not be tested because the website did not answer. Once the secure address works, press Check again.',
+};
+
+/**
+ * The owner's email when the store didn't send it, in the storefront's brand; the address it went to, or null.
+ * When the store answered but couldn't send, the list says so.
+ */
+async function emailInstead(deps: LaunchCheckDeps, row: Row, to: string, items: LaunchItem[], storeAnswered: boolean): Promise<string | null> {
+  if (storeAnswered && !items.some((i) => i.id === 'email')) {
+    items.push({
+      id: 'email',
+      title: 'Email from your website',
+      status: 'fail',
+      detail: 'Your website could not send this email, so it came from us instead. Check the sending domain on your My website card, or write to support.',
+    });
+  }
+  if (!deps.mail) return null;
+  try {
+    const mail = await brandedMail(deps.pool, deps.mail, row.product_id);
+    await sendLaunchCheck({ ...mail, poweredBy: undefined }, to, { site: row.name, domain: row.domain_name, items });
+    return to;
+  } catch (err) {
+    deps.log?.error(`Launch check of ${row.domain_name}: the email to ${to} failed: ${(err as Error).message}`);
+    return null;
+  }
 }
 
 /**

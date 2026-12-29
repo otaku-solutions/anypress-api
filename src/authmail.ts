@@ -218,7 +218,7 @@ export async function sendStoreMaintenanceFailed(mail: AuthMail, to: string, fai
 /** To the platform admins: the daily storage check (src/storagechecks.ts) flagged a store. */
 export async function sendStorageFlags(mail: AuthMail, to: string, flagged: { store: string; reasons: string[]; details: string[] }): Promise<void> {
   const lead = `Today's storage check flagged ${flagged.store}: ${flagged.reasons.join('; ')}.`;
-  const next = 'Nothing was changed on the store. The same flags tomorrow send no new email; /health shows storage.ok false until they clear.';
+  const next = 'The check refreshed the store\'s saved storage figure and restarted nothing. The same flags tomorrow send no new email; /health shows storage.ok false until they clear.';
   const html = layout(mail, { title: 'Store storage needs a look', lines: [lead, ...flagged.details], note: next });
   const text = `${lead}\n\n${flagged.details.join('\n')}\n\n${next}`;
   await send(mail, to, `Storage: ${flagged.store}`, html, text, 'storage check notice');

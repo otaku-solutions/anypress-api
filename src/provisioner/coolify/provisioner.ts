@@ -267,8 +267,9 @@ function wantsCache(phpConstants: Record<string, { value: string }> | null | und
  *    script by its hash (AGENT_FILE), which a container restarted outside Coolify keeps.
  * 28: the plan mu-plugin's Dolt size query names its answer (AS bytes), so WordPress's nightly check can read it.
  * 29: the plan mu-plugin records when it last measured the store and why a measurement failed; the agent's usage op reports both.
+ * 30: the plan mu-plugin keeps the last measurement and records the error when the MariaDB size query fails too.
  */
-export const STORE_SETUP = 29;
+export const STORE_SETUP = 30;
 
 const storeName = (storeId: string) => `store-${storeId}`;
 const versionName = (versionId: string) => `version-${versionId}`;

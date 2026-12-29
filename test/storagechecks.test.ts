@@ -31,12 +31,14 @@ const storePage = async (id: string) => ((await (await t.call('GET', `/admin/ten
 /** Sends through a stand-in toSend that records each email. */
 function mailbox() {
   const sent: { to: string; subject: string; text: string }[] = [];
+  const box = { sent, down: false, mail: { key: 'key', from: 'no-reply@anypress.example', brand: 'AnyPress', apiUrl: 'https://tosend.example' } };
   vi.stubGlobal('fetch', (async (_url: string, init: RequestInit) => {
+    if (box.down) return new Response(JSON.stringify({ message: 'down' }), { status: 503, headers: { 'Content-Type': 'application/json' } });
     const body = JSON.parse(String(init.body));
     sent.push({ to: body.to?.[0]?.email ?? body.to, subject: body.subject, text: body.text });
     return new Response(JSON.stringify({ id: 'msg' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
   }) as typeof fetch);
-  return { sent, mail: { key: 'key', from: 'no-reply@anypress.example', brand: 'AnyPress', apiUrl: 'https://tosend.example' } };
+  return box;
 }
 
 beforeAll(async () => {
@@ -49,6 +51,8 @@ beforeAll(async () => {
 beforeEach(async () => {
   await t.pool.query('DELETE FROM store_storage');
   await t.pool.query("DELETE FROM notifications WHERE type = 'store_storage.flagged'");
+  // Every store from earlier tests starts healthy, so each test sees only its own flags.
+  for (const store of t.provisioner.stores.values()) store.storage = reading();
 });
 afterEach(() => vi.unstubAllGlobals());
 afterAll(async () => {
@@ -63,7 +67,7 @@ describe('daily storage check', () => {
 
   describe('flags', () => {
     const now = Date.parse('2026-12-29T12:30:00Z');
-    const store = { id: 'x', name: 'Shop', size: 'medium', storage_packs: 0, history: true, date_created: new Date('2026-01-01'), last_bytes: null, last_flags: null };
+    const store = { id: 'x', name: 'Shop', size: 'medium', storage_packs: 0, history: true, date_created: new Date('2026-01-01'), last_bytes: null, first_checked_at: new Date('2026-12-01'), alerted_flags: null };
 
     it('gives none to a healthy store', () => {
       expect(storageFlags(store, reading({ selfMeasuredAt: '2026-12-29T03:00:00Z', doltBytes: GB }), now)).toEqual([]);
@@ -76,6 +80,9 @@ describe('daily storage check', () => {
       expect(storageFlags(store, reading({ selfMeasuredAt: null }), now)).toEqual(['self_check_stale']);
       // A store made yesterday hasn't had its first daily check yet.
       expect(storageFlags({ ...store, date_created: new Date('2026-12-28T20:00:00Z') }, reading({ selfMeasuredAt: null }), now)).toEqual([]);
+      // Nor has an older store the check first saw yesterday, or is seeing now: it writes the record at its next daily check.
+      expect(storageFlags({ ...store, first_checked_at: new Date('2026-12-28T12:30:00Z') }, reading({ selfMeasuredAt: null }), now)).toEqual([]);
+      expect(storageFlags({ ...store, first_checked_at: null }, reading({ selfMeasuredAt: null }), now)).toEqual([]);
     });
 
     it('flags a store at 90% of its storage, storage packs counted', () => {
@@ -135,6 +142,69 @@ describe('daily storage check', () => {
     const health = await checkHealth(t.pool, t.boss, false, false, undefined, true);
     expect(health.storage).toMatchObject({ ok: true, flagged: 0 });
     expect(publicHealth(health).storage).toEqual({ ok: true });
+  });
+
+  it('sends an alert again the next day when it could not be sent', async () => {
+    const store = await newTenant('Storage Retry');
+    t.provisioner.stores.get(store.id)!.storage = reading({ selfMeasureError: 'query interrupted' });
+    const box = mailbox();
+    const to = { mail: box.mail, to: ['admin@anypress.example'] };
+    box.down = true;
+    await runStorageCheck(t.pool, t.provisioner, to, quiet);
+    expect(box.sent).toHaveLength(0);
+    expect(await row(store.id)).toMatchObject({ flags: ['self_check_failed'], alerted_flags: [] });
+    box.down = false;
+    await runStorageCheck(t.pool, t.provisioner, to, quiet);
+    expect(box.sent.map((m) => m.subject)).toEqual(['Storage: Storage Retry']);
+    expect(await row(store.id)).toMatchObject({ alerted_flags: ['self_check_failed'] });
+    // Delivered: the same flag the day after sends nothing.
+    await runStorageCheck(t.pool, t.provisioner, to, quiet);
+    expect(box.sent).toHaveLength(1);
+    // Cleared, then back: a new alert.
+    t.provisioner.stores.get(store.id)!.storage = reading();
+    await runStorageCheck(t.pool, t.provisioner, to, quiet);
+    expect(await row(store.id)).toMatchObject({ flags: [], alerted_flags: [] });
+    t.provisioner.stores.get(store.id)!.storage = reading({ selfMeasureError: 'query interrupted' });
+    await runStorageCheck(t.pool, t.provisioner, to, quiet);
+    expect(box.sent).toHaveLength(2);
+  });
+
+  it('leaves paused stores out', async () => {
+    const store = await newTenant('Storage Paused');
+    t.provisioner.stores.get(store.id)!.storage = reading({ selfMeasuredAt: '2026-01-01T00:00:00Z' });
+    await runStorageCheck(t.pool, t.provisioner, {}, quiet);
+    expect((await row(store.id)).flags).toEqual(['self_check_stale']);
+    // Paused, its WordPress cron doesn't run: no new reading, and its saved flags don't make /health fail.
+    await t.pool.query('UPDATE tenants SET is_suspended = true WHERE id = $1', [store.id]);
+    await t.pool.query("UPDATE store_storage SET checked_at = now() - interval '1 hour' WHERE tenant_id = $1", [store.id]);
+    const before = (await row(store.id)).checked_at;
+    const outcome = await runStorageCheck(t.pool, t.provisioner, {}, quiet);
+    expect(outcome.flagged.some((f) => f.tenantId === store.id)).toBe(false);
+    expect((await row(store.id)).checked_at).toEqual(before);
+    expect((await storageCheckStatus(t.pool, true)).flagged).toBe(0);
+    await t.pool.query('UPDATE tenants SET is_suspended = false WHERE id = $1', [store.id]);
+  });
+
+  it('saves a good reading as it is, so History turned off clears its database size', async () => {
+    const store = await newTenant('Storage History Off');
+    t.provisioner.stores.get(store.id)!.storage = reading({ doltBytes: 2 * GB });
+    await runStorageCheck(t.pool, t.provisioner, {}, quiet);
+    t.provisioner.stores.get(store.id)!.storage = reading({ doltBytes: null, selfMeasuredAt: null });
+    await runStorageCheck(t.pool, t.provisioner, {}, quiet);
+    expect(await row(store.id)).toMatchObject({ dolt_bytes: null, self_measured_at: null });
+  });
+
+  it('reports storage not ok on /health when its status cannot be read', async () => {
+    const pool = new Proxy(t.pool, {
+      get: (target, key) =>
+        key === 'query'
+          ? (sql: unknown, ...rest: unknown[]) => (String(sql).includes('store_storage') ? Promise.reject(new Error('down')) : (target.query as any)(sql, ...rest))
+          : Reflect.get(target, key),
+    });
+    const health = await checkHealth(pool, t.boss, false, false, undefined, true);
+    expect(health.storage.ok).toBe(false);
+    expect(health.ok).toBe(true);
+    expect((await checkHealth(pool, t.boss, false, false, undefined, false)).storage.ok).toBe(true);
   });
 
   it('shows no reading on a store the check has not measured yet', async () => {

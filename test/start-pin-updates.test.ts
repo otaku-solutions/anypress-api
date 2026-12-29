@@ -52,6 +52,12 @@ describe('Start pin updates', () => {
     });
   });
 
+  it('fails before making a token when no repository is given', () => {
+    for (const REPOS of ['', '   ']) {
+      expect(() => runCheck({ CLIENT_ID: 'Iv23abc', HAS_KEY: 'true', REPOS })).toThrow();
+    }
+  });
+
   it('asks only for permission to run workflows, and only when the app is set up', () => {
     const token = steps.find((s) => s.id === 'token');
     expect(token?.uses).toBe('actions/create-github-app-token@v3');

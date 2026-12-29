@@ -261,8 +261,9 @@ function wantsCache(phpConstants: Record<string, { value: string }> | null | und
  * 27: the plan mu-plugin and the agent's usage operation measure a database on Dolt (a store with History) by the
  *    bytes its rows hold, not information_schema's sizes, which Dolt overstates by terabytes. Operations run the agent
  *    script by its hash (AGENT_FILE), which a container restarted outside Coolify keeps.
+ * 28: the plan mu-plugin's Dolt size query names its answer (AS bytes), so WordPress's nightly check can read it.
  */
-export const STORE_SETUP = 27;
+export const STORE_SETUP = 28;
 
 const storeName = (storeId: string) => `store-${storeId}`;
 const versionName = (versionId: string) => `version-${versionId}`;

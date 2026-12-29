@@ -526,7 +526,7 @@ function database_bytes(): int
     register_shutdown_function(static function () use ($sql): void {
         @unlink($sql);
     });
-    file_put_contents($sql, 'SELECT ' . implode(' + ', $parts) . ';');
+    file_put_contents($sql, 'SELECT ' . implode(' + ', $parts) . ' AS bytes;');
     $out = run('wp --path=' . ROOT . ' --skip-plugins --skip-themes db query --skip-column-names < ' . escapeshellarg($sql));
     @unlink($sql);
     // Only the number: stderr isn't in $out (run reports it when the query fails), so anything else is wrong.
@@ -1680,7 +1680,9 @@ function waas_plan_dolt_size_sql(array $columns): string
     foreach ($tables as $table => $lengths) {
         $parts[] = '(SELECT COALESCE(SUM(' . implode(' + ', $lengths) . '), 0) FROM `' . str_replace('`', '``', $table) . '`)';
     }
-    return $parts ? 'SELECT ' . implode(' + ', $parts) : 'SELECT 0';
+    // Named, because without a name the whole sum becomes the answer's column name, which PHP's MySQL driver can't
+    // read on a store with many columns ("Packet buffer wasn't big enough").
+    return 'SELECT ' . ($parts ? implode(' + ', $parts) : '0') . ' AS bytes';
 }
 
 /**

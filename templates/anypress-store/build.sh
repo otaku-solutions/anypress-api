@@ -68,8 +68,8 @@ fluent-cart-migrator 1.1.0-beta 69de5e9033dfad69ccbf4a7c4ece96d5e28f1fc23bb4a290
 "
 # AnyPress Blocks (the Popup block and more): a release of github.com/otaku-solutions/anypress-blocks, pinned by version
 # and checksum (from the release's SHA256SUMS). Active on every site type (roles.json).
-BLOCKS_VERSION=${BLOCKS_VERSION:-0.4.3}
-BLOCKS_SHA256=${BLOCKS_SHA256:-b5c77f49f37908bc545b79db247860330bdc40b5e2211a94ad66d7d2c22915e1}
+BLOCKS_VERSION=${BLOCKS_VERSION:-0.4.4}
+BLOCKS_SHA256=${BLOCKS_SHA256:-e58c61a2b9035452db979395c509344c66873410853d9b3f8f3431557be8d754}
 # The AnyPress block theme: a release of github.com/otaku-solutions/anypress-theme, pinned in theme.sh.
 THEME=anypress
 # shellcheck source=theme.sh

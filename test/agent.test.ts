@@ -826,7 +826,7 @@ esac
         .filter((f) => f.isFile())
         .reduce((sum, f) => sum + statSync(join(f.parentPath, f.name)).size, 0);
     /** Runs the agent's usage operation with a stand-in WP-CLI whose db query runs on the Dolt database. */
-    const agentUsage = () => {
+    const agentUsage = (failSize = false, tmp = tmpdir()) => {
       const bin = mkdtempSync(join(tmpdir(), 'waas-bin-'));
       chmodSync(bin, 0o755);
       // The agent calls wp --path=... --skip-plugins --skip-themes <command>. WP-CLI prints rows tab-separated, and
@@ -835,7 +835,7 @@ esac
         join(bin, 'wp'),
         `#!/bin/sh
 case "$4 $5" in
-  "db query") cd ${JSON.stringify(repo)} && if [ "$6" = --skip-column-names ]; then dolt sql -r csv; else dolt sql -r csv -q "$6"; fi | tail -n +2 | tr ',' '\\t' ;;
+  "db query") ${failSize ? 'if [ "$6" = --skip-column-names ]; then cat >/dev/null; echo "ERROR 1105: out of memory" >&2; exit 1; fi;' : ''} cd ${JSON.stringify(repo)} && if [ "$6" = --skip-column-names ]; then dolt sql -r csv; else dolt sql -r csv -q "$6"; fi | tail -n +2 | tr ',' '\\t' ;;
   "option update") [ "$6" = waas_plan_usage ] && printf '%s' "$7" > "$WAAS_ROOT/usage.json" ;;
 esac
 `,
@@ -843,7 +843,7 @@ esac
       chmodSync(join(bin, 'wp'), 0o755);
       try {
         const out = execFileSync('php', [AGENT, 'usage', Buffer.from('{}').toString('base64')], {
-          env: { ...process.env, WAAS_ROOT: root, PATH: `${bin}:${process.env.PATH}`, WAAS_DATABASE: 'dolt' },
+          env: { ...process.env, WAAS_ROOT: root, PATH: `${bin}:${process.env.PATH}`, WAAS_DATABASE: 'dolt', TMPDIR: tmp },
           encoding: 'utf8',
         });
         return JSON.parse(/^WAAS_RESULT (.*)$/m.exec(out)![1]!).storageBytes as number;
@@ -867,6 +867,23 @@ esac
 
     it('reports the same through the agent', () => {
       expect(agentUsage()).toBe(filesBytes() + ROW_BYTES);
+    });
+
+    it('leaves no query file behind when reading the size fails', () => {
+      const tmp = mkdtempSync(join(tmpdir(), 'waas-tmp-'));
+      chmodSync(tmp, 0o777);
+      try {
+        let out = '';
+        try {
+          agentUsage(true, tmp);
+        } catch (err) {
+          out = String((err as { stdout?: string }).stdout);
+        }
+        expect(out).toMatch(/WAAS_ERROR/);
+        expect(readdirSync(tmp).filter((f) => f.startsWith('waas-size'))).toEqual([]);
+      } finally {
+        rmSync(tmp, { recursive: true, force: true });
+      }
     });
 
     it('measures a database whose size query is longer than a command line may be', () => {

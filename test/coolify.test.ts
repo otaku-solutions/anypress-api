@@ -10,6 +10,15 @@ import { AGENT_COMMAND, AGENT_FILE, AGENT_GZ, AGENT_SCRIPT, CRON_LIMIT, ENV_VALU
 import { CRON_TASK, CoolifyProvisioner, formatMeta, moveReport, parseMeta, STORE_SETUP } from '../src/provisioner/coolify/provisioner.ts';
 import { S3 } from '../src/provisioner/s3.ts';
 
+const hasPhp = (() => {
+  try {
+    execFileSync('php', ['-v'], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+})();
+
 const COOLIFY = 'https://coolify.test';
 const S3_ENDPOINT = 'https://s3.test';
 const PROJECT = 'proj-waas-stores';
@@ -673,7 +682,7 @@ describe('CoolifyProvisioner', () => {
     expect(cloud.commands.at(-1)).toMatch(new RegExp(`^php ${AGENT_FILE} usage `));
   });
 
-  it('starts the agent container with its script under the name operations run', () => {
+  it.skipIf(!hasPhp)('starts the agent container with its script under the name operations run', () => {
     const dir = mkdtempSync(join(tmpdir(), 'waas-start-'));
     try {
       // The start command's first steps, writing into a scratch folder instead of /tmp.

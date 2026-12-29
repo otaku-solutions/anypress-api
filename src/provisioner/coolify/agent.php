@@ -522,12 +522,13 @@ function database_bytes(): int
     }
     // The query grows with every column: from a file, as a command-line argument it can pass Linux's 128 KB limit.
     $sql = tempnam(sys_get_temp_dir(), 'waas-size');
-    file_put_contents($sql, 'SELECT ' . implode(' + ', $parts) . ';');
-    try {
-        $out = run('wp --path=' . ROOT . ' --skip-plugins --skip-themes db query --skip-column-names < ' . escapeshellarg($sql));
-    } finally {
+    // Removed at shutdown too: a failed query ends the agent through fail(), which skips the unlink below.
+    register_shutdown_function(static function () use ($sql): void {
         @unlink($sql);
-    }
+    });
+    file_put_contents($sql, 'SELECT ' . implode(' + ', $parts) . ';');
+    $out = run('wp --path=' . ROOT . ' --skip-plugins --skip-themes db query --skip-column-names < ' . escapeshellarg($sql));
+    @unlink($sql);
     // Only the number: stderr isn't in $out (run reports it when the query fails), so anything else is wrong.
     ctype_digit($out) || fail('could not read the database size');
     return (int) $out;

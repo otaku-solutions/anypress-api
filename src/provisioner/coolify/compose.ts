@@ -309,8 +309,8 @@ const cronRun = (wp: string) =>
 
 export const AGENT_COMMAND = [
   "file_put_contents('/tmp/waas-agent.php', gzdecode(base64_decode(getenv('WAAS_AGENT_GZ'))));",
-  // The same script under its own name (AGENT_FILE), which operations run.
-  "copy('/tmp/waas-agent.php', '/tmp/waas-agent-' . substr(hash_file('sha256', '/tmp/waas-agent.php'), 0, 12) . '.php');",
+  // The same script under its own name (AGENT_FILE), which operations run: renamed into place, never half-written.
+  "copy('/tmp/waas-agent.php', '/tmp/waas-agent.start') && rename('/tmp/waas-agent.start', '/tmp/waas-agent-' . substr(hash_file('sha256', '/tmp/waas-agent.php'), 0, 12) . '.php');",
   'sleep(random_int(60, 300));',
   'while (true) {',
   `if (is_file('${CRON_FILE}') && !is_file('${SUSPENDED_FILE}')) {`,

@@ -38,8 +38,8 @@ VENDORED="
 fluent-toolkit 2.1.4 2441af4234fa809022962dca0032a7f7fb3d5d1bb79d185ec9f2b1577fad2c6a
 "
 # AnyPress Blocks and the AnyPress theme: the same releases the store template pins (its build.sh and theme.sh).
-BLOCKS_VERSION=${BLOCKS_VERSION:-0.4.3}
-BLOCKS_SHA256=${BLOCKS_SHA256:-b5c77f49f37908bc545b79db247860330bdc40b5e2211a94ad66d7d2c22915e1}
+BLOCKS_VERSION=${BLOCKS_VERSION:-0.4.4}
+BLOCKS_SHA256=${BLOCKS_SHA256:-e58c61a2b9035452db979395c509344c66873410853d9b3f8f3431557be8d754}
 THEME=anypress
 # shellcheck source=../anypress-store/theme.sh
 . "$(dirname "$0")/../anypress-store/theme.sh"

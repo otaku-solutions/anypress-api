@@ -1,6 +1,7 @@
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,6 +26,19 @@ const hasDolt = (() => {
     return false;
   }
 })();
+
+/** Waits until a server takes connections on the port (up to 20 seconds). */
+const waitForPort = async (port: number) => {
+  for (let i = 0; i < 200; i++) {
+    const open = await new Promise<boolean>((resolve) => {
+      const socket = connect(port, '127.0.0.1', () => (socket.end(), resolve(true)));
+      socket.on('error', () => resolve(false));
+    });
+    if (open) return;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error(`nothing listens on port ${port}`);
+};
 
 describe.skipIf(!hasPhp)('store agent: suspension page', () => {
   let root: string;
@@ -893,6 +907,39 @@ esac
       execFileSync('dolt', ['sql'], { cwd: repo, input: sql });
       execFileSync('chmod', ['-R', 'a+rwX', repo]);
       expect(agentUsage()).toBe(filesBytes() + ROW_BYTES);
+    });
+
+    it("measures through PHP's MySQL driver, as WordPress's nightly check does", async () => {
+      // 200 long-named columns make a size query of about 9 KB. Unnamed, the whole query comes back as the answer's
+      // column name, which PHP's MySQL driver can't read ("Packet buffer wasn't big enough"): the nightly check then
+      // kept the last number on every store with History.
+      const columns = Array.from({ length: 200 }, (_, i) => `column_number_${String(i).padStart(3, '0')} text`).join(', ');
+      dolt(`CREATE TABLE wp_wide (id int PRIMARY KEY, ${columns}); INSERT INTO wp_wide (id, column_number_000) VALUES (1, 'hello');`);
+      const port = 33000 + Math.floor(Math.random() * 2000);
+      const server = spawn('dolt', ['sql-server', '--host', '127.0.0.1', '--port', String(port)], { cwd: repo, stdio: 'ignore' });
+      try {
+        await waitForPort(port);
+        const mysqliDb = `
+          define('ARRAY_A', 'ARRAY_A');
+          class MysqliDb {
+            public $last_error = '';
+            private $db;
+            function __construct() { $this->db = new mysqli('127.0.0.1', 'root', '', 'wordpress', ${port}); }
+            function prepare($sql, ...$args) { return vsprintf(str_replace('%s', "'%s'", $sql), $args); }
+            function get_results($sql, $output) { $r = $this->query($sql); return $r ? $r->fetch_all(MYSQLI_ASSOC) : []; }
+            function get_var($sql) { $r = $this->query($sql); $row = $r ? $r->fetch_row() : null; return $row[0] ?? null; }
+            function query($sql) {
+              $this->last_error = '';
+              try { return $this->db->query($sql); } catch (Throwable $e) { $this->last_error = $e->getMessage(); return false; }
+            }
+          }
+          $wpdb = new MysqliDb();`;
+        const { options } = plan({ ...quotas, WAAS_DATABASE: 'dolt' }, {}, `do_action('waas_plan_measure');`, mysqliDb);
+        // id 1 (1 byte) and "hello" (5 bytes) on top of the options' rows.
+        expect(options.waas_plan_usage.bytes).toBe(filesBytes() + ROW_BYTES + 6);
+      } finally {
+        server.kill();
+      }
     });
   });
 });

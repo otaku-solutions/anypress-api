@@ -143,7 +143,7 @@ const WRONG_CONTAINER = /php: not found|Could not open input file: \/tmp\/waas-a
  * (it started from an older compose file, or was restarted outside Coolify before the script was swapped in), or an
  * agent older than this API got the command. exec then swaps the current script in and runs the operation again.
  */
-const STALE_AGENT = new RegExp(`unknown operation|Could not open input file: ${AGENT_FILE.replace(/[.]/g, '\\.')}`);
+const staleAgent = (message: string) => message.includes('unknown operation') || message.includes(`Could not open input file: ${AGENT_FILE}`);
 /** Tries per agent command when it keeps landing in the wrong container. */
 const WRONG_CONTAINER_ATTEMPTS = 4;
 
@@ -600,8 +600,8 @@ export class CoolifyProvisioner implements Provisioner {
     try {
       return await this.execOnce(uuid, op, args);
     } catch (err) {
-      // The container doesn't run this API's agent script (STALE_AGENT): swap it in, once.
-      if (!(err instanceof Error && STALE_AGENT.test(err.message)) || !(await this.swapAgent(uuid))) throw err;
+      // The container doesn't run this API's agent script (staleAgent): swap it in, once.
+      if (!(err instanceof Error && staleAgent(err.message)) || !(await this.swapAgent(uuid))) throw err;
       return this.execOnce(uuid, op, args);
     }
   }

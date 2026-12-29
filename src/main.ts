@@ -95,7 +95,7 @@ if (renamed) console.log(`Pushing renamed constants to ${renamed} site(s)`);
 // Each new AnyPress Host release pushed to every ready-made storefront (docs/host-updates.md), checked every 15 minutes.
 await startHostUpdates({ pool, boss, releases, storefrontProductId: config.storefrontProductId });
 // In the background: a store already up to date costs two Coolify lookups.
-void maintainStores(pool, provisioner, config);
+void maintainStores(pool, provisioner, config, console, { mail: config.auth?.mail, to: config.jobAlerts });
 
 // Sign-in for people (docs/accounts.md), when AUTH_URL and AUTH_SECRET are set.
 const auth = config.auth ? createAuth(pool, config.auth) : undefined;

@@ -37,6 +37,8 @@ interface Service {
   started: number;
   /** After a restart call: reads that still show the old healthy status, then reads that show it down. */
   restarting?: { stale: number; down: number };
+  /** A restart that left the containers down: Coolify skips every task, and its statuses read `deadRestarts.looks`. */
+  dead?: boolean;
 }
 
 /** An in-memory Coolify API and S3 bucket, served through a fetch stub. */
@@ -45,7 +47,7 @@ class FakeCloud {
   services = new Map<string, Service>();
   tasks = new Map<
     string,
-    { service: string; name: string; command: string; container: string; frequency: string; timeout: number; enabled: boolean; executions: { uuid: string; status: string; message: string }[] }
+    { service: string; name: string; command: string; container: string; frequency: string; timeout: number; enabled: boolean; executions: { uuid: string; status: string; message: string; finished_at?: string }[] }
   >();
   objects = new Map<string, Uint8Array>();
   calls: string[] = [];
@@ -65,6 +67,11 @@ class FakeCloud {
   longestCommand = 0;
   /** How a restart looks through the API (Coolify's statuses lag the restart call). */
   restartPhases = { stale: 2, down: 2 };
+  /**
+   * How many of the next restarts leave the Service's containers down, as on 2026-12-28 while other apps built on the
+   * server, and what Coolify's statuses read meanwhile: still healthy (they lag), or degraded.
+   */
+  deadRestarts = { count: 0, looks: 'degraded:unhealthy' };
   /** Agent commands that ran while a restart was still under way, in containers about to stop. */
   execsDuringRestart = 0;
   private seq = 0;
@@ -122,6 +129,7 @@ class FakeCloud {
           r.down--;
           status = 'exited';
         } else service.restarting = undefined;
+        if (service.dead && !service.restarting) status = this.deadRestarts.looks;
         const fqdn = service.urls?.find((u: { name: string }) => u.name === 'wordpress')?.url ?? null;
         return json(200, {
           ...service,
@@ -147,7 +155,11 @@ class FakeCloud {
         // Coolify refuses to start a Service that is already up.
         if (rest === '/start' && service.started) return json(400, { message: 'Service is already running.' });
         service.started++;
-        if (rest === '/restart') service.restarting = { ...this.restartPhases };
+        if (rest === '/restart') {
+          service.restarting = { ...this.restartPhases };
+          service.dead = this.deadRestarts.count > 0;
+          if (service.dead) this.deadRestarts.count--;
+        }
         return json(200, { message: 'queued' });
       }
       if (rest === '/stop' && method === 'POST') {
@@ -182,6 +194,10 @@ class FakeCloud {
       if ((m = /^\/scheduled-tasks\/([^/]+)\/execute$/.exec(rest)) && method === 'POST') {
         const task = this.tasks.get(m[1]!)!;
         if (service.restarting) this.execsDuringRestart++;
+        if (service.dead) {
+          task.executions.push({ uuid: `exec-${++this.seq}`, status: 'skipped', message: 'Skipped: the resource has no running container', finished_at: 'now' });
+          return json(200, { message: 'queued' });
+        }
         this.commands.push(task.command);
         if (task.command.startsWith('base64 -d ')) {
           // swapAgent's step: the staged PHP, which downloads the agent script from the bucket.
@@ -581,6 +597,41 @@ describe('CoolifyProvisioner', () => {
     expect(parse(store.compose).services.extra).toBeDefined();
     cloud.leftoverDatabases = [{ name: 'extra', status: 'exited' }];
     await expect(p.updateStore({ storeId: STORE_ID, size: 'medium' })).rejects.toThrow('did not become healthy');
+  });
+
+  it('restarts a store once more when a restart leaves no running container', async () => {
+    p = provisioner(cloud, { deployTimeoutMs: 50 });
+    await p.createStore(storeInput);
+    const store = [...cloud.services.values()].find((s) => s.name === `store-${STORE_ID}`)!;
+    store.description = `WaaS store, version ${VERSION_ID}, setup ${STORE_SETUP - 1}, size small`;
+    store.compose = 'old compose';
+    // Coolify's statuses read healthy again, but the containers are gone and it skips the agent's ping.
+    cloud.deadRestarts = { count: 1, looks: 'running:healthy' };
+    const restarts = () => cloud.calls.filter((c) => c === `POST /services/${store.uuid}/restart`).length;
+    const before = restarts();
+
+    expect(await p.ensureStoreSetup({ storeId: STORE_ID, size: 'small' })).toBe('updated');
+    expect(restarts()).toBe(before + 2);
+    expect(store.dead).toBe(false);
+    expect(cloud.agentOps.at(-1)?.op).toBe('configure');
+    expect(store.description).toBe(`WaaS store, version ${VERSION_ID}, setup ${STORE_SETUP}, size small`);
+  });
+
+  it('restarts a store once more when it stays unhealthy past the deadline, and fails after that', async () => {
+    p = provisioner(cloud, { deployTimeoutMs: 50 });
+    await p.createStore(storeInput);
+    const store = [...cloud.services.values()].find((s) => s.name === `store-${STORE_ID}`)!;
+    const restarts = () => cloud.calls.filter((c) => c === `POST /services/${store.uuid}/restart`).length;
+
+    cloud.deadRestarts = { count: 1, looks: 'degraded:unhealthy' };
+    await p.updateStore({ storeId: STORE_ID, size: 'medium' });
+    expect(restarts()).toBe(2);
+    expect(store.description).toBe(`WaaS store, version ${VERSION_ID}, setup ${STORE_SETUP}, size medium`);
+
+    // Down after both restarts: it fails, and the record keeps the old size, so the next start tries again.
+    cloud.deadRestarts = { count: 2, looks: 'degraded:unhealthy' };
+    await expect(p.updateStore({ storeId: STORE_ID, size: 'large' })).rejects.toThrow('did not become healthy (degraded:unhealthy');
+    expect(restarts()).toBe(4);
   });
 
   it("gives a community store its object cache back on a move when its record lost it", async () => {

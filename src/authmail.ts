@@ -205,6 +205,16 @@ export async function sendRestoreTestFailed(mail: AuthMail, to: string, test: { 
   await send(mail, to, `Failed: restore test of ${test.store}`, html, text, 'restore test notice');
 }
 
+/** To the platform admins: store maintenance on the API's start left stores it could not bring up to date. */
+export async function sendStoreMaintenanceFailed(mail: AuthMail, to: string, failures: { store: string; step: string; error: string }[]): Promise<void> {
+  const lead = `${failures.length === 1 ? 'One store' : `${failures.length} stores`} could not be brought up to date when the API started. A store whose restart failed may be down.`;
+  const next = 'Each one is tried again on the next start of the API. A store that is down comes back with a restart in Coolify.';
+  const code = failures.map((f) => `${f.store}: ${f.step}: ${f.error}`).join('\n').slice(0, 4000);
+  const html = layout(mail, { title: 'Store maintenance failed', lines: [lead], code, note: next });
+  const text = `${lead}\n\n${code}\n\n${next}`;
+  await send(mail, to, `Failed: store maintenance on ${failures.length} ${failures.length === 1 ? 'store' : 'stores'}`, html, text, 'store maintenance notice');
+}
+
 /** To the applicant: not approved. */
 export async function sendApplicationDeclined(mail: AuthMail, to: string, app: ApplicationMail): Promise<void> {
   const lead = `Hi ${app.name}, thanks for applying to sell websites with ${mail.brand} as ${app.business}.`;

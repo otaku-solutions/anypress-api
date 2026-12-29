@@ -137,6 +137,8 @@ const OP_STEPS: Partial<Record<string, StepKey>> = {
 };
 const STAGE_CHUNK = 200;
 /** What a task's output says when Coolify ran it in the database or WordPress container: the agent never started. */
+/** Coolify skipped a task because none of the Service's containers runs. */
+const NO_RUNNING_CONTAINER = /no running container/i;
 const WRONG_CONTAINER = /php: not found|Could not open input file: \/tmp\/waas-agent\.php/;
 /**
  * What an operation's error says when the agent container doesn't run this API's agent script: it has no AGENT_FILE
@@ -540,7 +542,11 @@ export class CoolifyProvisioner implements Provisioner {
     return service.uuid;
   }
 
-  /** Waits until every container of the Service runs and none is unhealthy. */
+  /**
+   * Waits until every container of the Service runs and none is unhealthy. Coolify's statuses lag the containers: they
+   * can still read healthy while the containers are gone, and Coolify then skips the agent's ping ("the resource has no
+   * running container"). That counts as not up yet, not as a failure.
+   */
   async waitHealthy(uuid: string): Promise<void> {
     const deadline = Date.now() + (this.config.deployTimeoutMs ?? 10 * 60_000);
     let last: string;
@@ -549,8 +555,13 @@ export class CoolifyProvisioner implements Provisioner {
       last = statuses.join(', ') || 'unknown';
       if (allHealthy(statuses)) {
         // The agent is the last container up; a ping confirms it can run commands.
-        await this.exec(uuid, 'ping', {});
-        return;
+        try {
+          await this.exec(uuid, 'ping', {});
+          return;
+        } catch (err) {
+          if (!(err instanceof Error && NO_RUNNING_CONTAINER.test(err.message))) throw err;
+          last = err.message;
+        }
       }
       if (Date.now() > deadline) break;
       await this.sleep(this.pollMs);
@@ -580,8 +591,21 @@ export class CoolifyProvisioner implements Provisioner {
    * old containers just before they stop. So first wait until a status shows the restart, then
    * wait for healthy. If no status ever shows it (a restart faster than Coolify's check), go on
    * after restartSeenTimeoutMs.
+   *
+   * A restart that doesn't come back (no running container, or not healthy by the deadline) is restarted once more
+   * before it fails: on a server busy building other apps, Coolify sometimes leaves a store's containers down after a
+   * restart, and one more restart brings them up (2026-12-28, three stores down until restarted by hand).
    */
   private async restart(uuid: string) {
+    try {
+      await this.restartOnce(uuid);
+    } catch (err) {
+      console.error(`Coolify: service ${uuid} did not come back after a restart, restarting it once more: ${(err as Error).message}`);
+      await this.restartOnce(uuid);
+    }
+  }
+
+  private async restartOnce(uuid: string) {
     step('start');
     await this.coolify.restartService(uuid);
     const deadline = Date.now() + (this.config.restartSeenTimeoutMs ?? 3 * 60_000);

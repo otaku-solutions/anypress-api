@@ -1,3 +1,4 @@
+import { sendStoreMaintenanceFailed, type AuthMail } from './authmail.ts';
 import type { Pool } from './db.ts';
 import { ensureStoreSender, type MailboxDomains } from './mailcount.ts';
 import { storeSenders } from './maildomains.ts';
@@ -12,13 +13,20 @@ import { Status } from './status.ts';
  * record (Provisioner.ensureStoreSetup), and its scheduled jobs run on their own
  * (Provisioner.ensureStoreCron). Mail goes first: a store whose mail changes gets the current setup with
  * the same restart. Run on startup, three stores at a time. One store or step failing does not stop the others; it
- * is logged and tried again on the next start.
+ * is logged and tried again on the next start, and the failures are emailed to the platform admins (`alerts`,
+ * JOB_ALERT_EMAILS) at the end, since a store whose restart failed may be down.
  */
-export async function maintainStores(pool: Pool, provisioner: Provisioner, domains: MailboxDomains, log: Pick<Console, 'log' | 'error'> = console): Promise<void> {
-  let stores: { id: string; size: Size }[];
+export async function maintainStores(
+  pool: Pool,
+  provisioner: Provisioner,
+  domains: MailboxDomains,
+  log: Pick<Console, 'log' | 'error'> = console,
+  alerts: { mail?: AuthMail; to?: string[] } = {},
+): Promise<void> {
+  let stores: { id: string; size: Size; name?: string | null }[];
   let senders: Map<string, StoreSender>;
   try {
-    stores = (await pool.query('SELECT id, size FROM tenants WHERE status = $1 ORDER BY date_created, id', [Status.Done])).rows;
+    stores = (await pool.query('SELECT id, size, name FROM tenants WHERE status = $1 ORDER BY date_created, id', [Status.Done])).rows;
     senders = await storeSenders(pool);
   } catch (err) {
     log.error(`Store maintenance skipped: ${(err as Error).message}`);
@@ -29,23 +37,29 @@ export async function maintainStores(pool: Pool, provisioner: Provisioner, domai
     { what: 'store setup', run: (storeId: string, size: Size) => provisioner.ensureStoreSetup({ storeId, size }) },
     { what: 'cron task', run: (storeId: string) => provisioner.ensureStoreCron({ storeId }) },
   ];
+  const failures: { store: string; step: string; error: string }[] = [];
   // A few stores at a time: each one's steps in order, and never more than MAINTENANCE_AT_ONCE stores restarting
   // together on the one server.
   let next = 0;
   const worker = async () => {
     while (next < stores.length) {
-      const { id: storeId, size } = stores[next++]!;
+      const { id: storeId, size, name } = stores[next++]!;
       for (const step of steps) {
         try {
           const result = await step.run(storeId, size);
           if (result !== 'unchanged') log.log(`Store ${storeId}: ${step.what} ${result}`);
         } catch (err) {
           log.error(`Store ${storeId}: ${step.what} not ensured: ${(err as Error).message}`);
+          failures.push({ store: name ? `${name} (${storeId})` : storeId, step: step.what, error: (err as Error).message });
         }
       }
     }
   };
   await Promise.all(Array.from({ length: Math.min(MAINTENANCE_AT_ONCE, stores.length) }, worker));
+  if (!failures.length || !alerts.mail) return;
+  for (const address of alerts.to ?? []) {
+    await sendStoreMaintenanceFailed(alerts.mail, address, failures).catch((err: Error) => log.error(`Store maintenance alert not sent: ${err.message}`));
+  }
 }
 
 /** How many stores maintainStores works on at once. */

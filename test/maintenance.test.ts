@@ -1,9 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Pool } from '../src/db.ts';
 import { maintainStores } from '../src/maintenance.ts';
 import { FakeProvisioner } from '../src/provisioner/fake.ts';
 
 describe('maintainStores', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
   it('brings every live store up to date, and one failure does not stop the rest', async () => {
     const queries: unknown[][] = [];
     const pool = {
@@ -70,5 +72,38 @@ describe('maintainStores', () => {
     expect(most).toBe(3);
     for (const id of ids) expect(order.filter((o) => o.startsWith(`${id} `))).toEqual([`${id} mail`, `${id} setup`, `${id} cron`]);
     expect(order).toHaveLength(ids.length * 3);
+  });
+
+  it('emails the admins every store it could not bring up to date, once, after all stores ran', async () => {
+    const pool = {
+      query: async (sql: string) =>
+        sql.includes('tenant_') ? { rows: [] } : { rows: [{ id: 'a', size: 'small', name: 'Acme' }, { id: 'b', size: 'small', name: null }, { id: 'c', size: 'small' }] },
+    } as unknown as Pool;
+    const provisioner = new FakeProvisioner();
+    provisioner.ensureStoreMail = async () => 'unchanged';
+    provisioner.ensureStoreCron = async () => 'unchanged';
+    provisioner.ensureStoreSetup = async ({ storeId }) => {
+      if (storeId === 'c') return 'unchanged';
+      throw new Error(`Coolify: service svc-${storeId} did not become healthy (degraded:unhealthy)`);
+    };
+    const sent: { to: string; subject: string; text: string }[] = [];
+    vi.stubGlobal('fetch', (async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body));
+      sent.push({ to: body.to?.[0]?.email ?? body.to, subject: body.subject, text: body.text });
+      return new Response(JSON.stringify({ id: 'msg' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }) as typeof fetch);
+    const mail = { key: 'key', from: 'no-reply@waas.example', brand: 'WaaS', apiUrl: 'https://tosend.example' };
+
+    await maintainStores(pool, provisioner, { storesDomain: 'stores.waas.example', platformDomain: 'waas.example' }, { log: () => {}, error: () => {} }, { mail, to: ['ops@waas.example'] });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ to: 'ops@waas.example', subject: 'Failed: store maintenance on 2 stores' });
+    expect(sent[0]!.text).toContain('Acme (a): store setup: Coolify: service svc-a did not become healthy (degraded:unhealthy)');
+    expect(sent[0]!.text).toContain('b: store setup: Coolify: service svc-b did not become healthy');
+
+    // Nothing failed: no email.
+    sent.length = 0;
+    provisioner.ensureStoreSetup = async () => 'unchanged';
+    await maintainStores(pool, provisioner, { storesDomain: 'stores.waas.example', platformDomain: 'waas.example' }, { log: () => {}, error: () => {} }, { mail, to: ['ops@waas.example'] });
+    expect(sent).toEqual([]);
   });
 });

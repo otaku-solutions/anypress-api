@@ -1,6 +1,6 @@
 // Reading references to build sites from (src/references.ts, src/referencesite.ts, docs/references.md): websites on
 // Shopify, WordPress, Squarespace and anything else (every page, the platform's own data first, a coverage list), a
-// Figma file and a document, each into the same bundle. Firecrawl, Figma and the sites are fakes. Responses are
+// Figma file, a document and a picture, each into the same bundle. Firecrawl, Figma, Claude and the sites are fakes. Responses are
 // checked against openapi/waas-provisioning-api.yaml.
 import { gzipSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -113,10 +113,48 @@ const sqSitemap: Record<string, () => Response> = {
 };
 
 /** The sites' own pages and data. */
+/** A tiny PNG's first bytes: enough for a fake reader. */
+const PNG = Buffer.from('89504e470d0a1a0a', 'hex');
+const pictureCalls: any[] = [];
+/** What the fake Claude sees in a picture, and the answer it gives (a refusal for refuse.png). */
+const pictureRead = {
+  what: 'a bakery flyer',
+  title: 'Crumb & Co',
+  colorScheme: 'light',
+  colors: [
+    { role: 'primary', hex: '#c2410c' },
+    { role: 'background', hex: '#fffbeb' },
+    { role: 'primary', hex: '#000000' },
+    { role: 'accent', hex: 'orange' },
+  ],
+  headingType: { style: 'serif', looksLike: 'Playfair Display' },
+  bodyType: { style: 'sans-serif', looksLike: null },
+  corners: 'rounded',
+  sections: [
+    { name: 'Hero', layout: 'Big photo of bread on the right, heading and button on the left', text: ['Fresh bread every morning', 'Order now'] },
+    { name: 'Footer', layout: 'One centred line on a dark band', text: ['12 Main St'] },
+  ],
+};
+const images: NonNullable<ReferenceReaders['images']> = {
+  beta: {
+    messages: {
+      parse: (async (params: any) => {
+        pictureCalls.push(params);
+        const refused = params.messages[0].content[0].source.data === Buffer.from('refuse').toString('base64');
+        return refused ? { stop_reason: 'refusal', parsed_output: null } : { stop_reason: 'end_turn', parsed_output: pictureRead };
+      }) as any,
+    },
+  },
+};
+
 const siteFetch = (async (input: string | URL | Request) => {
   const url = new URL(String(input));
   const route = url.pathname + (url.searchParams.get('format') ? '?format=json' : '');
   switch (url.hostname) {
+    case 'pics.example':
+      if (url.pathname === '/flyer.png') return new Response(PNG, { headers: { 'content-type': 'image/png' } });
+      if (url.pathname === '/page.png') return html('<p>not a picture</p>');
+      break;
     case 'example.com':
       if (url.pathname === '/') return html('<link href="https://cdn.shopify.com/s/theme.css">');
       if (url.pathname === '/collections.json') return json({ collections: [{ title: 'Shoes', handle: 'shoes', description: '<p>All our shoes</p>' }] });
@@ -172,6 +210,8 @@ const readers: ReferenceReaders = {
   firecrawl: firecrawl as unknown as NonNullable<ReferenceReaders['firecrawl']>,
   siteFetch,
   pollMs: 10,
+  images,
+  imageModel: 'claude-test-model',
   figmaToken: 'figma-test-token',
   figmaFetch: (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
@@ -247,6 +287,13 @@ describe('reference input', () => {
     expect(parseReferenceInput({ url: 'example.com', maxPages: 20 }, 100).maxPages).toBe(20);
     expect(parseReferenceInput({ url: 'https://example.com/menu.PDF' }).kind).toBe('document');
     expect(parseReferenceInput({ file: { name: 'brief.docx', data: Buffer.from('hi').toString('base64') } })).toMatchObject({ kind: 'document', source: 'brief.docx' });
+    expect(parseReferenceInput({ file: { name: 'flyer.PNG', data: PNG.toString('base64') } })).toMatchObject({ kind: 'image', upload: { type: 'image/png' } });
+    expect(parseReferenceInput({ file: { name: 'shot', contentType: 'image/webp', data: PNG.toString('base64') } })).toMatchObject({ kind: 'image', upload: { type: 'image/webp' } });
+    expect(parseReferenceInput({ url: 'https://pics.example/menu.jpeg' }).kind).toBe('image');
+    expect(() => parseReferenceInput({ file: { name: 'IMG_0001.HEIC', data: 'aGk=' } })).toThrow(/JPEG/);
+    expect(() => parseReferenceInput({ file: { name: 'photo', contentType: 'image/heic', data: 'aGk=' } })).toThrow(/JPEG/);
+    expect(() => parseReferenceInput({ url: 'https://pics.example/logo.svg' })).toThrow(/PNG or JPEG/);
+    expect(() => parseReferenceInput({ file: { name: 'a.exe', data: 'aGk=' } })).toThrow(/PNG, JPEG, WebP or GIF/);
     for (const bad of [{}, { url: 'ftp://example.com' }, { url: 'https://u:p@example.com' }, { url: 'https://example.com', maxPages: 501 }, { file: { name: 'a.exe', data: 'aGk=' } }, { url: 'https://example.com', file: { name: 'a.pdf', data: 'aGk=' } }]) {
       expect(() => parseReferenceInput(bad)).toThrow();
     }
@@ -263,7 +310,7 @@ describe('reading references', () => {
   });
 
   it('reads every page of a Shopify shop, its products from products.json, and accounts for every address', async () => {
-    t.deps.config.references = { firecrawlApiKey: 'fc-test', figmaToken: 'figma-test-token', readsPerMonth: 8, creditsPerMonth: 1000, maxPagesPerRead: 50 };
+    t.deps.config.references = { firecrawlApiKey: 'fc-test', figmaToken: 'figma-test-token', anthropicApiKey: 'sk-test', readsPerMonth: 10, creditsPerMonth: 1000, maxPagesPerRead: 50 };
     const r = await read({ url: 'https://example.com' });
     expect(r.statusCode).toBe(1);
     const b = r.bundle;
@@ -419,11 +466,44 @@ describe('reading references', () => {
     expect(rows[0].upload).toBeNull();
   });
 
+  it('reads an uploaded picture with Claude: sections, words, estimated colours and type, no credits', async () => {
+    const before = pictureCalls.length;
+    const r = await read({ file: { name: 'flyer.png', data: PNG.toString('base64') } });
+    expect(r).toMatchObject({ kind: 'image', statusCode: 1, creditsUsed: 0, source: 'flyer.png' });
+    const call = pictureCalls[before];
+    expect(call).toMatchObject({ model: 'claude-test-model', fallbacks: 'default' });
+    expect(call.messages[0].content[0]).toEqual({ type: 'image', source: { type: 'base64', media_type: 'image/png', data: PNG.toString('base64') } });
+    const b = r.bundle;
+    expect(b.title).toBe('Crumb & Co');
+    // The first colour given for a role wins; anything that isn't #rrggbb is left out.
+    expect(b.design.colors).toEqual({ primary: '#C2410C', background: '#FFFBEB' });
+    expect(b.design).toMatchObject({ fonts: { heading: 'Playfair Display', body: 'sans-serif' }, radius: '12px', colorScheme: 'light' });
+    expect(b.pages[0].sections[0]).toEqual({ name: 'Hero', text: ['Big photo of bread on the right, heading and button on the left', 'Fresh bread every morning', 'Order now'] });
+    expect(b.pages[0].text).toContain('## Footer');
+    expect(b.notes.join(' ')).toContain('estimates');
+    const { rows } = await t.pool.query('SELECT upload FROM site_references WHERE id = $1', [r.id]);
+    expect(rows[0].upload).toBeNull();
+  });
+
+  it('reads a picture from its link, and says when a link is not a picture or the picture is refused', async () => {
+    const notPicture = await done((await (await start({ url: 'https://pics.example/page.png' })).json()).id);
+    expect(notPicture).toMatchObject({ statusCode: 2 });
+    expect(notPicture.error).toContain('not a PNG');
+    const refused = await done((await (await start({ file: { name: 'refuse.jpg', data: Buffer.from('refuse').toString('base64') } })).json()).id);
+    expect(refused).toMatchObject({ statusCode: 2 });
+    expect(refused.error).toContain('refusal');
+    expect((await start({ file: { name: 'IMG_0001.heic', data: 'aGk=' } })).status).toBe(400);
+    // Failed reads don't count, so this one still fits in the month's reads.
+    const r = await read({ url: 'https://pics.example/flyer.png' });
+    expect(r).toMatchObject({ kind: 'image', statusCode: 1 });
+    expect(pictureCalls.at(-1).messages[0].content[0].source.media_type).toBe('image/png');
+  });
+
   it('keeps to the monthly reads and credits, not counting failed reads as reads, and to the storefront', async () => {
     const usage = await (await t.call('GET', '/v1/references/usage')).json();
     valid('getReferenceUsage', usage);
-    // Shop, WordPress, the site with search details (from its home page and from another page), Squarespace, plain site, Figma frame and document were read; the broken site and missing Figma file failed.
-    expect(usage).toMatchObject({ available: true, used: 8, limit: 8 });
+    // Shop, WordPress, the site with search details (from its home page and from another page), Squarespace, plain site, Figma frame, document and two pictures were read; the broken site, missing Figma file and two pictures failed.
+    expect(usage).toMatchObject({ available: true, used: 10, limit: 10 });
     expect(usage.creditsUsed).toBeGreaterThan(11);
     expect((await start({ url: 'https://example.com' })).status).toBe(429);
     t.deps.config.references!.readsPerMonth = 50;

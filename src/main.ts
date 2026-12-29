@@ -29,6 +29,7 @@ import { callSite, siteKey, siteKeyMaster, type SiteRequest } from './sitekeys.t
 import { startNightlyMoves } from './promote.ts';
 import { startStoreBackups } from './storebackups.ts';
 import Firecrawl from '@mendable/firecrawl-js';
+import { imageReader } from './referenceimage.ts';
 import { startReferences } from './references.ts';
 import { claimPlatformProspects, startProspectDemos } from './prospectdemos.ts';
 import { loadDomainSalesConfig, startDomainSales, storeAttacher } from './domainsales.ts';
@@ -69,9 +70,10 @@ await startDbBackups(boss, dbBackups, config.dbBackup?.schedule ?? '');
 await startStoreBackups(boss, pool, provisioner, handlers, config.storeBackup);
 // Template releases' store moves, in the nightly window after the backups (src/promote.ts).
 await startNightlyMoves(pool, boss);
-// References to build sites from (docs/references.md): read with Firecrawl and Figma's API when their keys are set.
+// References to build sites from (docs/references.md): read with Firecrawl, Figma's API and Claude (pictures) when their keys are set.
 const firecrawl = config.references?.firecrawlApiKey ? new Firecrawl({ apiKey: config.references.firecrawlApiKey }) : undefined;
-await startReferences(boss, pool, { firecrawl, figmaToken: config.references?.figmaToken }, { config: () => config.references ?? { readsPerMonth: 0 } });
+const images = config.references?.anthropicApiKey ? imageReader(config.references.anthropicApiKey) : undefined;
+await startReferences(boss, pool, { firecrawl, figmaToken: config.references?.figmaToken, images, imageModel: config.references?.imageModel }, { config: () => config.references ?? { readsPerMonth: 0 } });
 // The Sales Kit's prospects (docs/prospect-demos.md): their websites read with the same Firecrawl key. AnyPress's own
 // list, from before lists belonged to a storefront, becomes its shop's.
 await claimPlatformProspects(pool, config.storeTemplateProductId);

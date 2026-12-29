@@ -1,7 +1,8 @@
 // Reading a reference a site is to be built from (docs/references.md): a website link, a Shopify shop, a Figma file or a
-// document, turned into one bundle the site builder works from, whoever asked (the MCP connector, the website assistant,
+// document or a picture, turned into one bundle the site builder works from, whoever asked (the MCP connector, the website assistant,
 // the dashboard, the SDKs or an automation app). Websites are read in src/referencesite.ts (the platform's own data
-// first, then every page with Firecrawl); documents with Firecrawl (its official SDK); Figma files from Figma's REST
+// first, then every page with Firecrawl); documents with Firecrawl (its official SDK); pictures with Claude
+// (src/referenceimage.ts); Figma files from Figma's REST
 // API, which has no official client (its types come from @figma/rest-api-spec). Each storefront gets
 // REFERENCE_READS_PER_MONTH reads and REFERENCE_CREDITS_PER_MONTH Firecrawl credits a calendar month (UTC); a read that
 // fails isn't counted as a read, but the credits it spent are. Reading runs as a job on its own queue.
@@ -14,6 +15,7 @@ import type { Pool } from './db.ts';
 import { HttpError } from './errors.ts';
 import { isUuid } from './http.ts';
 import { publicFetchUpTo } from './publicfetch.ts';
+import { IMAGE_TYPES, readImage, UNREADABLE_IMAGES, type ImageReader } from './referenceimage.ts';
 import { ensureQueue, NOTIFY_POLL_SECONDS } from './queue.ts';
 import { clip, emptyDesign, pageOf, readWebsite, UnreadableReference, type ReferenceBundle, type ReferenceKind, type ReferencePage, type SiteFirecrawl, type Spend } from './referencesite.ts';
 import { Status } from './status.ts';
@@ -26,6 +28,9 @@ export interface ReferenceConfig {
   firecrawlApiKey?: string;
   /** A Figma personal access token (scope file_content:read) of a Dev or Full seat, for Figma's higher rate limits. */
   figmaToken?: string;
+  /** Pictures are read with Claude: the API key, and the model (REFERENCE_IMAGE_MODEL, claude-opus-5-6 when unset). */
+  anthropicApiKey?: string;
+  imageModel?: string;
   readsPerMonth: number;
   /** Firecrawl credits a storefront may spend a month: about one a page. */
   creditsPerMonth?: number;
@@ -44,6 +49,8 @@ export function loadReferenceConfig(env: NodeJS.ProcessEnv): ReferenceConfig {
   return {
     firecrawlApiKey: env.FIRECRAWL_API_KEY?.trim() || undefined,
     figmaToken: env.FIGMA_TOKEN?.trim() || undefined,
+    anthropicApiKey: env.ANTHROPIC_API_KEY?.trim() || undefined,
+    imageModel: env.REFERENCE_IMAGE_MODEL?.trim() || 'claude-opus-5-6',
     readsPerMonth: wholeNumber(env, 'REFERENCE_READS_PER_MONTH', 50),
     creditsPerMonth: wholeNumber(env, 'REFERENCE_CREDITS_PER_MONTH', 5000),
     maxPagesPerRead: Math.max(1, wholeNumber(env, 'REFERENCE_MAX_PAGES', 500)),
@@ -54,6 +61,9 @@ export function loadReferenceConfig(env: NodeJS.ProcessEnv): ReferenceConfig {
 export interface ReferenceReaders {
   firecrawl?: SiteFirecrawl & Pick<Firecrawl, 'parse'>;
   figmaToken?: string;
+  /** Claude, for pictures, and the model it reads them with. */
+  images?: ImageReader;
+  imageModel?: string;
   /** Figma's API. */
   figmaFetch?: typeof fetch;
   /** Websites' own pages and data (WordPress REST, Shopify and Squarespace JSON): a GET that never reaches a private address. */
@@ -113,9 +123,23 @@ export function figmaLink(url: URL): { key: string; nodeId: string | null } | nu
   return { key: match[1]!, nodeId: node && /^\d+:\d+$/.test(node) ? node : null };
 }
 
-function documentType(name: string): string | null {
-  const ext = /\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase();
-  return ext ? (DOCUMENT_TYPES[ext] ?? null) : null;
+const extension = (name: string) => /\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase() ?? '';
+const documentType = (name: string): string | null => DOCUMENT_TYPES[extension(name)] ?? null;
+const imageType = (name: string): string | null => IMAGE_TYPES[extension(name)] ?? null;
+const SUPPORTED = 'Upload a PDF, Word, Excel, OpenDocument, RTF or HTML file, or a PNG, JPEG, WebP or GIF picture';
+
+/** A file's kind and type from its declared type or its name, or a 400 saying what can be read. */
+function uploadKind(name: string, contentType: unknown): { kind: 'document' | 'image'; type: string } {
+  const declared = typeof contentType === 'string' ? contentType.toLowerCase() : '';
+  if (Object.values(IMAGE_TYPES).includes(declared)) return { kind: 'image', type: declared };
+  if (Object.values(DOCUMENT_TYPES).includes(declared)) return { kind: 'document', type: declared };
+  const unreadable = UNREADABLE_IMAGES[extension(name)] ?? UNREADABLE_IMAGES[declared.replace(/^image\/|\+xml$/g, '')];
+  if (unreadable) throw new HttpError(400, unreadable);
+  const image = imageType(name);
+  if (image) return { kind: 'image', type: image };
+  const doc = documentType(name);
+  if (doc) return { kind: 'document', type: doc };
+  throw new HttpError(400, SUPPORTED);
 }
 
 interface ReferenceInput {
@@ -134,14 +158,13 @@ export function parseReferenceInput(body: unknown, pageLimit = 500): { kind: Ref
     const { name, data, contentType } = input.file ?? ({} as NonNullable<ReferenceInput['file']>);
     if (typeof name !== 'string' || !name.trim() || name.length > 200) throw new HttpError(400, 'file.name is required');
     if (typeof data !== 'string' || !data) throw new HttpError(400, 'file.data is required (the file, base64-encoded)');
-    const type = (typeof contentType === 'string' && Object.values(DOCUMENT_TYPES).includes(contentType) ? contentType : null) ?? documentType(name);
-    if (!type) throw new HttpError(400, 'Upload a PDF, Word, Excel, OpenDocument, RTF or HTML file');
+    const { kind, type } = uploadKind(name, contentType);
     const bytes = Buffer.from(data, 'base64');
     if (!bytes.length) throw new HttpError(400, 'file.data is not base64');
     if (bytes.length > MAX_UPLOAD) throw new HttpError(400, 'Files can be up to 10 MB');
-    return { kind: 'document', source: name.trim(), maxPages, upload: { data: bytes, type } };
+    return { kind, source: name.trim(), maxPages, upload: { data: bytes, type } };
   }
-  if (typeof input.url !== 'string' || !input.url.trim()) throw new HttpError(400, 'Send a url (a website, Shopify shop, Figma file or document link) or a file');
+  if (typeof input.url !== 'string' || !input.url.trim()) throw new HttpError(400, 'Send a url (a website, Shopify shop, Figma file, document or picture link) or a file');
   let url: URL;
   try {
     url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(input.url.trim()) ? input.url.trim() : `https://${input.url.trim()}`);
@@ -154,18 +177,20 @@ export function parseReferenceInput(body: unknown, pageLimit = 500): { kind: Ref
   if (source.length > 2000) throw new HttpError(400, 'url is too long');
   if (figmaLink(url)) return { kind: 'figma', source, maxPages };
   if (documentType(url.pathname)) return { kind: 'document', source, maxPages };
+  if (UNREADABLE_IMAGES[extension(url.pathname)]) throw new HttpError(400, UNREADABLE_IMAGES[extension(url.pathname)]!);
+  if (imageType(url.pathname)) return { kind: 'image', source, maxPages };
   return { kind: 'website', source, maxPages };
 }
 
 /** Starts reading a reference: checks the allowance and queues the read. */
 async function startReference(pool: Pool, boss: PgBoss, config: ReferenceConfig, productId: string, body: unknown, now = new Date()) {
   const input = parseReferenceInput(body, config.maxPagesPerRead ?? 500);
-  if (input.kind === 'figma' ? !config.figmaToken : !config.firecrawlApiKey) {
-    throw new HttpError(503, input.kind === 'figma' ? "Reading Figma files isn't set up on this server yet." : "Reading references isn't set up on this server yet.");
-  }
+  const unset = { figma: [!config.figmaToken, 'Figma files'], image: [!config.anthropicApiKey, 'pictures'] } as Record<ReferenceKind, [boolean, string] | undefined>;
+  const [missing, what] = unset[input.kind] ?? [!config.firecrawlApiKey, 'references'];
+  if (missing) throw new HttpError(503, `Reading ${what} isn't set up on this server yet.`);
   const usage = await referenceUsage(pool, config, productId, now);
   if (usage.used >= usage.limit) throw new HttpError(429, `You've used this month's ${usage.limit} reference reads. They start again on the 1st.`);
-  if (input.kind !== 'figma' && usage.creditsUsed >= usage.creditLimit) throw new HttpError(429, `You've used this month's ${usage.creditLimit} reading credits. They start again on the 1st.`);
+  if (input.kind !== 'figma' && input.kind !== 'image' && usage.creditsUsed >= usage.creditLimit) throw new HttpError(429, `You've used this month's ${usage.creditLimit} reading credits. They start again on the 1st.`);
   const { rows } = await pool.query<{ id: string }>(
     'INSERT INTO site_references (product_id, kind, source, max_pages, upload, upload_type) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id',
     [productId, input.kind, input.source, input.maxPages, input.upload?.data ?? null, input.upload?.type ?? null],
@@ -288,6 +313,7 @@ async function readReference(
 ): Promise<ReferenceBundle> {
   if (ref.kind === 'figma') return readFigma(ref.source, ref.maxPages, readers);
   if (ref.kind === 'document') return readDocument(ref, readers, spend);
+  if (ref.kind === 'image') return readPicture(ref, readers);
   const firecrawl = firecrawlOf(readers);
   return readWebsite(ref.source, { maxPages: ref.maxPages, credits: ref.credits }, { firecrawl, get: readers.siteFetch ?? publicFetchUpTo(8 * 1024 * 1024), pollMs: readers.pollMs }, spend);
 }
@@ -295,6 +321,20 @@ async function readReference(
 function firecrawlOf(readers: ReferenceReaders) {
   if (!readers.firecrawl) throw new UnreadableReference("Reading references isn't set up on this server yet.");
   return readers.firecrawl;
+}
+
+/** A picture: the uploaded file, or the one a link points at (fetched from public addresses only). */
+async function readPicture(ref: { source: string; upload?: { data: Buffer; type: string } }, readers: ReferenceReaders): Promise<ReferenceBundle> {
+  if (!readers.images) throw new UnreadableReference("Reading pictures isn't set up on this server yet.");
+  let picture = ref.upload;
+  if (!picture) {
+    const res = await (readers.siteFetch ?? publicFetchUpTo(MAX_UPLOAD))(ref.source).catch(() => null);
+    const type = res?.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() ?? '';
+    if (!res?.ok) throw new UnreadableReference(`The picture couldn't be downloaded${res ? ` (${res.status})` : ''}. Upload the file instead.`);
+    if (!Object.values(IMAGE_TYPES).includes(type)) throw new UnreadableReference('That link is not a PNG, JPEG, WebP or GIF picture. Upload the file instead.');
+    picture = { data: Buffer.from(await res.arrayBuffer()), type };
+  }
+  return readImage(ref.source, picture, readers.images, readers.imageModel ?? 'claude-opus-5-6');
 }
 
 async function readDocument(ref: { source: string; upload?: { data: Buffer; type: string } }, readers: ReferenceReaders, spend: Spend): Promise<ReferenceBundle> {

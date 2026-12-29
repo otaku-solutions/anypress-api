@@ -1,6 +1,6 @@
 # References: building a site from a link or a file
 
-People describe the site they want by pointing at something: a site they like, their old shop, a Figma mockup, a brand book or a menu as a PDF. A reference read turns any of these into one **bundle** that a person or an AI agent builds the site from, with the AnyPress theme's own colours, fonts and sections.
+People describe the site they want by pointing at something: a site they like, their old shop, a Figma mockup, a brand book or a menu as a PDF, a screenshot or a photo of a flyer. A reference read turns any of these into one **bundle** that a person or an AI agent builds the site from, with the AnyPress theme's own colours, fonts and sections.
 
 It is one API call, so it works the same from the MCP connector (`read_reference`), the website assistant, the dashboard, the SDKs (`client.references`) and automation apps such as n8n, Zapier and Make.
 
@@ -14,6 +14,9 @@ It is one API call, so it works the same from the MCP connector (`read_reference
 | A Squarespace site | Its address, like any website | Everything a website gives, plus each collection's items (blog posts, events, portfolio entries) and shop products, read from the site's own `?format=json` data |
 | A Figma file | A Figma link (`figma.com/design/...`), with or without `node-id` | Each frame of the linked page (or the linked frame): its top-level layers in order with their text, a picture of it, the colours and fonts it uses, its corner radius and its image fills |
 | A document | A link to a PDF, Word, Excel or OpenDocument file, or an upload: `{"file": {"name": "brief.pdf", "data": "<base64>"}}`, up to 10 MB | The document's text as Markdown |
+| A picture | A screenshot or photo as a PNG, JPEG, WebP or GIF, uploaded like a document (`{"file": {"name": "flyer.jpg", "data": "<base64>"}}`, up to 10 MB) or as a link to the picture | One page: every section from top to bottom (its name, its layout in a sentence, and its words as written), and estimated colours by role, heading and body type, corner roundness and colour scheme |
+
+A picture is read by Claude, which sees the layout; Firecrawl reads only the words in a picture and takes brand colours from web pages, not pictures. Colours, fonts and corners from a picture are estimates (photo lighting and the screen a screenshot came from shift them), and the bundle's notes say so: snap them to the theme's nearest slugs. iPhone photos in HEIC, SVG, AVIF and TIFF files are turned away with what to send instead. A picture costs no Firecrawl credits; it counts as one read.
 
 Figma files must be shared (can view) with the Figma account the server reads with. A password-protected Shopify shop is read as a website without its products.
 
@@ -134,4 +137,4 @@ curl -u "$KEY:$SECRET" -X POST "https://api.anypress.io/v1/tenants/site/referenc
 
 ## Allowance
 
-Each storefront can read `REFERENCE_READS_PER_MONTH` references a calendar month (UTC), 50 by default, and spend `REFERENCE_CREDITS_PER_MONTH` Firecrawl credits, 5,000 by default. A read that fails isn't counted as a read, but the credits it spent are. One read takes at most `REFERENCE_MAX_PAGES` pages, 500 by default. A self-hosted server reads websites and documents once `FIRECRAWL_API_KEY` is set and Figma links once `FIGMA_TOKEN` is set ([self-hosting.md](self-hosting.md)). Until then those reads answer 503.
+Each storefront can read `REFERENCE_READS_PER_MONTH` references a calendar month (UTC), 50 by default, and spend `REFERENCE_CREDITS_PER_MONTH` Firecrawl credits, 5,000 by default. A read that fails isn't counted as a read, but the credits it spent are. One read takes at most `REFERENCE_MAX_PAGES` pages, 500 by default. A self-hosted server reads websites and documents once `FIRECRAWL_API_KEY` is set Figma links once `FIGMA_TOKEN` is set and pictures once `ANTHROPIC_API_KEY` is set ([self-hosting.md](self-hosting.md)). Until then those reads answer 503.

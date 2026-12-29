@@ -1464,11 +1464,11 @@ export interface components {
         /** @description A `url` or a `file`, not both. */
         ReferenceRequest: {
             /**
-             * @description A website or Shopify shop, a Figma file or frame link, or a link to a PDF, Word or Excel document
+             * @description A website or Shopify shop, a Figma file or frame link, a link to a PDF, Word or Excel document, or a link to a PNG, JPEG, WebP or GIF picture
              * @example https://example.com
              */
             url?: string;
-            /** @description An uploaded document (PDF, Word, Excel, OpenDocument, RTF or HTML), up to 10 MB */
+            /** @description An uploaded document (PDF, Word, Excel, OpenDocument, RTF or HTML) or picture (a screenshot or photo as PNG, JPEG, WebP or GIF), up to 10 MB */
             file?: {
                 /** @example brief.pdf */
                 name: string;
@@ -1484,7 +1484,7 @@ export interface components {
             /** Format: uuid */
             id: string;
             /** @enum {string} */
-            kind: "website" | "figma" | "document";
+            kind: "website" | "figma" | "document" | "image";
             /** @description The link */
             source: string;
             /**
@@ -1513,15 +1513,15 @@ export interface components {
         /** @description What a reference was read into, null until it is Done. Every kind fills the same shape; what a kind can't tell is left empty. */
         ReferenceBundle: {
             /** @enum {string} */
-            kind: "website" | "figma" | "document";
-            /** @description For a website: the codes its home page shows search engines to prove who owns it, by engine (google, bing, baidu, yandex, pinterest, norton). Empty for Figma files and documents */
+            kind: "website" | "figma" | "document" | "image";
+            /** @description For a website: the codes its home page shows search engines to prove who owns it, by engine (google, bing, baidu, yandex, pinterest, norton). Empty for Figma files, documents and pictures */
             verification: {
                 [key: string]: string;
             };
             source: string;
             title: string | null;
             /**
-             * @description What the website runs on; null for Figma files and documents
+             * @description What the website runs on; null for Figma files, documents and pictures
              * @enum {string|null}
              */
             platform: "wordpress" | "shopify" | "squarespace" | "wix" | "webflow" | "other" | null;
@@ -1561,7 +1561,7 @@ export interface components {
                 images: string[];
                 /** @description The home page's links, its menus among them; empty on other pages */
                 links: string[];
-                /** @description For a web page, what search engines show for it; null for Figma frames and documents */
+                /** @description For a web page, what search engines show for it; null for Figma frames, documents and pictures */
                 seo: {
                     /** @description The page's <title> */
                     title: string | null;

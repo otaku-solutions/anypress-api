@@ -3748,11 +3748,11 @@ components:
         url:
           type: string
           maxLength: 2000
-          description: A website or Shopify shop, a Figma file or frame link, or a link to a PDF, Word or Excel document
+          description: A website or Shopify shop, a Figma file or frame link, a link to a PDF, Word or Excel document, or a link to a PNG, JPEG, WebP or GIF picture
           example: https://example.com
         file:
           type: object
-          description: An uploaded document (PDF, Word, Excel, OpenDocument, RTF or HTML), up to 10 MB
+          description: An uploaded document (PDF, Word, Excel, OpenDocument, RTF or HTML) or picture (a screenshot or photo as PNG, JPEG, WebP or GIF), up to 10 MB
           required: [name, data]
           properties:
             name: { type: string, maxLength: 200, example: brief.pdf }
@@ -3768,7 +3768,7 @@ components:
       required: [id, kind, source, statusCode, error, creditsUsed, bundle, totals, createdAt, finishedAt]
       properties:
         id: { type: string, format: uuid }
-        kind: { type: string, enum: [website, figma, document] }
+        kind: { type: string, enum: [website, figma, document, image] }
         source: { type: string, description: The link, or an uploaded file's name }
         statusCode: { type: integer, enum: [0, 1, 2], description: '0 Pending, 1 Done, 2 Failed' }
         error: { type: string, nullable: true, description: Why it could not be read }
@@ -3793,18 +3793,18 @@ components:
       description: What a reference was read into, null until it is Done. Every kind fills the same shape; what a kind can't tell is left empty.
       required: [kind, source, title, platform, design, pages, items, products, collections, coverage, verification, notes]
       properties:
-        kind: { type: string, enum: [website, figma, document] }
+        kind: { type: string, enum: [website, figma, document, image] }
         verification:
           type: object
           additionalProperties: { type: string }
-          description: 'For a website: the codes its home page shows search engines to prove who owns it, by engine (google, bing, baidu, yandex, pinterest, norton). Empty for Figma files and documents'
+          description: 'For a website: the codes its home page shows search engines to prove who owns it, by engine (google, bing, baidu, yandex, pinterest, norton). Empty for Figma files, documents and pictures'
         source: { type: string }
         title: { type: string, nullable: true }
         platform:
           type: string
           nullable: true
           enum: [wordpress, shopify, squarespace, wix, webflow, other, null]
-          description: What the website runs on; null for Figma files and documents
+          description: What the website runs on; null for Figma files, documents and pictures
         design:
           type: object
           required: [colors, fonts, fontSizes, radius, colorScheme, logo]
@@ -3851,7 +3851,7 @@ components:
               seo:
                 type: object
                 nullable: true
-                description: For a web page, what search engines show for it; null for Figma frames and documents
+                description: For a web page, what search engines show for it; null for Figma frames, documents and pictures
                 required: [title, description, canonical, image]
                 properties:
                   title: { type: string, nullable: true, description: 'The page''s <title>' }

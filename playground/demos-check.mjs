@@ -2,12 +2,15 @@
 // doesn't start. Run daily by .github/workflows/demos.yml, which opens them in parallel:
 //   node playground/demos-check.mjs --list   the /try links: each site type, each industry demo and each kit and block
 //                                            demo linked from /designs and /designs/blocks, as JSON
-//   node playground/demos-check.mjs <link>   opens one in Chromium (Playwright) and waits until it is ready
+//   node playground/demos-check.mjs <link>   opens one in Chromium (Playwright) and waits until it is ready; exits 75
+//                                            when this machine can't load anypress.io at all
 import { chromium } from 'playwright';
 
 const SITE = process.env.DEMOS_SITE ?? 'https://anypress.io';
 /** A demo that takes longer than this has failed for a visitor too. */
 const READY_MS = 8 * 60_000;
+/** Exit code when this machine couldn't load the site's page at all. */
+const UNREACHED = 75;
 
 /** Reads a page of the site, trying three times so one dropped connection doesn't fail the whole check. */
 async function page(path) {
@@ -58,10 +61,26 @@ async function open(link) {
   const started = Date.now();
   try {
     // As with page(), one slow connection to the site is not a demo that fails: load the page twice before giving up.
-    await tab.goto(`${SITE}${link}`, { waitUntil: 'domcontentloaded', timeout: 60_000 }).catch((error) => {
-      console.warn(`${link}: ${error.message.split('\n')[0]}, trying again`);
-      return tab.goto(`${SITE}${link}`, { waitUntil: 'domcontentloaded', timeout: 60_000 });
-    });
+    const load = () => tab.goto(`${SITE}${link}`, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+    const reached = await load()
+      .catch((error) => {
+        console.warn(`${link}: ${error.message.split('\n')[0]}, trying again`);
+        return load();
+      })
+      .then(
+        () => true,
+        (error) => {
+          console.warn(`${link}: ${error.message.split('\n')[0]}`);
+          return false;
+        },
+      );
+    if (!reached) {
+      // Some of GitHub's runners can't connect to the site at all. That says nothing about the demo, so the workflow
+      // opens it again on another runner (demos.yml).
+      console.warn(`${link}: this machine couldn't reach ${SITE}`);
+      process.exitCode = UNREACHED;
+      return;
+    }
     const outcome = await Promise.race([
       tab.waitForSelector('.wp-block-anypress-io-try.is-ready', { timeout: READY_MS }).then(() => 'ready'),
       tab.waitForSelector('.wp-block-anypress-io-try__failed:not([hidden])', { timeout: READY_MS }).then(() => 'failed'),

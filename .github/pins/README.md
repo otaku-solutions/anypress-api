@@ -9,7 +9,19 @@ keep them current:
 - **Update pins** (`.github/workflows/pins.yml`, every hour) moves every pin to its newest release, with its checksum,
   opens a pull request, starts CI on it and merges it once CI passes.
 
-So a release reaches everything that points at it within the hour, and nobody has to remember to bump it.
+- **Start pin updates** (`.github/workflows/start-pin-updates.yml`) runs Update pins in the repositories that pin
+  a release as soon as it is published. The theme's and Blocks' Release workflows call it for anypress-api,
+  anypress-plugins and anypress-dashboard; AnyPress plugins' Tag and release calls it for anypress-api.
+
+So a release reaches everything that points at it within minutes, the hourly run catches anything missed, and nobody
+has to remember to bump it.
+
+Starting a workflow in another repository needs more than a workflow's own token, so Start pin updates uses a GitHub
+App owned by the organization: installed on the repositories that have an Update pins workflow, with the repository
+permission **Actions: Read and write** and nothing else. Its client ID goes in the organization variable
+`PINS_APP_CLIENT_ID` and a private key in the organization secret `PINS_APP_PRIVATE_KEY`, both available to the
+repositories that release (anypress-theme, anypress-blocks, anypress-plugins). Until both are set, Start pin updates
+passes with a notice and the hourly run moves the pins.
 
 To run it by hand (needs the GitHub CLI signed in):
 

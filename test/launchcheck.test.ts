@@ -87,6 +87,25 @@ describe('from outside', () => {
     expect(hiddenFromSearch(new Headers(), '<meta name="googlebot" content="none">')).toBe(true);
     expect(hiddenFromSearch(new Headers({ 'x-robots-tag': 'none' }), '')).toBe(true);
     expect(hiddenFromSearch(new Headers({ 'x-robots-tag': 'index' }), '<meta name="robots" content="max-image-preview:large">')).toBe(false);
+    // Minified pages drop the quotes; a commented-out tag doesn't count.
+    expect(hiddenFromSearch(new Headers(), '<meta name=robots content=noindex>')).toBe(true);
+    expect(hiddenFromSearch(new Headers(), '<!-- <meta name="robots" content="noindex"> -->')).toBe(false);
+  });
+
+  it('fails https when the home page answers with an error', async () => {
+    const pages = { ...goodSite('shop.example.com', 'b.example'), 'https://shop.example.com/': { status: 404 } };
+    const { items } = await outsideChecks('shop.example.com', 'b.example', [], fakeFetch(pages));
+    expect(items[0]).toMatchObject({ id: 'https', status: 'fail' });
+    expect(items[0]!.detail).toContain('404');
+  });
+
+  it('lists pages that did not open instead of passing them', async () => {
+    const pages = { ...goodSite('shop.example.com', 'b.example'), 'https://shop.example.com/a/': {}, 'https://shop.example.com/b/': { status: 500 } };
+    const { items } = await outsideChecks('shop.example.com', 'b.example', ['/a/', '/b/', '/c/'], fakeFetch(pages));
+    const search = items.find((i) => i.id === 'search')!;
+    expect(search.status).toBe('warn');
+    expect(search.detail).toContain('the 1 other published page');
+    expect(search.detail).toContain('/b/, /c/');
   });
 });
 
@@ -140,6 +159,14 @@ describe('the round', () => {
   afterAll(async () => {
     await t.close();
   });
+  /** Makes `domain` the store's own main domain, pointing here, with a site that does everything right. */
+  const ownDomain = async (domain: string) => {
+    await t.pool.query('UPDATE tenant_domains SET is_main = false WHERE tenant_id = $1', [tenant.id]);
+    await t.pool.query('DELETE FROM tenant_domains WHERE tenant_id = $1 AND NOT is_base', [tenant.id]);
+    await t.pool.query('INSERT INTO tenant_domains (tenant_id, domain_name, is_main) VALUES ($1, $2, true)', [tenant.id, domain]);
+    net.a[domain] = [SERVER];
+    pages = goodSite(domain, base);
+  };
   beforeEach(() => {
     calls = [];
     now = Date.parse('2026-12-29T18:00:00Z');
@@ -189,6 +216,9 @@ describe('the round', () => {
   });
 
   it('runs again from the card without the email', async () => {
+    await ownDomain('again.example.com');
+    expect(await runLaunchChecks(deps())).toBe(1);
+    calls = [];
     const res = await t.call('POST', `/v1/tenants/launch-check?externalId=${tenant.externalId}`);
     expect(res.status).toBe(200);
     expect(((await res.json()) as any).launchCheck).toMatchObject({ status: 'waiting', items: [] });
@@ -212,6 +242,54 @@ describe('the round', () => {
     // No platform email set up here, so nothing went out.
     expect(check).toMatchObject({ status: 'done', emailedTo: null });
     expect(check.items.map((i: LaunchItem) => [i.id, i.status])).toEqual([['https', 'fail'], ['http-redirect', 'fail'], ['old-address', 'warn'], ['forms', 'fail']]);
+  });
+
+  it('keeps a Check again pressed while a round ran', async () => {
+    await ownDomain('race.example.com');
+    const d = deps();
+    d.siteCall = async (_s, _d, request) => {
+      if (request.method === 'GET') return { status: 200, body: { pages: [] } };
+      await t.call('POST', `/v1/tenants/launch-check?externalId=${tenant.externalId}`);
+      return { status: 200, body: { emailed: true, items: [] } };
+    };
+    expect(await runLaunchChecks(d)).toBe(1);
+    expect(await card()).toMatchObject({ status: 'waiting' });
+    expect(await runLaunchChecks(deps())).toBe(1);
+    expect(await card()).toMatchObject({ status: 'done' });
+  });
+
+  it('says the forms wait for the next store update when the store has no launch check yet', async () => {
+    await ownDomain('old.example.com');
+    storeAnswer = { status: 404, body: { code: 'rest_no_route' } };
+    expect(await runLaunchChecks(deps())).toBe(1);
+    const forms = (await card()).items.find((i: LaunchItem) => i.id === 'forms');
+    expect(forms).toMatchObject({ status: 'warn' });
+    expect(forms.detail).toContain('next store update');
+  });
+
+  it('waits while a DNS lookup fails', async () => {
+    await ownDomain('flaky.example.com');
+    const d = deps();
+    d.net = { ...net, resolve6: async () => Promise.reject(Object.assign(new Error('queryAaaa ESERVFAIL'), { code: 'ESERVFAIL' })) };
+    expect(await runLaunchChecks(d)).toBe(0);
+    expect(await card()).toMatchObject({ status: 'waiting' });
+    d.net = { ...net, resolve6: async () => Promise.reject(Object.assign(new Error('queryAaaa ENODATA'), { code: 'ENODATA' })) };
+    expect(await runLaunchChecks(d)).toBe(1);
+  });
+
+  it('reaches a store behind ten whose domains never point here', async () => {
+    for (let i = 0; i < 10; i++) {
+      const other = (await (await t.call('POST', '/v1/tenants', { body: { ...OWNER, name: `Waiting ${i}` } })).json()) as { id: string; externalId: string };
+      await waitFor(async () => ((await (await t.call('GET', `/v1/tenants?externalId=${other.externalId}`)).json()) as any[])[0]?.statusCode === Status.Done);
+      await t.pool.query('UPDATE tenant_domains SET is_main = false WHERE tenant_id = $1', [other.id]);
+      await t.pool.query('INSERT INTO tenant_domains (tenant_id, domain_name, is_main) VALUES ($1, $2, true)', [other.id, `waiting-${i}.example.com`]);
+    }
+    await ownDomain('behind.example.com');
+    // The ten waiting stores are older, so the first round only looks at them; the next one gets here.
+    await t.pool.query("UPDATE tenants SET date_created = now() WHERE id = $1", [tenant.id]);
+    expect(await runLaunchChecks(deps())).toBe(0);
+    expect(await runLaunchChecks(deps())).toBe(1);
+    expect(await card()).toMatchObject({ domainName: 'behind.example.com', status: 'done' });
   });
 
   it('notes a store that could not send its email', async () => {

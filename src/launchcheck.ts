@@ -76,6 +76,7 @@ type Row = {
   checked_domain: string | null;
   first_pointed_at: Date | null;
   email: boolean | null;
+  request: number | null;
 };
 
 /** The store's owner email: its admin_email as the create set it (not the template's placeholder), else who was told it's ready. */
@@ -111,11 +112,20 @@ const sendsTo = (target: string | null, domain: string) => {
 /** Whether a page's answer tells search engines not to list it: its X-Robots-Tag header or a robots meta tag. */
 export function hiddenFromSearch(headers: Headers, html: string): boolean {
   if (/noindex|\bnone\b/i.test(headers.get('x-robots-tag') ?? '')) return true;
-  for (const tag of html.match(/<meta\b[^>]*>/gi) ?? []) {
-    const name = /\bname\s*=\s*["']?(robots|googlebot)\b/i.test(tag);
-    if (name && /\bcontent\s*=\s*["'][^"']*\b(noindex|none)\b/i.test(tag)) return true;
+  for (const tag of html.replace(/<!--[\s\S]*?-->/g, '').match(/<meta\b[^>]*>/gi) ?? []) {
+    const attrs = metaAttributes(tag);
+    if (/^(robots|googlebot)$/i.test(attrs.name ?? '') && /\b(noindex|none)\b/i.test(attrs.content ?? '')) return true;
   }
   return false;
+}
+
+/** A meta tag's attributes, quoted or not, by lowercase name. */
+function metaAttributes(tag: string): Record<string, string> {
+  const attrs: Record<string, string> = {};
+  for (const m of tag.matchAll(/([a-z-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi)) {
+    attrs[m[1]!.toLowerCase()] = m[2] ?? m[3] ?? m[4] ?? '';
+  }
+  return attrs;
 }
 
 /**
@@ -167,7 +177,7 @@ async function httpsCheck(domain: string, get: Get): Promise<{ works: boolean; i
   try {
     const response = await get(home);
     homePage = { response, html: await response.text() };
-    if (response.status >= 500) error = `the website answered with an error (${response.status})`;
+    if (response.status >= 400) error = `the home page answered with an error (${response.status})`;
   } catch (err) {
     error = reason(err);
   }
@@ -217,29 +227,48 @@ async function searchCheck(
     };
   }
   const paths = [...new Set(pagePaths.filter((p) => p.startsWith('/') && p !== '/'))].slice(0, MAX_PAGES);
-  const hidden: string[] = [];
+  const found: Record<PageSetting, string[]> = { hidden: [], listed: [], unread: [] };
   for (let i = 0; i < paths.length; i += 5) {
-    const answers = await Promise.all(
-      paths.slice(i, i + 5).map(async (path) => {
-        try {
-          const response = await get(`https://${domain}${path}`);
-          return response.ok && hiddenFromSearch(response.headers, await response.text()) ? path : null;
-        } catch {
-          return null; // a page that doesn't answer is not a search engine setting
-        }
-      }),
-    );
-    hidden.push(...answers.filter((p): p is string => p !== null));
+    const read = await Promise.all(paths.slice(i, i + 5).map(async (path) => ({ path, setting: await pageSetting(get, `https://${domain}${path}`) })));
+    for (const { path, setting } of read) found[setting].push(path);
   }
-  if (!hidden.length) {
-    return { id: 'search', title, status: 'pass', detail: `Search engines may list your home page${paths.length ? ` and the ${paths.length} other published ${paths.length === 1 ? 'page' : 'pages'}` : ''}.` };
+  return searchResult(title, found);
+}
+
+/** The search item from what the pages said. */
+function searchResult(title: string, found: Record<PageSetting, string[]>): LaunchItem {
+  if (found.hidden.length) {
+    const one = found.hidden.length === 1;
+    return {
+      id: 'search',
+      title,
+      status: 'fail',
+      detail: `${one ? 'This page tells' : 'These pages tell'} search engines not to list ${one ? 'it' : 'them'}: ${found.hidden.join(', ')}. Edit each page in wp-admin and set Robots Meta to Index in its Rank Math box, unless you meant to hide it.`,
+    };
   }
+  const listed = found.listed.length;
+  const others = listed ? ` and the ${listed} other published ${listed === 1 ? 'page' : 'pages'}` : '';
+  if (!found.unread.length) return { id: 'search', title, status: 'pass', detail: `Search engines may list your home page${others}.` };
+  const one = found.unread.length === 1;
   return {
     id: 'search',
     title,
-    status: 'fail',
-    detail: `${hidden.length === 1 ? 'This page tells' : 'These pages tell'} search engines not to list ${hidden.length === 1 ? 'it' : 'them'}: ${hidden.join(', ')}. Edit each page in wp-admin and set Robots Meta to Index in its Rank Math box, unless you meant to hide it.`,
+    status: 'warn',
+    detail: `Search engines may list your home page${others}, but ${one ? 'this page' : 'these pages'} did not open, so we could not check: ${found.unread.join(', ')}. Open ${one ? 'it' : 'them'} on your website, then press Check again.`,
   };
+}
+
+type PageSetting = 'hidden' | 'listed' | 'unread';
+
+/** Whether one published page tells search engines not to list it; unread when it doesn't open. */
+async function pageSetting(get: Get, url: string): Promise<PageSetting> {
+  try {
+    const response = await get(url);
+    if (!response.ok) return 'unread';
+    return hiddenFromSearch(response.headers, await response.text()) ? 'hidden' : 'listed';
+  } catch {
+    return 'unread';
+  }
 }
 
 /** What the store's own check answered: its items (forms and email), and whether it emailed the owner. */
@@ -260,12 +289,16 @@ async function storePages(deps: LaunchCheckDeps, row: Row): Promise<string[]> {
   }
 }
 
-/** The store's own checks, run with the outside checks' list so its email holds everything; null when it can't be asked. */
-async function storeChecks(deps: LaunchCheckDeps, row: Row, items: LaunchItem[], to: string | null): Promise<StoreAnswer | null> {
+/**
+ * The store's own checks, run with the outside checks' list so its email holds everything; 'old' when its AnyPress
+ * Client has no launch check yet (404), null when it can't be asked.
+ */
+async function storeChecks(deps: LaunchCheckDeps, row: Row, items: LaunchItem[], to: string | null): Promise<StoreAnswer | 'old' | null> {
   if (!deps.siteCall) return null;
   try {
     const answer = await deps.siteCall(row.id, row.domain_name, { method: 'POST', path: '/launch-check', body: { domain: row.domain_name, to, items } });
     const body = answer.body as { items?: unknown; emailed?: unknown };
+    if (answer.status === 404) return 'old';
     if (answer.status !== 200 || !Array.isArray(body?.items)) {
       deps.log?.error(`Launch check of ${row.domain_name}: the store answered ${answer.status}`);
       return null;
@@ -286,14 +319,30 @@ async function checkStore(deps: LaunchCheckDeps, row: Row, firstPointedAt: numbe
 
   const to = row.email !== false ? ownerEmail(row) : null;
   const store = outside.httpsWorks ? await storeChecks(deps, row, outside.items, to) : null;
-  const items: LaunchItem[] = store ? store.items : [...outside.items, FORMS_UNTESTED];
-  const emailedTo = store?.emailed && to ? to : to ? await emailInstead(deps, row, to, items, store !== null) : null;
+  const { items, emailedTo } = await result(deps, row, to, outside.items, store);
+  // A "Check again" pressed while this ran asked for a new round: leave the row waiting for it.
   await deps.pool.query(
-    'UPDATE tenant_launch_checks SET checked_at = now(), items = $2, emailed_to = $3 WHERE tenant_id = $1 AND domain_name = $4',
-    [row.id, JSON.stringify(items), emailedTo, row.domain_name],
+    'UPDATE tenant_launch_checks SET checked_at = now(), items = $2, emailed_to = $3 WHERE tenant_id = $1 AND domain_name = $4 AND request = $5',
+    [row.id, JSON.stringify(items), emailedTo, row.domain_name, row.request],
   );
   deps.log?.log(`Launch check of ${row.domain_name}: ${items.filter((i) => i.status !== 'pass').length} of ${items.length} need a look${emailedTo ? `, emailed ${emailedTo}` : ''}`);
   return true;
+}
+
+/** The list to keep, and who got it: the store's own answer, or the outside checks with why the forms weren't tested. */
+async function result(
+  deps: LaunchCheckDeps,
+  row: Row,
+  to: string | null,
+  outside: LaunchItem[],
+  store: StoreAnswer | 'old' | null,
+): Promise<{ items: LaunchItem[]; emailedTo: string | null }> {
+  if (store !== null && store !== 'old') {
+    if (!to || store.emailed) return { items: store.items, emailedTo: store.emailed ? to : null };
+    return { items: store.items, emailedTo: await emailInstead(deps, row, to, store.items, true) };
+  }
+  const items = [...outside, store === 'old' ? FORMS_NOT_YET : FORMS_UNTESTED];
+  return { items, emailedTo: to ? await emailInstead(deps, row, to, items, false) : null };
 }
 
 const FORMS_UNTESTED: LaunchItem = {
@@ -303,28 +352,40 @@ const FORMS_UNTESTED: LaunchItem = {
   detail: 'Your forms could not be tested because the website did not answer. Once the secure address works, press Check again.',
 };
 
+const FORMS_NOT_YET: LaunchItem = {
+  id: 'forms',
+  title: 'Forms send their entries',
+  status: 'warn',
+  detail: 'Your website\'s AnyPress plugin can\'t test forms yet. It gets the form test with the next store update; press Check again after that, or send each form once yourself.',
+};
+
 /**
  * The owner's email when the store didn't send it, in the storefront's brand; the address it went to, or null.
- * When the store answered but couldn't send, the list says so.
+ * The list says why it came from us: the store answered but couldn't send, or it wasn't asked.
  */
 async function emailInstead(deps: LaunchCheckDeps, row: Row, to: string, items: LaunchItem[], storeAnswered: boolean): Promise<string | null> {
+  const title = 'Email from your website';
   if (storeAnswered && !items.some((i) => i.id === 'email')) {
     items.push({
       id: 'email',
-      title: 'Email from your website',
+      title,
       status: 'fail',
       detail: 'Your website could not send this email, so it came from us instead. Check the sending domain on your My website card, or write to support.',
     });
   }
   if (!deps.mail) return null;
+  const sent = storeAnswered
+    ? items
+    : [...items, { id: 'email', title, status: 'warn' as const, detail: 'Your website was not asked to send this email, so it came from us and its own email was not tested. Press Check again once the forms can be tested.' }];
   try {
     const mail = await brandedMail(deps.pool, deps.mail, row.product_id);
-    await sendLaunchCheck({ ...mail, poweredBy: undefined }, to, { site: row.name, domain: row.domain_name, items });
-    return to;
+    await sendLaunchCheck({ ...mail, poweredBy: undefined }, to, { site: row.name, domain: row.domain_name, items: sent });
   } catch (err) {
     deps.log?.error(`Launch check of ${row.domain_name}: the email to ${to} failed: ${(err as Error).message}`);
     return null;
   }
+  if (sent !== items) items.push(sent.at(-1)!);
+  return to;
 }
 
 /**
@@ -335,13 +396,13 @@ export async function runLaunchChecks(deps: LaunchCheckDeps): Promise<number> {
   const { rows } = await deps.pool.query<Row>(
     `SELECT t.id, t.name, t.product_id, t.wp_options, t.owner_notified_to, d.domain_name,
             (SELECT b.domain_name FROM tenant_domains b WHERE b.tenant_id = t.id AND b.is_base LIMIT 1) AS base_domain,
-            lc.domain_name AS checked_domain, lc.first_pointed_at, lc.email
+            lc.domain_name AS checked_domain, lc.first_pointed_at, lc.email, lc.request
        FROM tenants t
        JOIN tenant_domains d ON d.tenant_id = t.id AND d.is_main AND NOT d.is_base
        LEFT JOIN tenant_launch_checks lc ON lc.tenant_id = t.id
       WHERE t.status = $1 AND NOT t.is_suspended AND NOT t.on_hold
         AND (lc.tenant_id IS NULL OR lc.domain_name <> d.domain_name OR lc.checked_at IS NULL)
-      ORDER BY lc.first_pointed_at NULLS LAST, t.date_created
+      ORDER BY lc.tried_at NULLS FIRST, t.date_created
       LIMIT $2`,
     [Status.Done, MAX_STORES],
   );
@@ -350,14 +411,19 @@ export async function runLaunchChecks(deps: LaunchCheckDeps): Promise<number> {
     try {
       // A new main domain starts over: its check, and its email.
       if (row.checked_domain !== row.domain_name) {
-        await deps.pool.query(
+        const { rows: reset } = await deps.pool.query<{ request: number }>(
           `INSERT INTO tenant_launch_checks (tenant_id, domain_name) VALUES ($1, $2)
-           ON CONFLICT (tenant_id) DO UPDATE SET domain_name = $2, first_pointed_at = NULL, checked_at = NULL, items = NULL, emailed_to = NULL, email = true`,
+           ON CONFLICT (tenant_id) DO UPDATE SET domain_name = $2, first_pointed_at = NULL, checked_at = NULL, items = NULL, emailed_to = NULL,
+             email = true, request = tenant_launch_checks.request + 1
+           RETURNING request`,
           [row.id, row.domain_name],
         );
         row.first_pointed_at = null;
         row.email = true;
+        row.request = reset[0]!.request;
       }
+      // Rounds take the stores tried longest ago first, so domains that never point here can't hold back the rest.
+      await deps.pool.query('UPDATE tenant_launch_checks SET tried_at = now() WHERE tenant_id = $1', [row.id]);
       if (!(await domainPointsHere(deps.storesDomain, row.domain_name, deps.net ?? defaultNet, deps.ipv6))) continue;
       let firstPointedAt = row.first_pointed_at?.getTime();
       if (firstPointedAt === undefined) {
@@ -398,6 +464,7 @@ export async function recheckLaunch(pool: Pool, tenantId: string): Promise<Launc
     `INSERT INTO tenant_launch_checks (tenant_id, domain_name, email)
      SELECT d.tenant_id, d.domain_name, false FROM tenant_domains d WHERE d.tenant_id = $1 AND d.is_main AND NOT d.is_base
      ON CONFLICT (tenant_id) DO UPDATE SET domain_name = EXCLUDED.domain_name, checked_at = NULL, items = NULL, emailed_to = NULL, email = false,
+       request = tenant_launch_checks.request + 1, tried_at = NULL,
        first_pointed_at = CASE WHEN tenant_launch_checks.domain_name = EXCLUDED.domain_name THEN tenant_launch_checks.first_pointed_at END`,
     [tenantId],
   );

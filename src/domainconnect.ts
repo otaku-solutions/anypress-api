@@ -232,14 +232,18 @@ function pointsAt(a: string[], aaaa: string[], ip: string, ipv6: string | undefi
  * which asks every few minutes: false, not an error, when a lookup fails.
  */
 export async function domainPointsHere(storesDomain: string, domain: string, net: DomainConnectNet = defaultNet, fallbackIpv6?: string): Promise<boolean> {
-  const lookup = (resolve: (name: string) => Promise<string[]>, name: string) => resolve(name).catch(() => [] as string[]);
-  const [[ip], [ipv6 = fallbackIpv6], a, aaaa] = await Promise.all([
+  // A name with no records of that type answers ENODATA (or ENOTFOUND): that is an answer. Any other failure
+  // (SERVFAIL, a timeout) is not, so the domain doesn't count as pointing here until the lookup works.
+  const lookup = (resolve: (name: string) => Promise<string[]>, name: string) =>
+    resolve(name).catch((err: { code?: string }) => (err?.code === 'ENODATA' || err?.code === 'ENOTFOUND' ? [] : null));
+  const [stores, stores6, a, aaaa] = await Promise.all([
     lookup((n) => net.resolve4(n), `www.${storesDomain}`),
     lookup((n) => net.resolve6(n), `www.${storesDomain}`),
     lookup((n) => net.resolve4(n), domain),
     lookup((n) => net.resolve6(n), domain),
   ]);
-  return !!ip && pointsAt(a, aaaa, ip, ipv6);
+  if (!stores?.[0] || !a || !aaaa) return false;
+  return pointsAt(a, aaaa, stores[0], stores6?.[0] ?? fallbackIpv6);
 }
 
 /**

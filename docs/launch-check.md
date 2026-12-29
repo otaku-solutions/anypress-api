@@ -7,7 +7,7 @@ way visitors and search engines see it, and tells the owner what to fix.
 
 Every 10 minutes the API looks at live stores whose main domain is their own and not checked yet. A domain that
 doesn't point only at the store server yet (its A record, and its AAAA record when it has one) waits for a later
-round. The https certificate is made once the domain points here, so a website that doesn't open on https yet is
+round; so does one whose DNS lookup fails. Each round takes the stores it looked at longest ago first. The https certificate is made once the domain points here, so a website that doesn't open on https yet is
 given two hours before https is reported as failed.
 
 A new main domain is checked again, with its own email. Stores that were on their own domain before the check
@@ -19,10 +19,10 @@ From outside, as a visitor:
 
 | Check | Passes when |
 |---|---|
-| Secure address | `https://<domain>/` opens with a valid certificate |
+| Secure address | `https://<domain>/` opens with a valid certificate and the home page doesn't answer with an error |
 | http:// sends visitors to https:// | `http://<domain>/` redirects to `https://<domain>` |
 | Old address sends visitors to the new one | the store's platform address redirects to `https://<domain>` |
-| Search engines can list your pages | the home page and the published pages (up to 30) have no `noindex` in a robots meta tag or an `X-Robots-Tag` header |
+| Search engines can list your pages | the home page and the published pages (up to 30) have no `noindex` in a robots meta tag or an `X-Robots-Tag` header; a page that doesn't open is listed to look at |
 
 On the store, through AnyPress Client's signed site route `POST /site/launch-check`:
 
@@ -34,7 +34,8 @@ On the store, through AnyPress Client's signed site route `POST /site/launch-che
 
 The test entries and test contacts are deleted again, and no email goes out for them (not the form's
 notifications, not a double opt-in). Forms that take payments, need a file or a signed-in visitor are listed as not
-tested, with what to try by hand.
+tested, with what to try by hand. A store whose AnyPress Client doesn't have the launch check yet gets the outside
+checks only, with the forms listed to look at.
 
 ## The result
 
@@ -51,4 +52,6 @@ For the storefront, with its API key and secret, naming the store by `externalId
 - `GET /v1/tenants/launch-check`: `{ launchCheck }`, `null` while the store has no domain of its own. `status` is
   `waiting` or `done`; `items` lists each check with `status` (`pass`, `warn`, `fail`) and `detail`, which says
   what to fix.
-- `POST /v1/tenants/launch-check`: runs it again within 10 minutes, without the email.
+- `POST /v1/tenants/launch-check`: asks for the check again, without the email. The next round (every 10 minutes)
+  runs it once the domain points here and, for a new certificate, once https works or two hours have passed; until
+  then `status` is `waiting`. A round already running when the request comes in doesn't count as the new check.

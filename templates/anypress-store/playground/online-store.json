@@ -24,7 +24,7 @@
 			"step": "installTheme",
 			"themeData": {
 				"resource": "url",
-				"url": "https://api.anypress.io/branding/demo-files/anypress-theme-v0.25.1.zip",
+				"url": "https://api.anypress.io/branding/demo-files/anypress-theme-v0.25.2.zip",
 				"caption": "Installing the AnyPress theme"
 			},
 			"options": {
@@ -289,7 +289,7 @@
 			"step": "installPlugin",
 			"pluginData": {
 				"resource": "url",
-				"url": "https://api.anypress.io/branding/demo-files/anypress-blocks-v0.4.3.zip",
+				"url": "https://api.anypress.io/branding/demo-files/anypress-blocks-v0.4.4.zip",
 				"caption": "Installing AnyPress Blocks"
 			},
 			"options": {

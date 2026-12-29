@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import type { AppEnv, Deps } from '../app.ts';
 import { domainConnectLink, parseService, storeVariables, websiteSetup, type DomainConnectLink } from '../domainconnect.ts';
 import { badRequest } from '../errors.ts';
+import { getLaunchCheck, recheckLaunch } from '../launchcheck.ts';
 import { findTenant } from '../tenants.ts';
 
 /**
@@ -24,7 +25,9 @@ export async function storeDomainConnect(deps: Deps, tenantId: string, domainNam
  * For the storefront plugin's customer account page, described in openapi/store-mail.yaml:
  * GET /v1/tenants/domain-connect?externalId=&domainName=&service=website|email, the one-click link;
  * GET /v1/tenants/domain-setup?externalId=&domainName=, the records a domain needs, who runs its DNS,
- * what it points at now and whether it points here yet.
+ * what it points at now and whether it points here yet;
+ * GET /v1/tenants/launch-check?externalId=, the launch check of its own domain (src/launchcheck.ts), and POST to run
+ * it again.
  */
 export function domainConnectRoutes(deps: Deps) {
   const app = new Hono<AppEnv>();
@@ -37,6 +40,14 @@ export function domainConnectRoutes(deps: Deps) {
     const domainName = c.req.query('domainName');
     if (!domainName?.trim()) throw badRequest('domainName is required');
     return c.json(await websiteSetup(deps.pool, deps.config, tenant.id, domainName, deps.domainConnectNet));
+  });
+  app.get('/launch-check', async (c) => {
+    const tenant = await findTenant(deps.pool, c);
+    return c.json({ launchCheck: await getLaunchCheck(deps.pool, tenant.id) });
+  });
+  app.post('/launch-check', async (c) => {
+    const tenant = await findTenant(deps.pool, c);
+    return c.json({ launchCheck: await recheckLaunch(deps.pool, tenant.id) });
   });
   return app;
 }

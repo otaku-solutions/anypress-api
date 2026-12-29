@@ -494,6 +494,7 @@ describe.skipIf(!hasPhp)('store agent: plan mu-plugin', () => {
           function do_action($hook) { global $hooks; foreach ($hooks[$hook] ?? [] as $fn) $fn(); }
           function get_option($name) { global $options; return $options[$name] ?? false; }
           function update_option($name, $value, $autoload = null) { global $options; $options[$name] = $value; return true; }
+          function delete_option($name) { global $options; unset($options[$name]); return true; }
           function wp_next_scheduled($hook) { global $options; return $options['cron'][$hook] ?? false; }
           function wp_schedule_event($time, $recurrence, $hook) { global $options; $options['cron'][$hook] = $recurrence; }
           function current_user_can($cap) { return true; }
@@ -839,6 +840,8 @@ esac
       readdirSync(content(), { recursive: true, withFileTypes: true })
         .filter((f) => f.isFile())
         .reduce((sum, f) => sum + statSync(join(f.parentPath, f.name)).size, 0);
+    /** The last agentUsage's whole answer. */
+    let result: Record<string, unknown> = {};
     /** Runs the agent's usage operation with a stand-in WP-CLI whose db query runs on the Dolt database. */
     const agentUsage = (failSize = false, tmp = tmpdir()) => {
       const bin = mkdtempSync(join(tmpdir(), 'waas-bin-'));
@@ -851,6 +854,7 @@ esac
 case "$4 $5" in
   "db query") ${failSize ? 'if [ "$6" = --skip-column-names ]; then cat >/dev/null; echo "ERROR 1105: out of memory" >&2; exit 1; fi;' : ''} cd ${JSON.stringify(repo)} && if [ "$6" = --skip-column-names ]; then dolt sql -r csv; else dolt sql -r csv -q "$6"; fi | tail -n +2 | tr ',' '\\t' ;;
   "option update") [ "$6" = waas_plan_usage ] && printf '%s' "$7" > "$WAAS_ROOT/usage.json" ;;
+  "option get") [ -f "$WAAS_ROOT/option-$6" ] && cat "$WAAS_ROOT/option-$6" || exit 1 ;;
 esac
 `,
       );
@@ -860,7 +864,8 @@ esac
           env: { ...process.env, WAAS_ROOT: root, PATH: `${bin}:${process.env.PATH}`, WAAS_DATABASE: 'dolt', TMPDIR: tmp },
           encoding: 'utf8',
         });
-        return JSON.parse(/^WAAS_RESULT (.*)$/m.exec(out)![1]!).storageBytes as number;
+        result = JSON.parse(/^WAAS_RESULT (.*)$/m.exec(out)![1]!);
+        return result.storageBytes as number;
       } finally {
         rmSync(bin, { recursive: true, force: true });
       }
@@ -875,12 +880,23 @@ esac
 
     it('keeps the last measurement when reading the database fails', () => {
       const last = { bytes: 5 * GB, at: 1 };
-      const { options } = plan({ ...quotas, WAAS_DATABASE: 'dolt' }, { waas_plan_usage: last }, `do_action('waas_plan_measure');`, doltDb(true));
+      const { options } = plan({ ...quotas, WAAS_DATABASE: 'dolt' }, { waas_plan_usage: last, waas_plan_measured_at: 1 }, `do_action('waas_plan_measure');`, doltDb(true));
       expect(options.waas_plan_usage).toEqual(last);
+      // The failure is kept for the platform's daily check, and the time of the last good measurement stays.
+      expect(options.waas_plan_measure_error.error).toBe('table not found: wp_gone');
+      expect(options.waas_plan_measured_at).toBe(1);
     });
 
     it('reports the same through the agent', () => {
       expect(agentUsage()).toBe(filesBytes() + ROW_BYTES);
+      expect(result).toMatchObject({ selfMeasuredAt: null, selfMeasureError: null });
+    });
+
+    it("reports when the store last measured itself, and its failure, for the platform's daily check", () => {
+      writeFileSync(join(root, 'option-waas_plan_measured_at'), '1798500000');
+      writeFileSync(join(root, 'option-waas_plan_measure_error'), JSON.stringify({ at: 1798519162, error: "Packet buffer wasn't big enough" }));
+      agentUsage();
+      expect(result).toMatchObject({ selfMeasuredAt: '2026-12-28T23:20:00+00:00', selfMeasureError: "Packet buffer wasn't big enough" });
     });
 
     it('leaves no query file behind when reading the size fails', () => {
@@ -934,9 +950,11 @@ esac
             }
           }
           $wpdb = new MysqliDb();`;
-        const { options } = plan({ ...quotas, WAAS_DATABASE: 'dolt' }, {}, `do_action('waas_plan_measure');`, mysqliDb);
+        const { options } = plan({ ...quotas, WAAS_DATABASE: 'dolt' }, { waas_plan_measure_error: { at: 1, error: 'old' } }, `do_action('waas_plan_measure');`, mysqliDb);
         // id 1 (1 byte) and "hello" (5 bytes) on top of the options' rows.
         expect(options.waas_plan_usage.bytes).toBe(filesBytes() + ROW_BYTES + 6);
+        expect(options.waas_plan_measured_at).toBe(options.waas_plan_usage.at);
+        expect(options.waas_plan_measure_error).toBeUndefined();
       } finally {
         server.kill();
       }

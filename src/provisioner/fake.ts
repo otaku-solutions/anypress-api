@@ -2,7 +2,7 @@ import type { Size } from '../plans.ts';
 import type { OutreachMailbox } from '../outreach.ts';
 import type { OutreachAutomation } from '../outreachautomation.ts';
 import type { CrmContact } from '../prospectcrm.ts';
-import { ImportPartsError, storeFromAddress, type Brand, type CreateStoreInput, type MoveReport, type PhpConstant, type Provisioner, type RestoreTestResult, type SiteCheck, type StoreMailFrom, type VersionPlugin } from './provisioner.ts';
+import { ImportPartsError, storeFromAddress, type Brand, type CreateStoreInput, type MoveReport, type PhpConstant, type Provisioner, type RestoreTestResult, type SiteCheck, type StorageReading, type StoreMailFrom, type VersionPlugin } from './provisioner.ts';
 
 interface FakeStore extends CreateStoreInput {
   suspended: boolean;
@@ -16,6 +16,8 @@ interface FakeStore extends CreateStoreInput {
   storagePacksGb?: number;
   /** Whether the store runs with History (setHistory). */
   history?: boolean;
+  /** What measureStorage reports; set by a test. A store that never set it measures 1 MB, measured by itself just now. */
+  storage?: StorageReading;
   /** The address it sends from (ensureStoreMail, setDomains with `mail`), when stores send email. */
   mailFrom?: string;
   /** This month's count the platform told it (setMailCount). */
@@ -261,6 +263,12 @@ export class FakeProvisioner implements Provisioner {
   async setStoragePacks({ storeId, gb }: { storeId: string; gb: number }) {
     this.check('setStoragePacks');
     this.store(storeId).storagePacksGb = gb;
+  }
+
+  async measureStorage({ storeId, history }: { storeId: string; history: boolean }): Promise<StorageReading> {
+    this.check('measureStorage');
+    const store = this.store(storeId);
+    return store.storage ?? { bytes: 1_000_000, selfMeasuredAt: new Date().toISOString(), selfMeasureError: null, doltBytes: history ? 1_000_000 : null };
   }
 
   async setHistory({ storeId, on }: { storeId: string; on: boolean }) {

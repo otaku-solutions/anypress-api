@@ -14,6 +14,7 @@ import { S3 } from './provisioner/s3.ts';
 import { startResellerInvoices } from './resellerinvoices.ts';
 import { CpuWatch } from './cpuwatch.ts';
 import { handOverRestoreTest, startRestoreTests } from './restoretests.ts';
+import { startStorageChecks } from './storagechecks.ts';
 import { configurePush, loadPushConfig } from './push.ts';
 import { CoolifyProvisioner } from './provisioner/coolify/provisioner.ts';
 import { FakeProvisioner } from './provisioner/fake.ts';
@@ -78,6 +79,8 @@ await startProspectDemos(boss, pool, provisioner, { firecrawl });
 // Phone and computer alerts for the bell's important notices (src/push.ts); off without VAPID keys.
 configurePush(loadPushConfig(process.env, config.auth?.url));
 await startRestoreTests(boss, pool, provisioner, config.restoreTest, { mail: config.auth?.mail, to: config.jobAlerts });
+// Daily, every live store's storage measured and flagged when it needs a look (docs/store-storage.md), unless STORAGE_CHECK=off.
+await startStorageChecks(boss, pool, provisioner, config.storageCheck, { mail: config.auth?.mail, to: config.jobAlerts });
 // The nightly shop price check was removed; drop its old schedule and queue.
 if (await boss.getQueue('price-check')) {
   await boss.unschedule('price-check');

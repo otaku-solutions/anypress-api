@@ -4,6 +4,7 @@ import type { Pool } from './db.ts';
 import { dbBackupStatus, type DbBackupStatus } from './dbbackup.ts';
 import { QUEUE } from './queue.ts';
 import { restoreTestStatus, type RestoreTestStatus } from './restoretests.ts';
+import { storageCheckStatus, type StorageCheckStatus } from './storagechecks.ts';
 
 export interface Health {
   ok: boolean;
@@ -22,6 +23,12 @@ export interface Health {
    * the last test failed or none passed in about two days, for an outside monitor to alert on.
    */
   restoreTest: RestoreTestStatus;
+  /**
+   * Informational: the daily storage check (src/storagechecks.ts). `ok` is false while any live store has flags (a
+   * failed or stale storage measurement, nearly full, a jump, History's database past the plan), or the check
+   * hasn't run in two days, for an outside monitor to alert on.
+   */
+  storage: StorageCheckStatus;
   /**
    * Informational: the whole server's CPU over the last hour (src/cpuwatch.ts). `ok` is false when it ran over
    * CPU_WATCH_BUSY or the provider held it back (steal over CPU_WATCH_STEAL), for an outside monitor to alert on.
@@ -44,10 +51,11 @@ async function check(fn: () => Promise<unknown>): Promise<'ok' | 'down'> {
 const UNKNOWN: DbBackupStatus = { status: 'unknown', lastAttemptAt: null, lastSuccessAt: null, sizeBytes: null, stale: false };
 
 /** Postgres and the job queue, each given 3 seconds to answer, plus the last database backup, failed jobs and the last restore test. */
-export async function checkHealth(pool: Pool, boss: PgBoss, dbBackupEnabled = false, restoreTestEnabled = false, cpuWatch?: CpuWatch): Promise<Health> {
+export async function checkHealth(pool: Pool, boss: PgBoss, dbBackupEnabled = false, restoreTestEnabled = false, cpuWatch?: CpuWatch, storageCheckEnabled = false): Promise<Health> {
   let dbBackup = UNKNOWN;
   let failedLastDay = 0;
   let restoreTest: RestoreTestStatus = { ok: true, status: restoreTestEnabled ? 'never' : 'off', lastPassedAt: null };
+  let storage: StorageCheckStatus = { ok: true, flagged: 0, lastCheckedAt: null };
   const [database, queue] = await Promise.all([
     check(() => pool.query('SELECT 1')),
     check(async () => {
@@ -59,8 +67,9 @@ export async function checkHealth(pool: Pool, boss: PgBoss, dbBackupEnabled = fa
       failedLastDay = rows[0].n;
     }),
     check(async () => (restoreTest = await restoreTestStatus(pool, restoreTestEnabled))),
+    check(async () => (storage = await storageCheckStatus(pool, storageCheckEnabled))),
   ]);
-  return { ok: database === 'ok' && queue === 'ok', database, queue, dbBackup, jobs: { ok: failedLastDay === 0, failedLastDay }, restoreTest, cpu: cpuWatch?.status() ?? { ok: true, status: 'off' } };
+  return { ok: database === 'ok' && queue === 'ok', database, queue, dbBackup, jobs: { ok: failedLastDay === 0, failedLastDay }, restoreTest, storage, cpu: cpuWatch?.status() ?? { ok: true, status: 'off' } };
 }
 
 /** What /health shows anyone: the flags outside monitors alert on, no times, counts or CPU figures (those are in /admin/overview). */
@@ -68,10 +77,11 @@ export type PublicHealth = Pick<Health, 'ok' | 'database' | 'queue'> & {
   dbBackup: Pick<DbBackupStatus, 'status' | 'stale'>;
   jobs: { ok: boolean };
   restoreTest: { ok: boolean };
+  storage: { ok: boolean };
   cpu: { ok: boolean };
 };
 
 export function publicHealth(health: Health): PublicHealth {
-  const { ok, database, queue, dbBackup, jobs, restoreTest, cpu } = health;
-  return { ok, database, queue, dbBackup: { status: dbBackup.status, stale: dbBackup.stale }, jobs: { ok: jobs.ok }, restoreTest: { ok: restoreTest.ok }, cpu: { ok: cpu.ok } };
+  const { ok, database, queue, dbBackup, jobs, restoreTest, storage, cpu } = health;
+  return { ok, database, queue, dbBackup: { status: dbBackup.status, stale: dbBackup.stale }, jobs: { ok: jobs.ok }, restoreTest: { ok: restoreTest.ok }, storage: { ok: storage.ok }, cpu: { ok: cpu.ok } };
 }

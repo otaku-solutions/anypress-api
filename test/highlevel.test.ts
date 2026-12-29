@@ -479,6 +479,21 @@ describe('when an install ends', () => {
     expect((await event({ type: 'UNINSTALL', appId: 'client', locationId: 'loc-own' })).status).toBe(200);
   });
 
+  it('forgets a sub-account the agency deleted', async () => {
+    const site = await make('Deleted Location Site', { contactId: 'contact-u3', locationId: 'loc-gone', companyId: 'company-1' });
+    expect((await ask(site)).status).toBe(200);
+    expect(await tokens('location_id', 'loc-gone')).toBe(1);
+    expect((await subscribe('trigger-gone', 'loc-gone', 'company-1')).status).toBe(200);
+    // Location events carry no appId.
+    expect((await event({ type: 'LocationDelete', id: 'loc-gone', companyId: 'company-1', name: 'Gone' })).status).toBe(200);
+    expect(await tokens('location_id', 'loc-gone')).toBe(0);
+    expect(await triggers('loc-gone')).toBe(0);
+    expect(await connectedAt(site.siteId)).toBeNull();
+    // An UNINSTALL without the app's id is not taken.
+    expect((await event({ type: 'UNINSTALL', companyId: 'company-1' })).status).toBe(200);
+    expect(await tokens('company_id', 'company-1')).toBeGreaterThan(0);
+  });
+
   it("forgets an agency's uninstall, with the sub-account tokens made from it", async () => {
     const site = await make('Agency Site', { contactId: 'contact-u2', locationId: 'loc-c', companyId: 'company-1' });
     expect((await ask(site)).status).toBe(200);

@@ -576,8 +576,8 @@ export function highLevelRoutes(app: Hono<AppEnv>, deps: Deps) {
     return page('AnyPress is connected', 'Your workflows can now use AnyPress. You can close this tab.', 200);
   });
 
-  // HighLevel's app webhooks (the app's Webhook URL in its developer portal), signed with HighLevel's key. An UNINSTALL
-  // forgets that install (forgetInstall). Every other event, and another app's, is answered 200 and left alone, so
+  // HighLevel's app webhooks (the app's Webhook URL in its developer portal), signed with HighLevel's key. An UNINSTALL,
+  // or a LocationDelete for a deleted sub-account, forgets that install (forgetInstall). Every other event, and another app's, is answered 200 and left alone, so
   // HighLevel doesn't send it again.
   app.post(APP_EVENTS_ROUTE, async (c) => {
     const hl = config.webhooks?.highlevel;
@@ -587,17 +587,19 @@ export function highLevelRoutes(app: Hono<AppEnv>, deps: Deps) {
     const webhooks = sdk(hl).webhooks;
     const keys = hl.webhookPublicKeys?.length ? hl.webhookPublicKeys : [HIGHLEVEL_WEBHOOK_KEY];
     if (!signature || !keys.some((key) => webhooks.verifyEd25519Signature(raw, signature, key))) throw new HttpError(403, 'This request is not signed by HighLevel');
-    let event: { type?: string; appId?: string; companyId?: string; locationId?: string };
+    let event: { type?: string; appId?: string; companyId?: string; locationId?: string; id?: string };
     try {
       event = JSON.parse(raw) as typeof event;
     } catch {
       throw badRequest('The body must be JSON');
     }
-    // The app's id is the first part of its client id.
-    if (event.appId !== hl.clientId.split('-')[0]) return c.json({ ok: true });
-    if (event.type === 'UNINSTALL') {
+    // The app's id is the first part of its client id. Install events name the app; location events don't.
+    if (event.appId && event.appId !== hl.clientId.split('-')[0]) return c.json({ ok: true });
+    if (event.type === 'UNINSTALL' && event.appId) {
       await forgetInstall(pool, { locationId: text(event.locationId) || undefined, companyId: text(event.companyId) || undefined });
     }
+    // A sub-account the agency deleted (the LocationDelete event, turned on in the app's Webhooks).
+    if (event.type === 'LocationDelete' && text(event.id)) await forgetInstall(pool, { locationId: text(event.id) });
     return c.json({ ok: true });
   });
 

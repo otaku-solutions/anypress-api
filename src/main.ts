@@ -8,6 +8,7 @@ import { withFailureAlerts } from './jobalerts.ts';
 import { createJobHandlers } from './jobs.ts';
 import { startMailCounts } from './mailcount.ts';
 import { startMailDomainChecks } from './maildomains.ts';
+import { startLaunchChecks } from './launchcheck.ts';
 import { maintainStores } from './maintenance.ts';
 import { pushRenamedConstants } from './constantnames.ts';
 import { S3 } from './provisioner/s3.ts';
@@ -112,6 +113,8 @@ const domainSales = loadDomainSalesConfig(process.env);
 const deps = { config, pool, boss, provisioner, secrets, releases, auth, cpuWatch, domainSales };
 // Each tested store template release on GitHub published and made production (docs/template-releases.md), every 15 minutes.
 await startTemplateReleases(deps);
+// Once a store's own domain points here, its launch check (docs/launch-check.md): every 10 minutes.
+await startLaunchChecks(boss, { pool, storesDomain: config.storesDomain, ipv6: config.domainConnect?.ipv6, siteCall, mail: config.auth?.mail, log: console });
 await startDomainSales(boss, { pool, config: domainSales, storesDomain: config.storesDomain, ipv6: config.domainConnect?.ipv6, attach: storeAttacher(deps) });
 
 const server = serve({ fetch: createApp(deps).fetch, port: config.port }, (info) =>

@@ -115,6 +115,32 @@ export async function sendWebsiteReady(mail: AuthMail, to: string, site: Website
   await send(mail, to, `Your website ${site.site} is ready`, html, text, 'website ready email');
 }
 
+/** A line of the launch check (src/launchcheck.ts). */
+export interface LaunchMailItem {
+  title: string;
+  status: 'pass' | 'warn' | 'fail';
+  detail: string;
+}
+
+const LAUNCH_MARK = { pass: 'Passed', warn: 'Needs a look', fail: 'Fix' } as const;
+
+/**
+ * To a store's owner, once their own domain points at the website: the launch check's pass/fail list. The store
+ * sends this itself from its own address (AnyPress Client); this copy goes in the storefront's brand only when it can't.
+ */
+export async function sendLaunchCheck(mail: AuthMail, to: string, check: { site: string; domain: string; items: LaunchMailItem[] }): Promise<void> {
+  const open = check.items.filter((i) => i.status !== 'pass');
+  const lead = open.length
+    ? `${check.site} is live at ${check.domain}. We checked it the way visitors and search engines see it: ${open.length} of ${check.items.length} ${open.length === 1 ? 'item needs' : 'items need'} a look.`
+    : `${check.site} is live at ${check.domain}. We checked it the way visitors and search engines see it, and all ${check.items.length} checks passed.`;
+  const lines = check.items.map((i) => `${LAUNCH_MARK[i.status]}: ${i.title}. ${i.detail}`);
+  const note = 'The same list is on your website\'s card in your account, with a Check again button for after you fix something.';
+  const html = layout(mail, { title: `${check.domain} is live`, lines: [lead, ...lines], note });
+  const text = `${lead}\n\n${lines.join('\n\n')}\n\n${note}`;
+  const subject = open.length ? `${check.domain} is live: ${open.length} ${open.length === 1 ? 'thing' : 'things'} to fix` : `${check.domain} is live: all checks passed`;
+  await send(mail, to, subject, html, text, 'launch check email');
+}
+
 /** What a seller application email needs to say. */
 export interface ApplicationMail {
   name: string;

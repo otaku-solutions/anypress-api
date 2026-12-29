@@ -221,6 +221,31 @@ async function findDnsHost(name: string, net: DomainConnectNet): Promise<{ zone:
   return null;
 }
 
+/** Whether a name with these A and AAAA records points only at the store server (`ip`, and `ipv6` when it has one). */
+function pointsAt(a: string[], aaaa: string[], ip: string, ipv6: string | undefined): boolean {
+  // An old AAAA record left beside the right A record sends IPv6 visitors elsewhere, so it counts too.
+  return a.length > 0 && a.every((v) => v === ip) && aaaa.every((v) => v === ipv6);
+}
+
+/**
+ * Whether a store's custom domain points only at the store server now, for the launch check (src/launchcheck.ts),
+ * which asks every few minutes: false, not an error, when a lookup fails.
+ */
+export async function domainPointsHere(storesDomain: string, domain: string, net: DomainConnectNet = defaultNet, fallbackIpv6?: string): Promise<boolean> {
+  // A name with no records of that type answers ENODATA (or ENOTFOUND): that is an answer. Any other failure
+  // (SERVFAIL, a timeout) is not, so the domain doesn't count as pointing here until the lookup works.
+  const lookup = (resolve: (name: string) => Promise<string[]>, name: string) =>
+    resolve(name).catch((err: { code?: string }) => (err?.code === 'ENODATA' || err?.code === 'ENOTFOUND' ? [] : null));
+  const [stores, stores6, a, aaaa] = await Promise.all([
+    lookup((n) => net.resolve4(n), `www.${storesDomain}`),
+    lookup((n) => net.resolve6(n), `www.${storesDomain}`),
+    lookup((n) => net.resolve4(n), domain),
+    lookup((n) => net.resolve6(n), domain),
+  ]);
+  if (!stores?.[0] || !a || !aaaa) return false;
+  return pointsAt(a, aaaa, stores[0], stores6?.[0] ?? fallbackIpv6);
+}
+
 /**
  * The records a custom domain needs to reach the stores, whether it has them yet, and the Domain
  * Connect link that adds them. Works before the domain is added to the store, so the owner can point
@@ -245,10 +270,7 @@ export async function websiteSetup(
     net.resolve4(domain).catch(() => [] as string[]),
     net.resolve6(domain).catch(() => [] as string[]),
   ]);
-  const want4 = variables.ip!;
-  const want6 = variables.ipv6;
-  // An old AAAA record left beside the right A record sends IPv6 visitors elsewhere, so it counts too.
-  const pointsHere = a.length > 0 && a.every((ip) => ip === want4) && aaaa.every((ip) => ip === want6);
+  const pointsHere = pointsAt(a, aaaa, variables.ip!, variables.ipv6);
 
   const found = await findDnsHost(domain, net);
   let connect: DomainConnectLink | null = null;
@@ -261,8 +283,8 @@ export async function websiteSetup(
   // Without the nameservers or the DNS host's word for the zone, assume the last two labels (example.com).
   zone ??= domain.split('.').slice(-2).join('.');
   const name = domain === zone ? '@' : domain.endsWith(`.${zone}`) ? domain.slice(0, -zone.length - 1) : domain;
-  const records: DomainRecord[] = [{ type: 'A', name, host: domain, value: want4 }];
-  if (want6) records.push({ type: 'AAAA', name, host: domain, value: want6 });
+  const records: DomainRecord[] = [{ type: 'A', name, host: domain, value: variables.ip! }];
+  if (variables.ipv6) records.push({ type: 'AAAA', name, host: domain, value: variables.ipv6 });
   return { domainName: domain, records, currentAddresses: [...a, ...aaaa], pointsHere, connect, dnsHost: found?.host ?? null };
 }
 

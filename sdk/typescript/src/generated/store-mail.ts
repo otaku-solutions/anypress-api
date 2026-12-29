@@ -78,6 +78,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/launch-check": {
+        parameters: {
+            query?: {
+                externalId?: string;
+                tenantId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The launch check of the store's own domain
+         * @description Once the store's main domain is its owner's own and points at the store server, the API checks the website once (docs/launch-check.md): https, http:// and the old address sending visitors on, pages hidden from search engines, every form test-submitted and its entry reaching FluentCRM, and email from the website. The owner is emailed the same list. null while the store has no domain of its own.
+         */
+        get: operations["getTenantLaunchCheck"];
+        put?: never;
+        /**
+         * Run the launch check again
+         * @description "Check again" on the owner's card: the check runs once more within 10 minutes, without the email. Answers the check as it stands now (waiting). null while the store has no domain of its own.
+         */
+        post: operations["recheckTenantLaunch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -119,6 +146,29 @@ export interface components {
                 name: string;
                 nameservers: string[];
             } | null;
+        };
+        LaunchCheck: {
+            domainName: string;
+            /**
+             * @description waiting: the domain doesn't point here yet, its https certificate is still being made, or Check again was pressed; done: checked
+             * @enum {string}
+             */
+            status: "waiting" | "done";
+            /** Format: date-time */
+            checkedAt: string | null;
+            /** @description Empty for a store that was on its own domain before the check existed */
+            items: {
+                /** @example https */
+                id: string;
+                /** @example Secure address */
+                title: string;
+                /** @enum {string} */
+                status: "pass" | "warn" | "fail";
+                /** @description What was found; for warn and fail */
+                detail: string;
+            }[];
+            /** @description Who the result was emailed to */
+            emailedTo: string | null;
         };
         Error: {
             statusCode: number;
@@ -306,6 +356,60 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DomainSetup"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getTenantLaunchCheck: {
+        parameters: {
+            query?: {
+                externalId?: string;
+                tenantId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The launch check, or null */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        launchCheck: components["schemas"]["LaunchCheck"] | (never | null);
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    recheckTenantLaunch: {
+        parameters: {
+            query?: {
+                externalId?: string;
+                tenantId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The launch check, or null */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        launchCheck: components["schemas"]["LaunchCheck"] | (never | null);
+                    };
                 };
             };
             400: components["responses"]["BadRequest"];

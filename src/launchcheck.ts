@@ -112,11 +112,20 @@ const sendsTo = (target: string | null, domain: string) => {
 /** Whether a page's answer tells search engines not to list it: its X-Robots-Tag header or a robots meta tag. */
 export function hiddenFromSearch(headers: Headers, html: string): boolean {
   if (/noindex|\bnone\b/i.test(headers.get('x-robots-tag') ?? '')) return true;
-  for (const tag of html.replace(/<!--[\s\S]*?-->/g, '').match(/<meta\b[^>]*>/gi) ?? []) {
+  for (const tag of outsideComments(html).match(/<meta\b[^>]*>/gi) ?? []) {
     const attrs = metaAttributes(tag);
     if (/^(robots|googlebot)$/i.test(attrs.name ?? '') && /\b(noindex|none)\b/i.test(attrs.content ?? '')) return true;
   }
   return false;
+}
+
+/** The page's HTML without its comments, so a commented-out tag doesn't count. */
+function outsideComments(html: string): string {
+  const [first = '', ...rest] = html.split('<!--');
+  return first + rest.map((part) => {
+    const end = part.indexOf('-->');
+    return end === -1 ? '' : part.slice(end + 3);
+  }).join('');
 }
 
 /** A meta tag's attributes, quoted or not, by lowercase name. */

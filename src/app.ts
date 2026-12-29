@@ -171,7 +171,7 @@ export function createApp(deps: Deps) {
   iconRoutes(app);
 
   app.get('/health', async (c) => {
-    const health = await checkHealth(deps.pool, deps.boss, !!deps.config.dbBackup, !!deps.config.restoreTest, deps.cpuWatch);
+    const health = await checkHealth(deps.pool, deps.boss, !!deps.config.dbBackup, !!deps.config.restoreTest, deps.cpuWatch, !!deps.config.storageCheck);
     return c.json(publicHealth(health), health.ok ? 200 : 503);
   });
 

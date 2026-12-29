@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { DEFAULT_SIZE, isSize, type Size } from '../../plans.ts';
-import { ImportPartsError, storeFromAddress, type Brand, type CreateStoreInput, type Provisioner, type RestoreTestResult, type MoveReport, type SiteCheck, type StoreMailFrom } from '../provisioner.ts';
+import { ImportPartsError, storeFromAddress, type Brand, type CreateStoreInput, type Provisioner, type RestoreTestResult, type MoveReport, type SiteCheck, type StorageReading, type StoreMailFrom } from '../provisioner.ts';
 import { S3, type S3Config } from '../s3.ts';
 import type { StoreMailKeys } from '../../tosend.ts';
 import { CoolifyClient, CoolifyError, type CoolifyEnv, type CoolifyService, type CoolifyTask } from './client.ts';
@@ -136,6 +136,8 @@ const OP_STEPS: Partial<Record<string, StepKey>> = {
   'site-download': 'backup',
 };
 const STAGE_CHUNK = 200;
+/** Where a store on Dolt keeps its database (the db service's volume in compose.ts). */
+const DOLT_DIR = '/var/lib/dolt';
 /** What a task's output says when Coolify ran it in the database or WordPress container: the agent never started. */
 /** Coolify skipped a task because none of the Service's containers runs. */
 const NO_RUNNING_CONTAINER = /no running container/i;
@@ -264,8 +266,9 @@ function wantsCache(phpConstants: Record<string, { value: string }> | null | und
  *    bytes its rows hold, not information_schema's sizes, which Dolt overstates by terabytes. Operations run the agent
  *    script by its hash (AGENT_FILE), which a container restarted outside Coolify keeps.
  * 28: the plan mu-plugin's Dolt size query names its answer (AS bytes), so WordPress's nightly check can read it.
+ * 29: the plan mu-plugin records when it last measured the store and why a measurement failed; the agent's usage op reports both.
  */
-export const STORE_SETUP = 28;
+export const STORE_SETUP = 29;
 
 const storeName = (storeId: string) => `store-${storeId}`;
 const versionName = (versionId: string) => `version-${versionId}`;
@@ -670,11 +673,21 @@ export class CoolifyProvisioner implements Provisioner {
   }
 
   private async runTaskOnce(uuid: string, op: string, command: string): Promise<Record<string, unknown>> {
+    const { status, output } = await this.runInContainer(uuid, op, 'agent', command);
+    const result = /^WAAS_RESULT (.*)$/m.exec(output);
+    if (status === 'success' && result) return JSON.parse(result[1]!);
+    const error = /^WAAS_ERROR (.*)$/m.exec(output)?.[1] ?? output.slice(-300);
+    if (!result && WRONG_CONTAINER.test(output)) throw new WrongContainerError(`Store agent ${op} ran outside the agent container: ${error}`);
+    throw new Error(`Store agent ${op} failed (${status}): ${error}`);
+  }
+
+  /** Runs one command in a container of the Service as an on-demand scheduled task, deleted afterwards. */
+  private async runInContainer(uuid: string, op: string, container: string, command: string): Promise<{ status: string; output: string }> {
     const timeout = this.config.taskTimeoutSeconds ?? 1800;
     const task = await this.coolify.createTask(uuid, {
       name: `waas-${op}-${randomBytes(4).toString('hex')}`,
       command,
-      container: 'agent',
+      container,
       frequency: NEVER,
       timeout,
       enabled: false,
@@ -691,12 +704,7 @@ export class CoolifyProvisioner implements Provisioner {
             // Coolify hides task output from tokens without read:sensitive, and the result is in that output.
             throw new Error(`Store agent ${op}: Coolify hid the task output; the API's COOLIFY_TOKEN needs the read:sensitive permission`);
           }
-          const output = finished.message ?? '';
-          const result = /^WAAS_RESULT (.*)$/m.exec(output);
-          if (finished.status === 'success' && result) return JSON.parse(result[1]!);
-          const error = /^WAAS_ERROR (.*)$/m.exec(output)?.[1] ?? output.slice(-300);
-          if (!result && WRONG_CONTAINER.test(output)) throw new WrongContainerError(`Store agent ${op} ran outside the agent container: ${error}`);
-          throw new Error(`Store agent ${op} failed (${finished.status}): ${error}`);
+          return { status: finished.status, output: finished.message ?? '' };
         }
         if (Date.now() > deadline) throw new Error(`Store agent ${op} timed out`);
       }
@@ -1208,6 +1216,26 @@ export class CoolifyProvisioner implements Provisioner {
     const meta = this.storeMeta(store);
     if ((meta.setup ?? 1) < STORE_SETUP) await this.ensureStoreSetup({ storeId, size: meta.size });
     await this.exec(store.uuid, 'storage-packs', { gb });
+  }
+
+  async measureStorage({ storeId, history }: { storeId: string; history: boolean }): Promise<StorageReading> {
+    const store = await this.requireService(STORES_ENV, storeName(storeId));
+    const usage = await this.exec(store.uuid, 'usage', {});
+    const text = (v: unknown) => (typeof v === 'string' && v !== '' ? v : null);
+    let doltBytes: number | null = null;
+    if (history) {
+      // du in the database container, which holds Dolt's files (the agent can't see them).
+      const { status, output } = await this.runInContainer(store.uuid, 'dolt-disk', 'db', `du -sb ${DOLT_DIR}`);
+      const found = /^(\d+)\s/m.exec(output);
+      if (status !== 'success' || !found) throw new Error(`Dolt's disk use could not be read: ${output.slice(-300)}`);
+      doltBytes = Number(found[1]);
+    }
+    return {
+      bytes: Number(usage.storageBytes),
+      selfMeasuredAt: text(usage.selfMeasuredAt),
+      selfMeasureError: text(usage.selfMeasureError),
+      doltBytes,
+    };
   }
 
   /** As setEmailPacks: a store set up before the platform counted its email is brought to the current setup first. */

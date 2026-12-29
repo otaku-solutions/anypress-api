@@ -52,7 +52,7 @@ describe('Basic auth', () => {
     const res = await t.call('GET', '/health', { auth: null });
     expect(res.status).toBe(200);
     // Only the flags monitors alert on; times, counts and CPU figures are in /admin/overview.
-    expect(await res.json()).toEqual({ ok: true, database: 'ok', queue: 'ok', dbBackup: { status: 'off', stale: false }, jobs: { ok: true }, restoreTest: { ok: true }, cpu: { ok: true } });
+    expect(await res.json()).toEqual({ ok: true, database: 'ok', queue: 'ok', dbBackup: { status: 'off', stale: false }, jobs: { ok: true }, restoreTest: { ok: true }, cpu: { ok: true }, storage: { ok: true } });
   });
 
   it("reports the server's CPU in /health, and an hour over the limit doesn't make it a 503", async () => {

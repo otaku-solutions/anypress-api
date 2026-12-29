@@ -50,6 +50,7 @@ import { wpLogin } from '../wplogin.ts';
 import { emailWebsiteReady, purgeTenantBackups } from '../jobs.ts';
 import { adminWebhookRoutes } from './webhooks.ts';
 import { notificationRoutes } from '../notifications.ts';
+import { storageOf } from '../storagechecks.ts';
 
 /**
  * Admin API for the dashboard (waas-api-plu). Not part of /v1: documented in the README
@@ -394,7 +395,7 @@ export function adminRoutes(deps: Deps, { session = false } = {}) {
     const own = scopedProduct(c);
     const scope = own ?? uuidQuery(c, 'productId') ?? null;
     const [health, tenants, versions, backups, jobs, suspended, products] = await Promise.all([
-      checkHealth(pool, boss, !!deps.config.dbBackup, !!deps.config.restoreTest, deps.cpuWatch),
+      checkHealth(pool, boss, !!deps.config.dbBackup, !!deps.config.restoreTest, deps.cpuWatch, !!deps.config.storageCheck),
       byStatus('tenants', scope),
       byStatus('versions', scope),
       backupCounts(scope),
@@ -501,7 +502,7 @@ export function adminRoutes(deps: Deps, { session = false } = {}) {
     );
     const t = rows[0];
     if (!t) throw notFound(`Tenant ${id} not found`);
-    const [domains, backups, jobs, failures, moveIn, emailUsage] = await Promise.all([
+    const [domains, backups, jobs, failures, moveIn, emailUsage, storage] = await Promise.all([
       pool.query('SELECT * FROM tenant_domains WHERE tenant_id = $1 ORDER BY date_created', [id]),
       pool.query('SELECT * FROM tenant_backups WHERE tenant_id = $1 ORDER BY date_created DESC', [id]),
       pool.query(
@@ -512,6 +513,7 @@ export function adminRoutes(deps: Deps, { session = false } = {}) {
       pool.query('SELECT * FROM job_failures WHERE tenant_id = $1 ORDER BY failed_at DESC LIMIT 20', [id]),
       importDetail(pool, id, deps.secrets),
       mailUsage(pool, id),
+      storageOf(pool, id),
     ]);
     return c.json({
       id: t.id,
@@ -541,6 +543,8 @@ export function adminRoutes(deps: Deps, { session = false } = {}) {
       }),
       // This month's emails as the platform counted them on toSend (docs/store-email.md), once counted.
       ...(emailUsage && { emailUsage }),
+      // The daily storage check's last reading and its flags (docs/store-storage.md); null until it has run.
+      storage,
       // A HighLevel site's link to its sub-account, as the site last checked it; null when it has no sub-account.
       highLevel: siteLinkOf(t),
       isSuspended: t.is_suspended,

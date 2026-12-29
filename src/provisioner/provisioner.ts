@@ -171,6 +171,13 @@ export interface Provisioner {
   setStoragePacks(input: { storeId: string; gb: number }): Promise<void>;
 
   /**
+   * Measures a store's storage now, as its plan counts it (saved for the store too), and reports whether the store's
+   * own daily measurement still works. With `history` (the store runs on Dolt) also the disk its database takes,
+   * save points included. Never restarts the store.
+   */
+  measureStorage(input: { storeId: string; history: boolean }): Promise<StorageReading>;
+
+  /**
    * Turns a store's History on or off: on, its database runs on Dolt and AnyPress Client keeps a save point for each
    * edit, which its owner can undo (Tools > History); off, back on MariaDB. The store restarts once.
    */
@@ -348,6 +355,18 @@ export interface Provisioner {
 }
 
 /** A store's own sending domain, verified on toSend: it sends from the platform's address name at it. */
+/** What measureStorage found. */
+export interface StorageReading {
+  /** wp-content (without its cache) and the database, as the plan counts them. */
+  bytes: number;
+  /** When the store's own daily measurement last worked (ISO 8601), or null if it never has. */
+  selfMeasuredAt: string | null;
+  /** Why the store's own last daily measurement failed, or null when it worked. */
+  selfMeasureError: string | null;
+  /** On Dolt: the bytes its database takes on disk, History's save points included; otherwise null. */
+  doltBytes: number | null;
+}
+
 export interface StoreSender {
   domain: string;
   /** toSend's id for the domain; the store's key is restricted to it. */

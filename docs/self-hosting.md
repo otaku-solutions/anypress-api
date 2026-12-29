@@ -200,6 +200,7 @@ Stores have no mailer of their own. To give them one, verify your domain with to
 - `/health`'s `jobs.ok` turns false while a store or version job has failed its last retry in the last 24 hours and hasn't been retried. A keyword monitor on `"jobs":{"ok":true` alerts you through the monitor's own channels. The API also emails each failure to `JOB_ALERT_EMAILS` (comma-separated), or to `APPLICATION_NOTIFY_EMAILS` when that's unset, through the sign-in email settings.
 - `/health`'s `cpu.ok` turns false when the whole server averaged over 45% of its cores busy (`CPU_WATCH_BUSY`), or over 20% steal (`CPU_WATCH_STEAL`, CPU the provider held back), for an hour (`CPU_WATCH_MINUTES`). The API reads the host's `/proc/stat` once a minute, which a Docker container sees unless lxcfs is installed. A provider with CPU credits (Hostinger: baseline 60%, then held to 30%) lets you run hot for a few hours only, so this warns before the server starts spending them. A keyword monitor on `"cpu":{"ok":true` alerts on it. `CPU_WATCH=off` turns it off.
 - `/health`'s `restoreTest.ok` turns false when last night's restore test of a store's backup failed, or none passed in about two days ([store-backups.md](store-backups.md#restore-test-nightly)). A keyword monitor on `"restoreTest":{"ok":true` alerts on it; failures are emailed to the same addresses.
+- `/health`'s `storage.ok` turns false when the daily storage check flags a store: a failed measurement, a store whose own daily measurement failed or stopped, one at 90% of its storage, a sudden jump, or History's database outgrowing the plan ([store-storage.md](store-storage.md)). A keyword monitor on `"storage":{"ok":true` alerts on it; new flags are emailed to the same addresses.
 - The dashboard's **Jobs** page shows failed jobs with their errors, and retries them.
 
 ### Customers' own domains
@@ -304,6 +305,7 @@ Everything the API reads, in `src/config.ts` and the modules it loads:
 | `STRIPE_SECRET_KEY`, `RESELLER_INVOICE`, `RESELLER_INVOICE_SCHEDULE`, `RESELLER_INVOICE_DAYS_DUE` | off, on with a key, 07:00 UTC on the 1st, 14 | Resellers' monthly bill as a Stripe invoice ([resellers.md](resellers.md#automatic-invoices)) |
 | `STORE_BACKUP`, `STORE_BACKUP_SCHEDULE`, `STORE_BACKUP_KEEP_DAILY`, `STORE_BACKUP_KEEP_WEEKLY` | on, 09:00 UTC, 7, 4 | [store-backups.md](store-backups.md) |
 | `RESTORE_TEST`, `RESTORE_TEST_SCHEDULE` | on, 11:00 UTC | [store-backups.md](store-backups.md#restore-test-nightly) |
+| `STORAGE_CHECK`, `STORAGE_CHECK_SCHEDULE` | on, 12:30 UTC | [store-storage.md](store-storage.md) |
 | `STORE_SMTP_PASSWORD`, `STORE_MAIL_FROM`, `STORE_SMTP_HOST`, `STORE_SMTP_PORT`, `STORE_SMTP_USER` | off, `no-reply@<BRAND_DOMAIN>`, `smtp.tosend.com`, `587`, `tosend` | [store-email.md](store-email.md) |
 | `TOSEND_ADMIN_KEY`, `TOSEND_API_URL` | off, `https://api.tosend.com` | Per-store keys and stores' own sending domains |
 | `RELEASES_S3_BUCKET` and `RELEASES_S3_*` | off | The plugin update channel; the other values default to `S3_*` |

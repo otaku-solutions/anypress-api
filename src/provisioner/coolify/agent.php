@@ -1709,6 +1709,8 @@ function waas_plan_measure(): array
         $size = $wpdb->last_error === '' ? $wpdb->get_var(waas_plan_dolt_size_sql((array) $columns)) : null;
         // A read that failed keeps the last measurement: a database counted as 0 bytes would let uploads past the plan.
         if ($wpdb->last_error !== '' || !is_numeric($size)) {
+            // Kept for the platform's daily storage check (the agent's usage operation), which flags it.
+            update_option('waas_plan_measure_error', ['at' => time(), 'error' => substr($wpdb->last_error ?: 'no number', 0, 300)], false);
             $usage = get_option('waas_plan_usage');
             return is_array($usage) ? $usage : ['bytes' => 0, 'at' => 0];
         }
@@ -1721,6 +1723,10 @@ function waas_plan_measure(): array
     }
     $usage = ['bytes' => $bytes, 'at' => time()];
     update_option('waas_plan_usage', $usage, false);
+    // When the store last measured itself: the agent's usage operation also saves waas_plan_usage, so this is the
+    // one record that the daily cron event still works.
+    update_option('waas_plan_measured_at', $usage['at'], false);
+    delete_option('waas_plan_measure_error');
     return $usage;
 }
 add_action('waas_plan_measure', 'waas_plan_measure');
@@ -2984,7 +2990,10 @@ switch ($op) {
             $used += min(max(0, $sent - $plan), max(0, $packs['purchased'] - $used));
         }
         done([
-            'storageBytes' => $bytes, 'measuredAt' => gmdate('c', $at), 'mailMonth' => $month, 'mailSent' => $sent,
+            'storageBytes' => $bytes, 'measuredAt' => gmdate('c', $at),
+            'selfMeasuredAt' => ($self = (int) wpMayFail('option', 'get', 'waas_plan_measured_at')) > 0 ? gmdate('c', $self) : null,
+            'selfMeasureError' => is_array($err = json_decode((string) wpMayFail('option', 'get', 'waas_plan_measure_error', '--format=json'), true)) ? ($err['error'] ?? null) : null,
+            'mailMonth' => $month, 'mailSent' => $sent,
             'platformSent' => $platformSent, 'packPurchased' => $packs['purchased'], 'packUsed' => $used,
         ]);
     }

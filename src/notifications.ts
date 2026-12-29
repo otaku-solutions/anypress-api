@@ -36,6 +36,7 @@ const TITLES: Partial<Record<EventType, { level: NotificationLevel; title: (name
 const PLATFORM: Record<string, NotificationLevel> = {
   'application.received': 'info',
   'restore_test.failed': 'error',
+  'store_storage.flagged': 'error',
 };
 
 function levelOf(type: string): NotificationLevel {

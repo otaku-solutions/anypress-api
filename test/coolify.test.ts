@@ -61,6 +61,9 @@ class FakeCloud {
   agentOps: { op: string; args: Record<string, unknown>; service: string }[] = [];
   /** Every task command run, in order. */
   commands: string[] = [];
+  /** Commands run in a container other than the agent's (du in the database container). */
+  containerCommands: { container: string; command: string }[] = [];
+  doltBytes = 245_000_000;
   /** Each plugin-choices manifest as it was when the agent's plugins step ran. */
   manifests: unknown[] = [];
   staged = new Map<string, string>();
@@ -205,6 +208,12 @@ class FakeCloud {
           const script = Buffer.from(this.staged.get(id)!, 'base64').toString();
           this.agentOps.push({ op: 'swap-agent', args: { script }, service: service.uuid });
           task.executions.push({ uuid: `exec-${++this.seq}`, ...this.agent('swap-agent', { script }, service) });
+          return json(200, { message: 'queued' });
+        }
+        if (task.command.startsWith('du ')) {
+          // The store's database container: Dolt's files on disk.
+          this.containerCommands.push({ container: task.container, command: task.command });
+          task.executions.push({ uuid: `exec-${++this.seq}`, status: 'success', message: `${this.doltBytes}\t/var/lib/dolt\n` });
           return json(200, { message: 'queued' });
         }
         const [, , op, arg, chunk] = task.command.split(' ');
@@ -710,6 +719,28 @@ describe('CoolifyProvisioner', () => {
     cloud.agentOps = [];
     expect(await p.exec(store.uuid, 'usage', {})).toEqual({ ok: true });
     expect(cloud.agentOps.map((o) => o.op)).toEqual(['usage', 'swap-agent', 'usage']);
+  });
+
+  it("measures a store's storage, and for a History store Dolt's disk use in its database container, without restarting it", async () => {
+    await p.createStore(storeInput);
+    const store = [...cloud.services.values()].find((s) => s.name === `store-${STORE_ID}`)!;
+    const agent = cloud.agent;
+    cloud.agent = (op, args, service) =>
+      op === 'usage'
+        ? { status: 'success', message: 'WAAS_RESULT {"storageBytes":390266587,"selfMeasuredAt":"2026-12-29T03:00:00+00:00","selfMeasureError":null}' }
+        : agent(op, args, service);
+    const starts = store.started;
+    expect(await p.measureStorage({ storeId: STORE_ID, history: false })).toEqual({
+      bytes: 390266587,
+      selfMeasuredAt: '2026-12-29T03:00:00+00:00',
+      selfMeasureError: null,
+      doltBytes: null,
+    });
+    expect(cloud.containerCommands).toEqual([]);
+    expect((await p.measureStorage({ storeId: STORE_ID, history: true })).doltBytes).toBe(245_000_000);
+    expect(cloud.containerCommands).toEqual([{ container: 'db', command: 'du -sb /var/lib/dolt' }]);
+    expect(store.started).toBe(starts);
+    cloud.agent = agent;
   });
 
   it('runs operations on the agent script it swapped in, after a restart outside Coolify wrote the old one back', async () => {

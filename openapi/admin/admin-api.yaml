@@ -4318,7 +4318,7 @@ components:
       properties:
         health:
           type: object
-          required: [ok, database, queue, dbBackup, jobs, restoreTest, cpu]
+          required: [ok, database, queue, dbBackup, jobs, restoreTest, cpu, storage]
           additionalProperties: false
           properties:
             ok: { type: boolean }
@@ -4362,6 +4362,20 @@ components:
                 busy: { type: number, nullable: true }
                 steal: { type: number, nullable: true }
                 minutes: { type: integer }
+            storage:
+              type: object
+              description: >-
+                The daily storage check (docs/store-storage.md): every live store measured, and flagged when a
+                measurement failed, its own daily measurement failed or stopped, it uses 90% of its storage, it
+                jumped in size, or History's database outgrew its plan. ok is false while any live store has flags,
+                or the check is on and no store was checked in about two days while there are live stores. Never
+                affects health.ok.
+              required: [ok, flagged, lastCheckedAt]
+              additionalProperties: false
+              properties:
+                ok: { type: boolean }
+                flagged: { type: integer }
+                lastCheckedAt: { type: string, format: date-time, nullable: true }
         tenants:
           type: object
           additionalProperties: false
@@ -4760,6 +4774,32 @@ components:
           properties:
             month: { type: string, example: '2026-10' }
             sent: { type: integer, minimum: 0 }
+            checkedAt: { type: string, format: date-time }
+        storage:
+          type: object
+          nullable: true
+          description: >-
+            The daily storage check's last reading of the store (docs/store-storage.md); null until it has run. bytes
+            is the store's files and database (null if never measured), doltBytes the disk its History database takes
+            (null without History), selfMeasuredAt and selfMeasureError the store's own daily measurement, which
+            decides whether uploads are refused. flags lists what needs a look, each with its wording.
+          additionalProperties: false
+          required: [bytes, doltBytes, selfMeasuredAt, selfMeasureError, error, flags, checkedAt]
+          properties:
+            bytes: { type: integer, nullable: true }
+            doltBytes: { type: integer, nullable: true }
+            selfMeasuredAt: { type: string, format: date-time, nullable: true }
+            selfMeasureError: { type: string, nullable: true }
+            error: { type: string, nullable: true, description: Why the check's own measurement failed. }
+            flags:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required: [flag, text]
+                properties:
+                  flag: { type: string, enum: [measure_failed, self_check_failed, self_check_stale, near_limit, jumped, dolt_disk] }
+                  text: { type: string }
             checkedAt: { type: string, format: date-time }
         progress: { $ref: '#/components/schemas/JobProgress' }
         isSuspended: { type: boolean }

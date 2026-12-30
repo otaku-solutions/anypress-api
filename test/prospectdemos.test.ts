@@ -42,9 +42,22 @@ const sites: Record<string, { json: unknown; logo: string }> = {
       features: ['shop', 'blog', 'made-up'],
     },
   },
+  'https://loaves.example/': { logo: 'https://cdn.example/loaves-logo.png', json: { name: 'Loaves', about: 'Bread.', items: [] } },
   'https://chamber.example/': { logo: 'https://cdn.example/chamber.svg', json: { name: 'Example Chamber', items: [{ name: 'Leads Lunch', description: 'Second Wednesday, 11:30' }] } },
 };
 let version = 1;
+/** loaves.example's other pages, for a visitor's whole-site read. */
+const LOAVES_ABOUT = 'Loaves is a small bakery in Oakland. We bake sourdough and rye every morning with flour from local mills.';
+const loavesPage = (url: string) => {
+  const path = new URL(url).pathname;
+  return {
+    markdown: path === '/about' ? `# About\n\n${LOAVES_ABOUT}` : `# ${path}`,
+    metadata: { title: path === '/news/new-rye' ? 'New rye on Fridays' : `Page ${path}`, sourceURL: url, statusCode: 200 },
+    imageDetails: path === '/about' ? [{ url: 'https://cdn.example/oven.jpg', alt: 'The oven', width: 1600, height: 1000 }] : [],
+  };
+};
+const LOAVES = ['/', '/about', '/contact', '/book', '/news/new-rye'];
+let visitorCredits = 0;
 
 const firecrawl = {
   scrape: async (url: string, options: any) => {
@@ -59,9 +72,26 @@ const firecrawl = {
         ? '<html><head><title>Boba Example tea shop</title><meta name="viewport" content="width=device-width"><meta name="generator" content="Wix.com Website Builder"></head><body><h1>Tea</h1><a href="tel:4155550100">Call</a> Order online: add to cart <footer>&copy; 2026</footer></body></html>'
         : '<html><head><title>Chamber</title></head><body><p>&copy; 2019</p></body></html>',
       metadata: { sourceURL: url, statusCode: 200, creditsUsed: 5, ogImage: `https://cdn.example/og-${version}.jpg`, generator: url.includes('boba') ? 'Wix.com Website Builder' : undefined },
+      linksWithText: url.includes('loaves') ? [{ url: 'https://loaves.example/book', text: 'Book a class' }] : [],
+      emails: url.includes('loaves') ? ['hello@loaves.example'] : [],
     } as any;
   },
+  // The whole-site reader's calls, for a visitor's read; only loaves.example has other pages.
+  map: async (url: string) => ({ links: url.includes('loaves') ? LOAVES.map((p) => ({ url: `https://loaves.example${p}` })) : [] }),
+  startCrawl: async (url: string, options: any) => ({ id: `crawl:${url}:${options.limit}`, url }),
+  getCrawlStatus: async (id: string) => {
+    const data = id.includes('loaves') ? LOAVES.map((p) => loavesPage(`https://loaves.example${p}`)) : [];
+    return { id, status: 'completed', total: data.length, completed: data.length, creditsUsed: data.length, data };
+  },
+  getCrawlErrors: async () => ({ errors: [], robotsBlocked: [] }),
+  cancelCrawl: async () => true,
+  startBatchScrape: async () => ({ id: 'batch', url: '' }),
+  getBatchScrapeStatus: async () => ({ status: 'completed', total: 0, completed: 0, creditsUsed: 0, data: [] }),
+  getBatchScrapeErrors: async () => ({ errors: [], robotsBlocked: [] }),
+  cancelBatchScrape: async () => true,
 };
+/** The sites' own answers to the whole-site reader (sitemap, platform): none, so pages come from Firecrawl. */
+const site: typeof fetch = async () => new Response('not found', { status: 404, headers: { 'content-type': 'text/html' } });
 
 const fetchImage: typeof fetch = async (input) => {
   const url = String(input);
@@ -92,7 +122,7 @@ const settled = (id: string) => waitFor(async () => ((await get(id)).statusCode 
 beforeAll(async () => {
   t = await setup();
   t.deps.config.prospects = { searchesPerMonth: 10, readsPerMonth: 4 };
-  await startProspectDemos(t.boss, t.pool, t.provisioner, { firecrawl: firecrawl as unknown as NonNullable<ProspectReaders['firecrawl']>, download: fetchImage, page }, { pollingIntervalSeconds: 0.5, notifyPollingIntervalSeconds: 0.5, log: { error: () => {} } });
+  await startProspectDemos(t.boss, t.pool, t.provisioner, { firecrawl: firecrawl as unknown as NonNullable<ProspectReaders['firecrawl']>, download: fetchImage, page, site, pollMs: 1 }, { pollingIntervalSeconds: 0.5, notifyPollingIntervalSeconds: 0.5, log: { error: () => {} }, visitorCredits: () => visitorCredits });
 });
 afterAll(() => t.close());
 
@@ -354,5 +384,30 @@ describe("visitors' own websites on /try", () => {
     const month = await visit('https://six.example/', '192.0.2.6');
     expect(month.status).toBe(429);
     expect(((await month.json()) as any).message).toContain('this month');
+  });
+
+  it("reads the rest of a visitor's website for their demo's parts, within the month's credits", async () => {
+    t.deps.config.prospects = { searchesPerMonth: 10, readsPerMonth: 50, visitorReadsPerMonth: 100, visitorReadsPerDay: 5 };
+    visitorCredits = 100;
+    const { code } = (await (await visit('https://loaves.example/', '192.0.2.40')).json()) as any;
+    expect(await done(code)).toMatchObject({ statusCode: 1 });
+    const demo: any = await (await t.call('GET', `/demos/prospects/${code}`, { auth: null })).json();
+    valid('PublicProspectDemo', demo);
+    expect(demo.brand.about).toBe(LOAVES_ABOUT);
+    expect(demo.brand.extras).toMatchObject({ bookingPage: 'https://loaves.example/book', emails: ['hello@loaves.example'], about: { from: 'https://loaves.example/about' } });
+    expect(demo.brand.photos.some((p: string) => p.includes('/files/photo-'))).toBe(true);
+    expect(demo.brand.read).toMatchObject({ read: 5, mainPagesOnly: false });
+    expect(demo.brand.parts).toMatchObject({ about: { status: 'found', from: ['https://loaves.example/about'] }, booking: { status: 'found' }, shop: { status: 'missing', from: [] }, logo: { status: 'found' } });
+    const { rows } = await t.pool.query('SELECT credits_used FROM prospect_demos WHERE code = $1', [code]);
+    expect(rows[0].credits_used).toBeGreaterThan(5);
+
+    // The month's visitor credits spent: the next visitor's site is read from its home page only.
+    visitorCredits = rows[0].credits_used;
+    const home = (await (await visit('https://chamber.example/', '192.0.2.41')).json()) as any;
+    expect(await done(home.code)).toMatchObject({ statusCode: 1 });
+    const only: any = await (await t.call('GET', `/demos/prospects/${home.code}`, { auth: null })).json();
+    expect(only.brand.read).toBeUndefined();
+    expect(only.brand.parts).toMatchObject({ name: { status: 'found', from: [only.brand.source] }, about: { status: 'missing' }, blog: { status: 'missing' } });
+    visitorCredits = 0;
   });
 });

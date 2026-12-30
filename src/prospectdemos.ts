@@ -21,9 +21,10 @@ import type { Provisioner } from './provisioner/provisioner.ts';
 import { parseCrmProspect, type CrmProspect } from './prospectcrm.ts';
 import { publicFetch, publicFetchUpTo } from './publicfetch.ts';
 import { ensureQueue, NOTIFY_POLL_SECONDS } from './queue.ts';
-import { designFromBranding } from './referencesite.ts';
+import { designFromBranding, readWebsite, type SiteFirecrawl } from './referencesite.ts';
 import { clientIp } from './requestlog.ts';
 import { Status } from './status.ts';
+import { extrasOf, partsOf, summaryOf, type PartName, type PartStatus, type ReadSummary, type VisitorExtras } from './visitorparts.ts';
 import { analyze, type Report } from './websitecheck.ts';
 
 const QUEUE = 'prospect-demos';
@@ -67,6 +68,10 @@ interface ProspectBrand {
   photos: string[];
   /** What the business sells or offers. A price only when the website prints one, word for word. */
   items: { name: string; description: string | null; price: string | null; image: string | null }[];
+  /** A visitor's read (anypress.io/try): what the rest of their website added, each part found or missing, and how much was read. */
+  extras?: VisitorExtras;
+  parts?: Record<PartName, PartStatus>;
+  read?: ReadSummary;
 }
 
 const FIELDS = { company: 200, website: 2000, kit: 40, label: 100, city: 100, notes: 4000 } as const;
@@ -521,7 +526,12 @@ export function publicVisitorReadRoutes(deps: Pick<Deps, 'pool' | 'boss'>, limit
 
 /** What the job calls out to; tests replace them. */
 export interface ProspectReaders {
-  firecrawl?: Pick<Firecrawl, 'scrape'>;
+  /** A visitor's read uses the whole-site reader's calls too; the Sales Kit's reads only scrape. */
+  firecrawl?: Pick<Firecrawl, 'scrape'> & Partial<SiteFirecrawl>;
+  /** The whole-site reader's own GET for a site's sitemap and platform data; publicFetch by default. */
+  site?: typeof fetch;
+  /** How often a crawl or batch is checked on; tests make it short. */
+  pollMs?: number;
   /** Downloads one image or font file; a GET that never reaches a private address. */
   download?: typeof fetch;
   /** Our own timed request for the page, for the website check's speed and https checks; same rule. */
@@ -728,18 +738,56 @@ export function siteTypeFor(features: readonly string[]): (typeof SITE_TYPES)[nu
 }
 
 /** Reads the website once, checks it, and copies its images and fonts. */
-async function gather(website: string, readers: ProspectReaders) {
+/** Pages a visitor's website is read whole up to (the owner's rule, 2026-12-29); past it, its main pages only. */
+const VISITOR_WHOLE_UP_TO = 20;
+/** Credits one visitor's read may spend on the rest of their website: up to 20 pages, the map and the home page. */
+const VISITOR_READ_CREDITS = 25;
+
+async function gather(website: string, readers: ProspectReaders, wholeSite?: { credits: number }) {
   const doc = await scrape(website, readers);
   const meta = doc.metadata ?? {};
   const found = (doc.json ?? {}) as Extracted;
   const brand = brandOf(doc, typeof meta.sourceURL === 'string' ? meta.sourceURL : website, found);
+  let credits = meta.creditsUsed ?? 5;
+  const fc = readers.firecrawl;
+  if (wholeSite && wholeSite.credits > 0 && fc?.map && fc.startBatchScrape && fc.startCrawl) {
+    // A visitor's read: the rest of their website, by the whole-site reader, for the parts the home page doesn't hold.
+    const spend = { credits: 0 };
+    const bundle = await readWebsite(
+      brand.source,
+      { maxPages: VISITOR_WHOLE_UP_TO + 1, credits: wholeSite.credits, wholeUpTo: VISITOR_WHOLE_UP_TO, phonePicture: false },
+      { firecrawl: fc as SiteFirecrawl, get: readers.site ?? publicFetch, pollMs: readers.pollMs },
+      spend,
+    ).catch(() => null);
+    credits += spend.credits;
+    if (bundle) {
+      const extras = extrasOf(bundle);
+      brand.extras = extras;
+      brand.read = summaryOf(bundle);
+      if (extras.about) brand.about = extras.about.text;
+      brand.phone ??= extras.phones[0] ?? null;
+      if (!found.items?.length && extras.products.length) found.items = extras.products;
+      found.photos = [...(found.photos ?? []), ...extras.photos];
+    }
+  }
   const get = readers.download ?? publicFetchUpTo(MAX_FILE + 1);
   const [report, images, fonts] = await Promise.all([
     checkSite(doc, website, readers.page ?? publicFetch),
     copyImages(get, brand, found, [...(found.photos ?? []), meta.ogImage]),
     copyFonts(get, brand),
   ]);
-  return { brand, report, files: [...images, ...fonts], credits: meta.creditsUsed ?? 5 };
+  if (wholeSite) brand.parts = partsOf(brand);
+  return { brand, report, files: [...images, ...fonts], credits };
+}
+
+/** Credits visitors' reads spent this calendar month. */
+async function visitorCreditsUsed(pool: Pool, now = new Date()) {
+  const month = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  const { rows } = await pool.query<{ used: string | null }>(
+    'SELECT sum(credits_used) AS used FROM prospect_demos WHERE product_id IS NULL AND route = $1 AND date_gathered >= $2',
+    [VISITOR, month],
+  );
+  return Number(rows[0]?.used ?? 0);
 }
 
 /** Copies the logo, photos and item pictures, and puts their file names in the brand. */
@@ -802,7 +850,18 @@ export async function startProspectDemos(
   pool: Pool,
   provisioner: Provisioner,
   readers: ProspectReaders,
-  { pollingIntervalSeconds = 2, notifyPollingIntervalSeconds = NOTIFY_POLL_SECONDS, log = console }: { pollingIntervalSeconds?: number; notifyPollingIntervalSeconds?: number; log?: Pick<Console, 'error'> } = {},
+  {
+    pollingIntervalSeconds = 2,
+    notifyPollingIntervalSeconds = NOTIFY_POLL_SECONDS,
+    log = console,
+    visitorCredits = () => 0,
+  }: {
+    pollingIntervalSeconds?: number;
+    notifyPollingIntervalSeconds?: number;
+    log?: Pick<Console, 'error'>;
+    /** Firecrawl credits all visitors' reads may spend each month (VISITOR_CREDITS_PER_MONTH). */
+    visitorCredits?: () => number;
+  } = {},
 ) {
   await ensureQueue(boss, QUEUE, { retryLimit: 0, expireInSeconds: 600, deleteAfterSeconds: 7 * 24 * 3600 });
   await boss.work(QUEUE, { includeMetadata: true, pollingIntervalSeconds, notifyPollingIntervalSeconds, localConcurrency: 4 }, async ([job]: JobWithMetadata<{ id: string }>[]) => {
@@ -811,7 +870,9 @@ export async function startProspectDemos(
     const row = rows[0];
     if (!row?.website) return;
     try {
-      await saveRead(pool, provisioner, row, await gather(row.website, readers));
+      const visitor = row.route === VISITOR && !row.product_id;
+      const wholeSite = visitor ? { credits: Math.min(VISITOR_READ_CREDITS, visitorCredits() - (await visitorCreditsUsed(pool))) } : undefined;
+      await saveRead(pool, provisioner, row, await gather(row.website, readers, wholeSite));
     } catch (err) {
       await failRead(pool, row.id, err, log);
     }

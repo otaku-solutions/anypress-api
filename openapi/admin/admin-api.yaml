@@ -3626,6 +3626,62 @@ components:
               description: { type: string, nullable: true }
               price: { type: string, nullable: true }
               image: { type: string, nullable: true }
+        extras:
+          type: object
+          description: >-
+            A visitor's read on anypress.io/try: what the rest of their website gave (read whole up to 20 pages,
+            its main pages past that). Links point at their own website.
+          required: [about, emails, phones, menu, posts, bookingPage, products, photos]
+          properties:
+            about:
+              type: object
+              nullable: true
+              required: [text, from]
+              properties:
+                text: { type: string, description: The About page's own words }
+                from: { type: string, description: The page they came from }
+            emails: { type: array, items: { type: string } }
+            phones: { type: array, items: { type: string } }
+            menu:
+              type: array
+              description: The home page's menu, with the words each link shows.
+              items: { type: object, required: [url, text], properties: { url: { type: string }, text: { type: string } } }
+            posts:
+              type: array
+              description: Their latest posts, newest first.
+              items: { type: object, required: [title, url], properties: { title: { type: string }, url: { type: string } } }
+            bookingPage: { type: string, nullable: true }
+            products:
+              type: array
+              items:
+                type: object
+                required: [name, description, price, image]
+                properties:
+                  name: { type: string }
+                  description: { type: string, nullable: true }
+                  price: { type: string }
+                  image: { type: string, nullable: true }
+            photos: { type: array, items: { type: string }, description: Large photos from every page read, biggest first. }
+        parts:
+          type: object
+          description: "A visitor's read: each part of the demo, found on their website (and where) or missing."
+          additionalProperties:
+            type: object
+            required: [status, from]
+            properties:
+              status: { type: string, enum: [found, missing] }
+              from: { type: array, items: { type: string } }
+        read:
+          type: object
+          description: "A visitor's read: how much of their website was read."
+          required: [found, read, failed, skipped, creditsUsed, mainPagesOnly]
+          properties:
+            found: { type: integer }
+            read: { type: integer }
+            failed: { type: integer }
+            skipped: { type: integer }
+            creditsUsed: { type: integer }
+            mainPagesOnly: { type: boolean, description: True when the site had more than 20 pages, so only its main pages were read. }
     VisitorRead:
       type: object
       required: [code, statusCode, error]

@@ -853,7 +853,7 @@ function takeIn(result: JobResult, ledger: Ledger, out: SiteRead, sampleKinds: M
 }
 
 /** The home page whole (menus, brand, products), and at phone width. Answers the page and what Firecrawl saw. */
-async function readHome(fc: SiteFirecrawl, source: string, home: URL, spend: Spend): Promise<{ first: Document; page: ReferencePage }> {
+async function readHome(fc: SiteFirecrawl, source: string, home: URL, spend: Spend, phonePicture = true): Promise<{ first: Document; page: ReferencePage }> {
   let first: Document;
   try {
     first = await fc.scrape(source, {
@@ -870,8 +870,8 @@ async function readHome(fc: SiteFirecrawl, source: string, home: URL, spend: Spe
   } finally {
     spend.credits += 1;
   }
-  const phone = await fc.scrape(source, { formats: [SCREENSHOT], ...CLEAR, mobile: true, proxy: 'auto', blockAds: true, timeout: 60_000 }).catch(() => null);
-  spend.credits += 1;
+  const phone = phonePicture ? await fc.scrape(source, { formats: [SCREENSHOT], ...CLEAR, mobile: true, proxy: 'auto', blockAds: true, timeout: 60_000 }).catch(() => null) : null;
+  if (phonePicture) spend.credits += 1;
   return { first, page: { ...pageOf(source, first), mobileScreenshot: phone?.screenshot ?? null, links: [...new Set(first.links ?? [])].slice(0, 300), menuLinks: menuLinksOf(first) } };
 }
 
@@ -994,13 +994,60 @@ function productsOf(native: NativeRead | null, out: SiteRead, first: Document): 
  * Reads a website: every page Firecrawl can find, up to `maxPages` and the `credits` left, with the platform's own
  * data first. Spends 3 credits before the pages (home page, its phone picture, the map), then about 1 a page.
  */
-export async function readWebsite(requested: string, limits: { maxPages: number; credits: number }, readers: SiteReaders, spend: Spend): Promise<ReferenceBundle> {
+/**
+ * The main pages of a site too big to read whole: its menu's top-level pages and the pages most sites have (About,
+ * Contact, services or menu), plus one each of its shop, booking and blog pages. At most `max`.
+ */
+export function mainPagesOf(urls: string[], menu: { url: string }[], home: URL, max = 10): string[] {
+  const path = (url: string) => {
+    try {
+      return new URL(url, home).pathname.toLowerCase().replace(/\/+$/, '') || '/';
+    } catch {
+      return '';
+    }
+  };
+  const topMenu = new Set(menu.map((l) => path(l.url)).filter((p) => /^\/[^/]+$/.test(p)));
+  const kinds: [string, RegExp, number][] = [
+    ['about', /^\/(about|about-us|our-story|story|who-we-are|team|our-team)$/, 1],
+    ['contact', /^\/(contact|contact-us|visit|location|locations|find-us|hours)$/, 1],
+    ['offer', /^\/(services|our-services|what-we-do|menu|menus|treatments|classes|pricing|prices|programs|offerings)$/, 2],
+    ['shop', /^\/(shop|store|products|collections\/all|collections)$/, 1],
+    ['booking', /^\/(book|book-now|booking|bookings|appointments?|schedule|reserve|reservations)$/, 1],
+    ['blog', /^\/(blog|news|journal|articles|stories|posts)$/, 1],
+  ];
+  const picked: string[] = [];
+  const taken = new Map<string, number>();
+  for (const url of urls) {
+    const p = path(url);
+    const kind = kinds.find(([, re]) => re.test(p));
+    if (kind && (taken.get(kind[0]) ?? 0) < kind[2]) {
+      taken.set(kind[0], (taken.get(kind[0]) ?? 0) + 1);
+      picked.push(url);
+    }
+  }
+  for (const url of urls) if (topMenu.has(path(url)) && !picked.includes(url)) picked.push(url);
+  return picked.slice(0, max);
+}
+
+export async function readWebsite(
+  requested: string,
+  limits: {
+    maxPages: number;
+    credits: number;
+    /** Read every page only when the site has this many or fewer to read; past that, its main pages (mainPagesOf). */
+    wholeUpTo?: number;
+    /** The home page at phone width too (1 credit). */
+    phonePicture?: boolean;
+  },
+  readers: SiteReaders,
+  spend: Spend,
+): Promise<ReferenceBundle> {
   const fc = readers.firecrawl;
   const site = await probe(new URL(requested), readers.get);
   const home = site.home;
   const source = home.toString();
   const sitemap = await readSitemap(home, readers.get);
-  const { first, page } = await readHome(fc, source, home, spend);
+  const { first, page } = await readHome(fc, source, home, spend, limits.phonePicture ?? true);
   const mapped = await fc.map(source, { limit: MAX_MAP, sitemap: 'include', includeSubdomains: false, ignoreQueryParameters: true }).catch(() => ({ links: [] }));
   spend.credits += 1;
   const links = (mapped.links ?? []).map((l) => l.url);
@@ -1015,7 +1062,13 @@ export async function readWebsite(requested: string, limits: { maxPages: number;
 
   const run: Run = { fc, pollMs: readers.pollMs ?? 5_000, ledger, out: { pages: [page], products: [], contacts: [first] }, samples, spend, timedOut: false };
   const budget = () => Math.min(limits.maxPages - run.out.pages.length, limits.credits - spend.credits);
-  if (budget() > 0) await crawlSite(run, source, budget(), excluded);
+  const toRead = ledger.pending();
+  if (limits.wholeUpTo !== undefined && toRead.length > limits.wholeUpTo) {
+    // Too big to read whole: its main pages only, and every other page says why it wasn't read.
+    const main = mainPagesOf(toRead, page.menuLinks ?? [], home).slice(0, Math.max(0, budget()));
+    for (const url of toRead) if (!main.includes(url)) ledger.skip(url, `not read: main pages only, the site has ${toRead.length} pages to read`);
+    if (main.length) await batchRead(run, main);
+  } else if (budget() > 0) await crawlSite(run, source, budget(), excluded);
   // What the map or the platform listed that the crawl didn't reach (pages no link points to, the samples).
   const left = ledger.pending().slice(0, Math.max(0, budget()));
   if (left.length) await batchRead(run, left);

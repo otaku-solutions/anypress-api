@@ -8,6 +8,10 @@
  *   opens with them, what they offer (a price only where their own website prints one) and how to reach them.
  * - seller, affiliate: the site stays the sample business, a site they could make or recommend for their customers,
  *   in their kit.
+ * - visitor: a visitor on /try ("Make it yours"): what was read from their website, or what they typed (name,
+ *   tagline, logo, colour, kit), written by the page in the browser; a logo they chose is a file in the demo. Their
+ *   name and tagline go into the sample's opening, followed by what their website offers, and the site keeps
+ *   everything of the site type they picked.
  * Every page gets a bar saying who the demo was made for. The rest of the sample stays, so every screen still works.
  */
 $prospect = json_decode((string) file_get_contents(ANYPRESS_PROSPECT), true);
@@ -17,7 +21,7 @@ if (!is_array($prospect) || empty($prospect['company'])) {
 $brand = is_array($prospect['brand'] ?? null) ? $prospect['brand'] : [];
 $company = (string) $prospect['company'];
 $route = (string) ($prospect['route'] ?? 'owner');
-$ownSite = in_array($route, ['owner', 'chamber', 'reseller'], true);
+$ownSite = in_array($route, ['owner', 'chamber', 'reseller', 'visitor'], true);
 
 /** A colour's relative luminance (WCAG), from #rrggbb. Null for anything else. */
 function anypress_prospect_luminance(string $hex): ?float
@@ -49,16 +53,23 @@ function anypress_prospect_tint(string $hex, float $white = 0.88): string
     return $out;
 }
 
-/** Copies an image from the demo's files into the media library. Answers its id, or 0. */
+/** The folder a visitor's own files (their logo) are written to in the demo. */
+const ANYPRESS_PROSPECT_UPLOADS = '/wordpress/anypress-prospect/';
+
+/** Copies an image (a web address, or a visitor's file in the demo) into the media library. Answers its id, or 0. */
 function anypress_prospect_media(?string $url, string $title): int
 {
-    if (!$url || !preg_match('#^https://#', $url)) {
-        return 0;
-    }
     require_once ABSPATH . 'wp-admin/includes/file.php';
     require_once ABSPATH . 'wp-admin/includes/media.php';
     require_once ABSPATH . 'wp-admin/includes/image.php';
-    $file = download_url($url, 30);
+    if ($url && str_starts_with($url, ANYPRESS_PROSPECT_UPLOADS) && !str_contains($url, '..') && is_file($url)) {
+        $file = wp_tempnam(basename($url));
+        copy($url, $file);
+    } elseif ($url && preg_match('#^https://#', $url)) {
+        $file = download_url($url, 30);
+    } else {
+        return 0;
+    }
     if (is_wp_error($file)) {
         return 0;
     }
@@ -105,6 +116,8 @@ $styles = json_decode((string) get_post_field('post_content', $user), true) ?: [
 $kitFile = !empty($prospect['kit']) && preg_match('/^[a-z0-9-]+$/', (string) $prospect['kit']) ? get_theme_file_path('styles/kit-' . $prospect['kit'] . '.json') : '';
 if ($kitFile && is_file($kitFile)) {
     $kit = json_decode((string) file_get_contents($kitFile), true) ?: [];
+    // The kit's palette replaces the one stored before whole: merged, a list and a {theme: [...]} would mix.
+    unset($styles['settings']['color']['palette']);
     $styles = array_replace_recursive($styles, array_intersect_key($kit, array_flip(['settings', 'styles'])));
 }
 $primary = '';
@@ -116,7 +129,8 @@ foreach (['primary', 'accent', 'secondary', 'textPrimary'] as $role) {
     }
 }
 if ($primary) {
-    $palette = $styles['settings']['color']['palette']['theme'] ?? $styles['settings']['color']['palette'] ?? wp_get_global_settings(['color', 'palette', 'theme']);
+    $stored = $styles['settings']['color']['palette'] ?? null;
+    $palette = is_array($stored['theme'] ?? null) ? $stored['theme'] : (is_array($stored) && array_is_list($stored) && $stored ? $stored : wp_get_global_settings(['color', 'palette', 'theme']));
     $palette = array_map(static function (array $c) use ($primary): array {
         if ($c['slug'] === 'primary') {
             $c['color'] = $primary;
@@ -158,6 +172,10 @@ if ($faces) {
         }
     }
 }
+if ($route === 'visitor' && !empty($brand['logo'])) {
+    $logoCss = '.wp-block-site-logo img{width:auto;height:auto;max-height:3rem;max-width:14rem}';
+    $styles['styles']['css'] = trim(str_replace($logoCss, '', (string) ($styles['styles']['css'] ?? '')) . "\n" . $logoCss);
+}
 if ($styles) {
     $styles['version'] = WP_Theme_JSON::LATEST_SCHEMA;
     $styles['isGlobalStylesUserThemeJSON'] = true;
@@ -172,6 +190,7 @@ $bar = [
     'reseller' => sprintf('A demo of one %s location on AnyPress. Nothing here is live.', $company),
     'seller' => sprintf('A demo for %s: a client site you could build and sell with AnyPress, under your own name.', $company),
     'affiliate' => sprintf('A demo for %s: the kind of site your customers could get with AnyPress, recommended by you.', $company),
+    'visitor' => sprintf('Your demo of a new website for %s on AnyPress. Nothing here is live.', $company),
 ][$route] ?? sprintf('A demo made for %s by AnyPress.', $company);
 $barPlugin = "<?php\nadd_action('wp_body_open', static function () {\n    echo '<p class=\"anypress-prospect-bar\" style=\"margin:0;padding:.6rem 1rem;text-align:center;font-size:.875rem;background:var(--wp--preset--color--main,#15171c);color:var(--wp--preset--color--base,#fff)\">' . "
     . var_export(esc_html($bar), true) . " . '</p>';\n});\n";
@@ -210,7 +229,7 @@ $image = static function (int $id, string $alt, string $width = ''): string {
     $attrs = $width ? '{"id":' . $id . ',"width":"' . $width . '","sizeSlug":"large"}' : '{"id":' . $id . ',"sizeSlug":"large"}';
     return '<!-- wp:image ' . $attrs . ' -->' . "\n" . '<figure class="wp-block-image size-large' . ($width ? ' is-resized' : '') . '"><img src="' . esc_url($url) . '" alt="' . esc_attr($alt) . '" class="wp-image-' . $id . '"' . ($width ? ' style="width:' . $width . '"' : '') . '/></figure>' . "\n<!-- /wp:image -->";
 };
-$section = static fn (string $color, string $text, string $inner): string => '<!-- wp:group {"align":"full","backgroundColor":"' . $color . '","textColor":"' . $text . '","style":{"spacing":{"padding":{"top":"var:preset|spacing|x-large","bottom":"var:preset|spacing|x-large","left":"var:preset|spacing|medium","right":"var:preset|spacing|medium"}}},"layout":{"type":"constrained"}} -->' . "\n"
+$section = static fn (string $color, string $text, string $inner, string $name = ''): string => '<!-- wp:group {' . ($name ? '"metadata":{"name":' . wp_json_encode($name) . '},' : '') . '"align":"full","backgroundColor":"' . $color . '","textColor":"' . $text . '","style":{"spacing":{"padding":{"top":"var:preset|spacing|x-large","bottom":"var:preset|spacing|x-large","left":"var:preset|spacing|medium","right":"var:preset|spacing|medium"}}},"layout":{"type":"constrained"}} -->' . "\n"
     . '<div class="wp-block-group alignfull has-' . $text . '-color has-' . $color . '-background-color has-text-color has-background" style="padding-top:var(--wp--preset--spacing--x-large);padding-right:var(--wp--preset--spacing--medium);padding-bottom:var(--wp--preset--spacing--x-large);padding-left:var(--wp--preset--spacing--medium)">' . $inner . "</div>\n<!-- /wp:group -->";
 
 // The opening: their logo, name, tagline and a few words about them.
@@ -219,7 +238,7 @@ $opening = ($lightLogo ? $image($logo, $name . ' logo', '240px') : '')
     . (!empty($brand['tagline']) ? $paragraph((string) $brand['tagline']) : '')
     . (!empty($brand['about']) ? $paragraph((string) $brand['about']) : '');
 // A pale logo sits on the brand colour (white text reads on it) or, without one, on the theme's dark colour.
-$blocks = [$lightLogo ? $section($primary ? 'primary' : 'main', 'base', $opening) : $section('primary-accent', 'main', $opening)];
+$blocks = [$lightLogo ? $section($primary ? 'primary' : 'main', 'base', $opening, 'Your opening') : $section('primary-accent', 'main', $opening, 'Your opening')];
 
 // What they offer, three to a row, each with its picture and a price only where their own website prints one.
 $items = array_values(array_filter($brand['items'] ?? [], static fn ($i) => is_array($i) && !empty($i['name'])));
@@ -237,7 +256,7 @@ if ($items) {
         }
         $rows .= "<!-- wp:columns -->\n<div class=\"wp-block-columns\">" . $columns . "</div>\n<!-- /wp:columns -->";
     }
-    $blocks[] = $section('base', 'main', "<!-- wp:heading -->\n<h2 class=\"wp-block-heading\">" . ($route === 'chamber' ? 'Coming up and member benefits' : 'What we offer') . "</h2>\n<!-- /wp:heading -->" . $rows);
+    $blocks[] = $section('base', 'main', "<!-- wp:heading -->\n<h2 class=\"wp-block-heading\">" . ($route === 'chamber' ? 'Coming up and member benefits' : 'What we offer') . "</h2>\n<!-- /wp:heading -->" . $rows, 'Your offer');
 }
 
 // Their photos, then how to reach them.
@@ -246,23 +265,53 @@ foreach (array_slice($brand['photos'] ?? [], 0, 3) as $n => $url) {
     $photos .= "<!-- wp:column -->\n<div class=\"wp-block-column\">" . $image(anypress_prospect_media((string) $url, $name . ' photo ' . ($n + 1)), $name) . "</div>\n<!-- /wp:column -->";
 }
 if ($photos) {
-    $blocks[] = $section('base', 'main', "<!-- wp:columns -->\n<div class=\"wp-block-columns\">" . $photos . "</div>\n<!-- /wp:columns -->");
+    $blocks[] = $section('base', 'main', "<!-- wp:columns -->\n<div class=\"wp-block-columns\">" . $photos . "</div>\n<!-- /wp:columns -->", 'Your photos');
 }
 $reach = array_filter([(string) ($brand['phone'] ?? ''), (string) ($brand['address'] ?? ''), ...array_map('strval', $brand['hours'] ?? [])]);
 if ($reach) {
-    $blocks[] = $section('tertiary', 'main', "<!-- wp:heading -->\n<h2 class=\"wp-block-heading\">Visit or call</h2>\n<!-- /wp:heading -->" . implode('', array_map($paragraph, $reach)));
+    $blocks[] = $section('tertiary', 'main', "<!-- wp:heading -->\n<h2 class=\"wp-block-heading\">Visit or call</h2>\n<!-- /wp:heading -->" . implode('', array_map($paragraph, $reach)), 'Your contact');
 }
 
 $front = (int) get_option('page_on_front');
-if ($front) {
+// The sections this part adds, by name: answers given again replace them.
+$ours = static fn (array $b): bool => in_array($b['attrs']['metadata']['name'] ?? '', ['Your opening', 'Your offer', 'Your photos', 'Your contact'], true);
+// A visitor's name and tagline take the place of the sample's in its opening (the Hero), which keeps its design and
+// takes their colour. Done again with new answers, it replaces the ones before.
+$heroDone = false;
+if ($front && $route === 'visitor') {
+    $page = array_values(array_filter(parse_blocks((string) get_post_field('post_content', $front)), static fn (array $b): bool => !$ours($b)));
+    foreach ($page as $i => $block) {
+        if (($block['attrs']['metadata']['name'] ?? '') !== 'Hero') {
+            continue;
+        }
+        $html = serialize_block($block);
+        $swap = static fn (string $tag, string $text) => static fn (string $html): string => (string) preg_replace_callback('#(<' . $tag . '\b[^>]*>).*?(</' . $tag . '>)#s', static fn (array $m): string => $m[1] . esc_html($text) . $m[2], $html, 1);
+        $html = $swap('h1', $name)($html);
+        if (!empty($brand['tagline'])) {
+            $html = $swap('p', (string) $brand['tagline'])($html);
+        }
+        $page[$i] = parse_blocks($html)[0];
+        // What their website showed (what they offer, photos, how to reach them) comes right after it.
+        array_splice($page, $i + 1, 0, parse_blocks(implode("\n\n", array_slice($blocks, 1))));
+        $heroDone = true;
+        break;
+    }
+    if ($heroDone) {
+        wp_update_post(['ID' => $front, 'post_content' => wp_slash(serialize_blocks($page))]);
+    }
+}
+if ($front && !$heroDone) {
+    // A visitor can change their answers: the opening they had before makes way for the new one.
+    $before = array_filter(parse_blocks((string) get_post_field('post_content', $front)), static fn (array $b): bool => !$ours($b));
+    wp_update_post(['ID' => $front, 'post_content' => wp_slash(serialize_blocks(array_values($before)))]);
     wp_update_post(['ID' => $front, 'post_content' => wp_slash(implode("\n\n", $blocks) . "\n\n" . get_post_field('post_content', $front))]);
 }
 
-// Only what their own website has: when we know what it has, the shop, booking, community and blog of the sample
+// Only what their own website has (a visitor picked their site type, so theirs keeps all of it): when we know what it has, the shop, booking, community and blog of the sample
 // leave the home page and the menu if their site has none of it. The sample's own opening goes too: theirs replaces it.
-$site = $ownSite && is_array($brand['site'] ?? null) ? $brand['site'] : null;
+$site = $ownSite && $route !== 'visitor' && is_array($brand['site'] ?? null) ? $brand['site'] : null;
 $has = static fn (string $feature): bool => !$site || in_array($feature, (array) ($site['features'] ?? []), true);
-if ($site && $front) {
+if (($site || ($route === 'visitor' && !$heroDone)) && $front) {
     $drop = static function (array $block) use ($has): bool {
         $name = $block['attrs']['metadata']['name'] ?? '';
         $anchor = $block['attrs']['anchor'] ?? '';

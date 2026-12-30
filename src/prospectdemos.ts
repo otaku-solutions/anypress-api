@@ -7,7 +7,7 @@
 // the seller's demo page /demo/<storefront>?for=<code> for everyone else) reads the result from the public routes
 // below: nothing is built on the server, the demo runs on WordPress Playground in the visitor's browser. Reads cost
 // money, so each storefront has a monthly allowance (PROSPECT_READS_PER_MONTH); AnyPress's own list has none.
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import type { Document, Firecrawl } from '@mendable/firecrawl-js';
 import { Hono, type Context } from 'hono';
 import type { JobWithMetadata, PgBoss } from 'pg-boss';
@@ -22,12 +22,15 @@ import { parseCrmProspect, type CrmProspect } from './prospectcrm.ts';
 import { publicFetch, publicFetchUpTo } from './publicfetch.ts';
 import { ensureQueue, NOTIFY_POLL_SECONDS } from './queue.ts';
 import { designFromBranding } from './referencesite.ts';
+import { clientIp } from './requestlog.ts';
 import { Status } from './status.ts';
 import { analyze, type Report } from './websitecheck.ts';
 
 const QUEUE = 'prospect-demos';
 /** What the demo shows: a client's shop (seller), one location (reseller), a customer's site (affiliate), their own site. */
 const ROUTES = ['seller', 'reseller', 'affiliate', 'chamber', 'owner'] as const;
+/** A visitor's own website, read for their demo on anypress.io/try (no storefront). */
+const VISITOR = 'visitor';
 const KIT = /^[a-z][a-z0-9-]{0,39}$/;
 const CODE = /^p_[A-Za-z0-9_-]{16}$/;
 const FILE = /^((logo|photo-[1-4]|item-[1-8])\.(png|jpg|webp|gif|svg)|font-[12]-(400|700)\.woff2)$/;
@@ -417,7 +420,7 @@ export async function demoFacts(pool: Pool, links: DemoLinks, productId: string,
 
 /** AnyPress's own prospects, added before lists belonged to a storefront, become its shop's. */
 export async function claimPlatformProspects(pool: Pool, platformProductId: string | undefined) {
-  if (platformProductId) await pool.query('UPDATE prospect_demos SET product_id = $1 WHERE product_id IS NULL', [platformProductId]);
+  if (platformProductId) await pool.query('UPDATE prospect_demos SET product_id = $1 WHERE product_id IS NULL AND route <> $2', [platformProductId, VISITOR]);
 }
 
 const PUBLIC_HEADERS = { 'Access-Control-Allow-Origin': '*', 'X-Robots-Tag': 'noindex, nofollow' };
@@ -447,6 +450,69 @@ export function publicProspectDemoRoutes(deps: Pick<Deps, 'pool' | 'provisioner'
       'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'",
       'Cache-Control': 'public, max-age=86400',
     });
+  });
+  return app;
+}
+
+/** How many of visitors' own websites may be read: all visitors in a calendar month, and one address in a day. */
+export interface VisitorLimits {
+  readsPerMonth: number;
+  readsPerDay: number;
+}
+
+/** A failed read of the same website may be tried again after this long. */
+const RETRY_AFTER_MS = 60 * 60 * 1000;
+
+/**
+ * POST /demos/visitors and GET /demos/visitors/:code: a visitor on anypress.io/try gives their website, and their demo
+ * opens with its name, logo, colours, fonts and photos. Public, so reads are capped: one read per website (a second
+ * visitor with the same site gets the first read), a few per address a day and a number a month for everyone. The
+ * demo reads the result from GET /demos/prospects/:code once its statusCode is 1.
+ */
+export function publicVisitorReadRoutes(deps: Pick<Deps, 'pool' | 'boss'>, limitsOf: () => VisitorLimits) {
+  const app = new Hono<AppEnv>();
+  const headers = { ...PUBLIC_HEADERS, 'Cache-Control': 'no-store' };
+  const answer = (c: Context<AppEnv>, r: Pick<Row, 'code' | 'status' | 'error'>, status: 200 | 202) => c.json({ code: r.code, statusCode: r.status, error: r.error }, status, headers);
+  app.options('/', (c) => c.body(null, 204, { ...headers, 'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'Content-Type' }));
+  app.post('/', async (c) => {
+    const body = (await readJson(c)) as Record<string, unknown> | null;
+    const website = typeof body?.website === 'string' && body.website.trim().length <= FIELDS.website ? websiteOf(body.website.trim()) : null;
+    if (!website) throw badRequest('website must be a web address');
+    const { rows } = await deps.pool.query<Row>('SELECT * FROM prospect_demos WHERE product_id IS NULL AND lower(website) = lower($1)', [website]);
+    const known = rows[0];
+    // Read already, or being read: the same answer, at no cost.
+    if (known && (known.status !== Status.Failed || Date.now() - known.date_created.getTime() < RETRY_AFTER_MS)) return answer(c, known, 200);
+    const limits = limitsOf();
+    const ip = createHash('sha256').update(clientIp(c) ?? 'unknown').digest('hex');
+    const used = await deps.pool.query<{ month: number; day: number }>(
+      `SELECT count(*) FILTER (WHERE date_created >= date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')::int AS month,
+              count(*) FILTER (WHERE visitor_ip = $1 AND date_created > now() - interval '1 day')::int AS day
+         FROM prospect_demos WHERE product_id IS NULL AND route = $2`,
+      [ip, VISITOR],
+    );
+    if (used.rows[0]!.day >= limits.readsPerDay) throw new HttpError(429, "You've used today's website reads. Fill in the form instead, or try again tomorrow.");
+    if (used.rows[0]!.month >= limits.readsPerMonth) throw new HttpError(429, "Website reads are used up for this month. Fill in the form instead.");
+    if (known) await deps.pool.query('DELETE FROM prospect_demos WHERE id = $1', [known.id]);
+    const inserted = await deps.pool.query<Row>(
+      `INSERT INTO prospect_demos (product_id, code, company, website, route, site_type, site_type_auto, status, visitor_ip)
+       VALUES (NULL, $1, $2, $3, $4, 'website', true, $5, $6)
+       ON CONFLICT (product_id, lower(website)) WHERE website IS NOT NULL DO NOTHING RETURNING *`,
+      [`p_${randomBytes(12).toString('base64url')}`, new URL(website).hostname.replace(/^www\./, ''), website, VISITOR, Status.Pending, ip],
+    );
+    const row = inserted.rows[0];
+    // Another visitor asked for the same site a moment ago: theirs is the read.
+    if (!row) {
+      const again = await deps.pool.query<Row>('SELECT * FROM prospect_demos WHERE product_id IS NULL AND lower(website) = lower($1)', [website]);
+      return answer(c, again.rows[0]!, 200);
+    }
+    await queueGather(deps.boss, row.id);
+    return answer(c, row, 202);
+  });
+  app.get('/:code', async (c) => {
+    const code = c.req.param('code');
+    const { rows } = CODE.test(code) ? await deps.pool.query<Row>('SELECT code, status, error FROM prospect_demos WHERE code = $1 AND product_id IS NULL AND route = $2', [code, VISITOR]) : { rows: [] };
+    if (!rows[0]) return c.json({ statusCode: 404, message: 'Not found' }, 404, headers);
+    return answer(c, rows[0], 200);
   });
   return app;
 }

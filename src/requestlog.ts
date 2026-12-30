@@ -17,7 +17,7 @@ const MAX_TEXT = 500;
 const clip = (value: string | null | undefined) => (value ? value.slice(0, MAX_TEXT) : null);
 
 /** The caller's address: the first hop the proxy in front of the API (Cloudflare, Traefik) saw. */
-function clientIp(c: Context): string | null {
+export function clientIp(c: Context): string | null {
   const forwarded = c.req.header('x-forwarded-for')?.split(',')[0]?.trim();
   return c.req.header('cf-connecting-ip') ?? c.req.header('x-real-ip') ?? (forwarded || null);
 }

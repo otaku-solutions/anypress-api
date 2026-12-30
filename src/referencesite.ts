@@ -13,7 +13,7 @@ import type { BrandingProfile, CrawlErrorsResponse, Document, Firecrawl, FormatO
 /** A reference that can't be read for a reason the person can act on; its message is shown to them as is. */
 export class UnreadableReference extends Error {}
 
-export type ReferenceKind = 'website' | 'figma' | 'document';
+export type ReferenceKind = 'website' | 'figma' | 'document' | 'image';
 type Platform = 'wordpress' | 'shopify' | 'squarespace' | 'wix' | 'webflow' | 'other';
 type Via = 'firecrawl' | 'wordpress' | 'shopify' | 'squarespace';
 
@@ -22,7 +22,7 @@ export interface ReferenceBundle {
   kind: ReferenceKind;
   source: string;
   title: string | null;
-  /** The website's platform, null for Figma files and documents. */
+  /** The website's platform, null for Figma files, documents and pictures. */
   platform: Platform | null;
   design: ReferenceDesign;
   pages: ReferencePage[];
@@ -60,8 +60,8 @@ export interface ReferencePage {
   title: string | null;
   /** The page's text as Markdown. */
   text: string;
-  /** For a Figma frame: its top-level layers in order, each with its text. */
-  sections: { name: string; text: string[] }[];
+  /** For a Figma frame: its top-level layers in order, each with its text. For a picture: its sections, each with its layout. */
+  sections: { name: string; text: string[]; layout?: string }[];
   /** A picture of the whole page. Expires: copy it into the store's media (add_image) if it is kept. */
   screenshot: string | null;
   /** The home page at phone width. */

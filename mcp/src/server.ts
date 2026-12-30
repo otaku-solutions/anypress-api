@@ -817,18 +817,18 @@ export function createWaasMcpServer(client: WaasClient, options: WaasMcpOptions 
     description:
       'Reads what someone gave as a reference for their site into one bundle to build from. A website link: every page (its text, a full-page screenshot, its images), the home page at phone width and its menus, its colours, fonts, sizes, radius and logo, ' +
       'and what its platform lists as data (WordPress posts, pages and WooCommerce products, a Shopify shop’s products and collections, Squarespace collections), plus coverage: every address found and whether it was read, failed or skipped, and why. ' +
-      'Also a Figma file or frame link (each frame’s layers and text, a picture of it, colours and fonts) or a document (a PDF, Word or Excel link, or an uploaded file: its text). ' +
+      'Also a Figma file or frame link (each frame’s layers and text, a picture of it, colours and fonts) or a document (a PDF, Word or Excel link, or an uploaded file: its text), or a picture (a screenshot or photo as PNG, JPEG, WebP or GIF, uploaded or linked: its sections top to bottom with their layout and words, and estimated colours, type and corners; snap those estimates to the theme slugs). ' +
       'A website read spends about one credit a page; it takes every page unless maxPages says fewer. Check coverage before building: every page read, failures retried or reported. ' +
       'Then build with the theme: map design.colors to the palette slugs from site_styles, pick the closest theme fonts, and lay out each page with page_section and header_footer. ' +
       'After building, run check against the store and fix every fail before calling it done. ' +
       'With someone else’s site or file, take its layout and style, never its text. Screenshot and image links expire: copy what the site keeps with add_image. ' +
       'Each read counts toward the storefront’s monthly reads and credits (usage). A Figma file must be shared with the AnyPress Figma account.',
     input: {
-      url: z.string().optional().describe('For start: the website, Shopify shop, Figma link or document link'),
+      url: z.string().optional().describe('For start: the website, Shopify shop, Figma link, document link or picture link'),
       file: z
         .object({ name: z.string().describe('The file name, e.g. brief.pdf'), data: z.string().describe('The file, base64-encoded, up to 10 MB'), contentType: z.string().optional() })
         .optional()
-        .describe('For start, instead of url: an uploaded PDF, Word, Excel, OpenDocument, RTF or HTML file'),
+        .describe('For start, instead of url: an uploaded PDF, Word, Excel, OpenDocument, RTF or HTML file, or a PNG, JPEG, WebP or GIF picture'),
       maxPages: z.number().int().min(1).max(500).optional().describe('For start: the most pages of a website or frames of a Figma page to read; every page up to the server’s limit when omitted'),
       id: z.string().optional().describe('For get, wait, check and add_products: the id start answered with'),
       offset: z.number().int().min(0).optional().describe('For get and wait: skip this many pages, items, products and coverage addresses; for check and add_products, this many pages or products (0 when omitted)'),

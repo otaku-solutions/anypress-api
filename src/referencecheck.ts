@@ -67,8 +67,10 @@ const stripTags = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g
 
 /** The reference page's text, headings and internal links, from its Markdown (or a Figma frame's sections). */
 function readReference(page: ReferencePage, home: URL) {
-  const md = page.text || page.sections.map((s) => [s.name, ...s.text].join('\n')).join('\n');
-  const headings = page.text ? [...md.matchAll(/^#{1,6}\s+(.+)$/gm)].map((m) => m[1]!.replace(/[*_`[\]]|\(.*?\)/g, '').trim()).filter(Boolean) : page.sections.map((s) => s.name);
+  // A Figma layer's name is the designer's own; a picture's section names (they come with a layout) are made up by the reader, so they are never headings.
+  const named = (sec: ReferencePage['sections'][number]) => sec.layout === undefined;
+  const md = page.text || page.sections.map((sec) => [...(named(sec) ? [sec.name] : []), ...sec.text].join('\n')).join('\n');
+  const headings = page.text ? [...md.matchAll(/^#{1,6}\s+(.+)$/gm)].map((m) => m[1]!.replace(/[*_`[\]]|\(.*?\)/g, '').trim()).filter(Boolean) : page.sections.filter(named).map((sec) => sec.name);
   const linked = [...(page.links ?? []), ...[...md.matchAll(/\]\((https?:\/\/[^)\s]+)\)/g)].map((m) => m[1]!)];
   const internal = new Set<string>();
   for (const l of linked) {
@@ -192,7 +194,11 @@ export async function checkAgainstReference(bundle: ReferenceBundle, site: SiteC
   const notes: string[] = [];
   if (bundle.pages.length > options.offset + options.limit) notes.push(`${bundle.pages.length - options.offset - options.limit} more reference pages: check them with offset ${options.offset + options.limit}.`);
   if (bundle.items.length || bundle.products.length) notes.push(`The reference also has ${bundle.items.length} posts or other items and ${bundle.products.length} products; this check covers pages only.`);
-  notes.push('Counts and text are checked here; the look is not. Compare each referenceScreenshot with the store page (the anypress-ui-check skill) before calling a page done.');
+  notes.push(
+    bundle.kind === 'image'
+      ? 'Counts and text are checked here; the look is not. The picture is not kept: compare the store page with the picture the person gave (the anypress-ui-check skill) before calling it done.'
+      : 'Counts and text are checked here; the look is not. Compare each referenceScreenshot with the store page (the anypress-ui-check skill) before calling a page done.',
+  );
   return {
     summary: { pages: results.length, pass: count('pass'), warn: count('warn'), fail: count('fail') },
     pages: results.map(({ matched: _m, ...r }) => r),

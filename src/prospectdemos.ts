@@ -737,39 +737,44 @@ export function siteTypeFor(features: readonly string[]): (typeof SITE_TYPES)[nu
   return 'website';
 }
 
-/** Reads the website once, checks it, and copies its images and fonts. */
 /** Pages a visitor's website is read whole up to (the owner's rule, 2026-12-29); past it, its main pages only. */
 const VISITOR_WHOLE_UP_TO = 20;
 /** Credits one visitor's read may spend on the rest of their website: up to 20 pages, the map and the home page. */
 const VISITOR_READ_CREDITS = 25;
 
+/**
+ * A visitor's read: the rest of their website, by the whole-site reader, for the parts the home page doesn't hold (their
+ * About page's words, phone, products, more photos). Answers the credits it spent.
+ */
+async function readRest(brand: ProspectBrand, found: Extracted, readers: ProspectReaders, credits: number): Promise<number> {
+  const fc = readers.firecrawl;
+  if (credits <= 0 || !fc?.map || !fc.startBatchScrape || !fc.startCrawl) return 0;
+  const spend = { credits: 0 };
+  const bundle = await readWebsite(
+    brand.source,
+    { maxPages: VISITOR_WHOLE_UP_TO + 1, credits, wholeUpTo: VISITOR_WHOLE_UP_TO, phonePicture: false },
+    { firecrawl: fc as SiteFirecrawl, get: readers.site ?? publicFetch, pollMs: readers.pollMs },
+    spend,
+  ).catch(() => null);
+  if (!bundle) return spend.credits;
+  const extras = extrasOf(bundle);
+  brand.extras = extras;
+  brand.read = summaryOf(bundle);
+  if (extras.about) brand.about = extras.about.text;
+  brand.phone ??= extras.phones[0] ?? null;
+  if (!found.items?.length && extras.products.length) found.items = extras.products;
+  found.photos = [...(found.photos ?? []), ...extras.photos];
+  return spend.credits;
+}
+
+/** Reads the website once, checks it, and copies its images and fonts. */
 async function gather(website: string, readers: ProspectReaders, wholeSite?: { credits: number }) {
   const doc = await scrape(website, readers);
   const meta = doc.metadata ?? {};
   const found = (doc.json ?? {}) as Extracted;
   const brand = brandOf(doc, typeof meta.sourceURL === 'string' ? meta.sourceURL : website, found);
   let credits = meta.creditsUsed ?? 5;
-  const fc = readers.firecrawl;
-  if (wholeSite && wholeSite.credits > 0 && fc?.map && fc.startBatchScrape && fc.startCrawl) {
-    // A visitor's read: the rest of their website, by the whole-site reader, for the parts the home page doesn't hold.
-    const spend = { credits: 0 };
-    const bundle = await readWebsite(
-      brand.source,
-      { maxPages: VISITOR_WHOLE_UP_TO + 1, credits: wholeSite.credits, wholeUpTo: VISITOR_WHOLE_UP_TO, phonePicture: false },
-      { firecrawl: fc as SiteFirecrawl, get: readers.site ?? publicFetch, pollMs: readers.pollMs },
-      spend,
-    ).catch(() => null);
-    credits += spend.credits;
-    if (bundle) {
-      const extras = extrasOf(bundle);
-      brand.extras = extras;
-      brand.read = summaryOf(bundle);
-      if (extras.about) brand.about = extras.about.text;
-      brand.phone ??= extras.phones[0] ?? null;
-      if (!found.items?.length && extras.products.length) found.items = extras.products;
-      found.photos = [...(found.photos ?? []), ...extras.photos];
-    }
-  }
+  if (wholeSite) credits += await readRest(brand, found, readers, wholeSite.credits);
   const get = readers.download ?? publicFetchUpTo(MAX_FILE + 1);
   const [report, images, fonts] = await Promise.all([
     checkSite(doc, website, readers.page ?? publicFetch),

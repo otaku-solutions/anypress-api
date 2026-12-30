@@ -1029,6 +1029,30 @@ export function mainPagesOf(urls: string[], menu: { url: string }[], home: URL, 
   return picked.slice(0, max);
 }
 
+/**
+ * Every page still to read after the home page, within the page and credit limits: the whole site by crawling, or only
+ * its main pages when it has more than `wholeUpTo` to read (each other page says why it wasn't read); then what the map
+ * or platform listed that the crawl didn't reach, and one more try for pages Firecrawl failed on.
+ */
+async function readRest(
+  run: Run,
+  limits: { maxPages: number; credits: number; wholeUpTo?: number },
+  site: { source: string; home: URL; menu: NonNullable<ReferencePage['menuLinks']>; excluded: string[] },
+): Promise<void> {
+  const { ledger, spend } = run;
+  const budget = () => Math.max(0, Math.min(limits.maxPages - run.out.pages.length, limits.credits - spend.credits));
+  const toRead = ledger.pending();
+  if (limits.wholeUpTo !== undefined && toRead.length > limits.wholeUpTo) {
+    const main = mainPagesOf(toRead, site.menu, site.home).slice(0, budget());
+    for (const url of toRead) if (!main.includes(url)) ledger.skip(url, `not read: main pages only, the site has ${toRead.length} pages to read`);
+    if (main.length) await batchRead(run, main);
+  } else if (budget() > 0) await crawlSite(run, site.source, budget(), site.excluded);
+  const left = ledger.pending().slice(0, budget());
+  if (left.length) await batchRead(run, left);
+  const retry = ledger.retryable().slice(0, budget());
+  if (retry.length) await batchRead(run, retry);
+}
+
 export async function readWebsite(
   requested: string,
   limits: {
@@ -1061,20 +1085,7 @@ export async function readWebsite(
   const { samples, excluded } = takeNative(native, platform, ledger);
 
   const run: Run = { fc, pollMs: readers.pollMs ?? 5_000, ledger, out: { pages: [page], products: [], contacts: [first] }, samples, spend, timedOut: false };
-  const budget = () => Math.min(limits.maxPages - run.out.pages.length, limits.credits - spend.credits);
-  const toRead = ledger.pending();
-  if (limits.wholeUpTo !== undefined && toRead.length > limits.wholeUpTo) {
-    // Too big to read whole: its main pages only, and every other page says why it wasn't read.
-    const main = mainPagesOf(toRead, page.menuLinks ?? [], home).slice(0, Math.max(0, budget()));
-    for (const url of toRead) if (!main.includes(url)) ledger.skip(url, `not read: main pages only, the site has ${toRead.length} pages to read`);
-    if (main.length) await batchRead(run, main);
-  } else if (budget() > 0) await crawlSite(run, source, budget(), excluded);
-  // What the map or the platform listed that the crawl didn't reach (pages no link points to, the samples).
-  const left = ledger.pending().slice(0, Math.max(0, budget()));
-  if (left.length) await batchRead(run, left);
-  // Pages Firecrawl failed on get one more try.
-  const retry = ledger.retryable().slice(0, Math.max(0, budget()));
-  if (retry.length) await batchRead(run, retry);
+  await readRest(run, limits, { source, home, menu: page.menuLinks ?? [], excluded });
 
   const unread = ledger.pending();
   const cap = capOf(run, limits);

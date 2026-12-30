@@ -10,6 +10,10 @@ export interface ProspectConfig {
   searchesPerMonth: number;
   /** Website reads (Firecrawl) per storefront and month, for the check and branded demo (src/prospectdemos.ts). */
   readsPerMonth: number;
+  /** Reads of visitors' own websites on anypress.io/try, all visitors together, each calendar month. */
+  visitorReadsPerMonth?: number;
+  /** Reads one visitor's address may start in a day. */
+  visitorReadsPerDay?: number;
 }
 
 export interface ProspectUsage {
@@ -61,7 +65,18 @@ export function loadProspectConfig(env: NodeJS.ProcessEnv): ProspectConfig {
   const reads = env.PROSPECT_READS_PER_MONTH?.trim();
   const readsPerMonth = reads ? Number(reads) : 50;
   if (!Number.isInteger(readsPerMonth) || readsPerMonth < 0) throw new Error('PROSPECT_READS_PER_MONTH must be a whole number');
-  return { apiKey: env.GOOGLE_PLACES_API_KEY?.trim() || undefined, searchesPerMonth, readsPerMonth };
+  const whole = (name: string, fallback: number) => {
+    const value = env[name]?.trim() ? Number(env[name]) : fallback;
+    if (!Number.isInteger(value) || value < 0) throw new Error(`${name} must be a whole number`);
+    return value;
+  };
+  return {
+    apiKey: env.GOOGLE_PLACES_API_KEY?.trim() || undefined,
+    searchesPerMonth,
+    readsPerMonth,
+    visitorReadsPerMonth: whole('VISITOR_READS_PER_MONTH', 200),
+    visitorReadsPerDay: whole('VISITOR_READS_PER_DAY', 3),
+  };
 }
 
 export async function prospectUsage(pool: Pool, config: ProspectConfig, productId: string, now = new Date()): Promise<ProspectUsage> {

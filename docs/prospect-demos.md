@@ -17,6 +17,10 @@ For whoever runs the API. Every storefront's Sales Kit (a seller's, a reseller's
 
 Reads are paid, so each storefront has `PROSPECT_READS_PER_MONTH` of them a calendar month (UTC, default 50), counted when a read starts. `GET /admin/products/{productId}/prospects/usage` answers them as `reads`, beside the finder's searches. When they're used, new businesses are still saved, with `statusCode` 2 and an error that says so, and `.../read` answers 429. AnyPress's own list (the `STORE_TEMPLATE_PRODUCT_ID` storefront) has no allowance; prospects added before lists belonged to a storefront become its own when the API starts.
 
+## A visitor's own website
+
+On the demo page (anypress.io/try), a visitor can give their own website instead of typing their details. `POST /demos/visitors` with `{ "website": "example.com" }` (no key) starts the same read, with no storefront and the route `visitor`; `GET /demos/visitors/{code}` answers its `statusCode` and `error`, and once it is 1, `GET /demos/prospects/{code}` answers the demo's settings as above. A website is read once: anyone giving the same site gets the first read, at no cost; a failed read can be tried again after an hour. Reads are capped by `VISITOR_READS_PER_DAY` per address (default 3) and `VISITOR_READS_PER_MONTH` for all visitors together (default 200); past either the answer is 429 and the visitor can still fill in the form by hand. These reads are not on any storefront's list.
+
 ## Routes
 
 | `route` | What the demo shows |
@@ -26,7 +30,8 @@ Reads are paid, so each storefront has `PROSPECT_READS_PER_MONTH` of them a cale
 | `affiliate` | A site for the kind of business their customers run, "Recommended by" them |
 | `chamber` | Their own member site, with events and member benefits |
 | `owner` | Their own site or shop (the default) |
+| `visitor` | A visitor's own site on the demo page, from their website or what they typed |
 
-For a business's own site (`owner`, `chamber`, `reseller`) the demo shows only what their website has: when it has no shop, the sample's shop, cart and product search are hidden, and the same goes for booking, the community and the blog. When it has a shop, the things their website prints a price for become the shop's products. Their own fonts are used when they were copied.
+For a business's own site (`owner`, `chamber`, `reseller`, `visitor`) the demo shows only what their website has: when it has no shop, the sample's shop, cart and product search are hidden, and the same goes for booking, the community and the blog. When it has a shop, the things their website prints a price for become the shop's products. Their own fonts are used when they were copied.
 
 The routes are in `openapi/admin/admin-api.yaml`.

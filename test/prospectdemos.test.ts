@@ -299,3 +299,60 @@ describe('prospect demos', () => {
     expect(list.prospects.map((d: any) => d.company)).toEqual(['Boba Example', 'Old One', 'Broken', 'Sixth', 'Fifth', 'No Site Co']);
   });
 });
+
+describe("visitors' own websites on /try", () => {
+  const visit = (website: unknown, ip = '203.0.113.7') => t.call('POST', '/demos/visitors', { auth: null, body: { website }, headers: { 'x-real-ip': ip } });
+  const status = async (code: string) => (await t.call('GET', `/demos/visitors/${code}`, { auth: null })).json() as Promise<any>;
+  const done = (code: string) => waitFor(async () => ((await status(code)).statusCode !== 0 ? status(code) : null));
+
+  beforeAll(() => {
+    t.deps.config.prospects = { searchesPerMonth: 10, readsPerMonth: 50, visitorReadsPerMonth: 5, visitorReadsPerDay: 2 };
+  });
+
+  it("reads a visitor's website once, for their demo, with no storefront", async () => {
+    expect((await visit('not a site')).status).toBe(400);
+    expect((await visit(42)).status).toBe(400);
+    const res = await visit('boba.example');
+    expect(res.status).toBe(202);
+    expect(res.headers.get('access-control-allow-origin')).toBe('*');
+    const { code } = (await res.json()) as any;
+    expect(await done(code)).toMatchObject({ code, statusCode: 1, error: null });
+    const demo: any = await (await t.call('GET', `/demos/prospects/${code}`, { auth: null })).json();
+    valid('PublicProspectDemo', demo);
+    expect(demo).toMatchObject({ productId: null, route: 'visitor', siteType: 'online-store' });
+    expect(demo.brand).toMatchObject({ name: 'Boba Example', tagline: 'Tea, made fresh', colors: { primary: '#272727' } });
+    expect(demo.brand.logo).toContain(`/demos/prospects/${code}/files/logo.jpg`);
+
+    // The same site again, from anyone: the first read, at no cost.
+    const reads = scraped.length;
+    const again = await visit('https://boba.example/', '198.51.100.9');
+    expect(again.status).toBe(200);
+    expect(((await again.json()) as any).code).toBe(code);
+    expect(scraped.length).toBe(reads);
+    // Not on AnyPress's own list.
+    await claimPlatformProspects(t.pool, t.productId);
+    const list: any = await (await t.call('GET', demos(), { auth: ADMIN })).json();
+    expect(list.prospects.some((p: any) => p.route === 'visitor')).toBe(false);
+  });
+
+  it("says why a visitor's site couldn't be read", async () => {
+    const { code } = (await (await visit('https://gone.example/')).json()) as any;
+    expect(await done(code)).toMatchObject({ statusCode: 2, error: "gone.example couldn't be read: Request failed with status 500" });
+    // Asked again soon after: the same answer, no new read.
+    expect(((await (await visit('https://gone.example/')).json()) as any).code).toBe(code);
+    expect((await t.call('GET', '/demos/visitors/p_nope', { auth: null })).status).toBe(404);
+  });
+
+  it('caps reads per address a day and for everyone a month', async () => {
+    // 203.0.113.7 read boba and gone today.
+    const day = await visit('https://day.example/');
+    expect(day.status).toBe(429);
+    expect(((await day.json()) as any).message).toContain("today's website reads");
+    expect((await visit('https://three.example/', '192.0.2.3')).status).toBe(202);
+    expect((await visit('https://four.example/', '192.0.2.4')).status).toBe(202);
+    expect((await visit('https://five.example/', '192.0.2.5')).status).toBe(202);
+    const month = await visit('https://six.example/', '192.0.2.6');
+    expect(month.status).toBe(429);
+    expect(((await month.json()) as any).message).toContain('this month');
+  });
+});

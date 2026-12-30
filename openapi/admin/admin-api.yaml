@@ -2816,6 +2816,55 @@ paths:
             image/*:
               schema: { type: string, format: binary }
         '404': { $ref: '#/components/responses/NotFound' }
+  /demos/visitors:
+    post:
+      operationId: readVisitorWebsite
+      summary: Read a visitor's own website for their demo (public)
+      description: >-
+        A visitor on anypress.io/try gives their website, and their demo opens with its name, logo, colours, fonts
+        and photos. Starts a read like a prospect's, with no storefront; the same website again answers the first
+        read at no cost. A few reads per address a day (VISITOR_READS_PER_DAY) and a number for everyone a month
+        (VISITOR_READS_PER_MONTH): 429 past either. Once statusCode is 1, GET /demos/prospects/{code} answers the
+        demo's settings.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [website]
+              properties:
+                website: { type: string, maxLength: 2000, description: 'Their website, such as example.com' }
+      responses:
+        '200':
+          description: This website was read already, or is being read
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VisitorRead' }
+        '202':
+          description: The read started
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VisitorRead' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '429':
+          description: "Today's reads for this address, or this month's for everyone, are used"
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+  /demos/visitors/{code}:
+    parameters:
+      - { name: code, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getVisitorRead
+      summary: How a visitor's website read is going (public)
+      security: []
+      responses:
+        '200':
+          description: The read's status
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VisitorRead' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /admin/resellers:
     get:
       operationId: adminListResellers
@@ -3577,6 +3626,13 @@ components:
               description: { type: string, nullable: true }
               price: { type: string, nullable: true }
               image: { type: string, nullable: true }
+    VisitorRead:
+      type: object
+      required: [code, statusCode, error]
+      properties:
+        code: { type: string, description: 'The demo code, for GET /demos/prospects/{code}' }
+        statusCode: { type: integer, enum: [0, 1, 2], description: '0 being read, 1 read, 2 failed' }
+        error: { type: string, nullable: true, description: "Why the website couldn't be read" }
     PublicProspectDemo:
       type: object
       required: [company, productId, route, siteType, kit, brand]

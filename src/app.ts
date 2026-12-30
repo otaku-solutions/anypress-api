@@ -38,7 +38,7 @@ import { templateContentRoutes } from './templatecontent.ts';
 import { publicTemplatePreviewRoutes, templatePreviewRoutes } from './templatepreview.ts';
 import { publicVersionPreviewRoutes } from './versionpreview.ts';
 import { templateUseRoutes } from './templateuse.ts';
-import { publicProspectDemoRoutes } from './prospectdemos.ts';
+import { publicProspectDemoRoutes, publicVisitorReadRoutes } from './prospectdemos.ts';
 import { importRoutes } from './imports.ts';
 import { referenceRoutes } from './references.ts';
 import { siteDownloadRoutes } from './sitedownloads.ts';
@@ -225,6 +225,11 @@ export function createApp(deps: Deps) {
   app.route('/demos', demoDraftRoutes(deps));
   // Branded demos made for businesses AnyPress may contact (src/prospectdemos.ts). No API key: the code is the key.
   app.route('/demos/prospects', publicProspectDemoRoutes(deps, (c) => publicBase(c, deps.config.publicUrl)));
+  // A visitor's own website, read for their demo on anypress.io/try (src/prospectdemos.ts). No key; capped reads.
+  app.route(
+    '/demos/visitors',
+    publicVisitorReadRoutes(deps, () => ({ readsPerMonth: deps.config.prospects?.visitorReadsPerMonth ?? 0, readsPerDay: deps.config.prospects?.visitorReadsPerDay ?? 0 })),
+  );
   // Playground previews of a storefront's template (src/templatepreview.ts). No API key: the code is the key.
   app.route('/demos/templates', publicTemplatePreviewRoutes(deps));
   app.route('/demos/template-versions', publicVersionPreviewRoutes(deps, (c) => publicBase(c, deps.config.publicUrl)));

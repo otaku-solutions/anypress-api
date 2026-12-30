@@ -116,15 +116,17 @@ describe('the prospect finder', () => {
   });
 
   it('reads the allowance from the environment', () => {
-    expect(loadProspectConfig({})).toEqual({ apiKey: undefined, searchesPerMonth: 100, readsPerMonth: 50, visitorReadsPerMonth: 200, visitorReadsPerDay: 3 });
-    expect(loadProspectConfig({ GOOGLE_PLACES_API_KEY: ' k ', PROSPECT_SEARCHES_PER_MONTH: '50', VISITOR_READS_PER_MONTH: '0', VISITOR_READS_PER_DAY: '5' })).toEqual({
+    expect(loadProspectConfig({})).toEqual({ apiKey: undefined, searchesPerMonth: 100, readsPerMonth: 50, visitorReadsPerMonth: 200, visitorReadsPerDay: 3, visitorCreditsPerMonth: 600 });
+    expect(loadProspectConfig({ GOOGLE_PLACES_API_KEY: ' k ', PROSPECT_SEARCHES_PER_MONTH: '50', VISITOR_READS_PER_MONTH: '0', VISITOR_READS_PER_DAY: '5', VISITOR_CREDITS_PER_MONTH: '300' })).toEqual({
       apiKey: 'k',
       searchesPerMonth: 50,
       readsPerMonth: 50,
       visitorReadsPerMonth: 0,
       visitorReadsPerDay: 5,
+      visitorCreditsPerMonth: 300,
     });
     expect(() => loadProspectConfig({ PROSPECT_SEARCHES_PER_MONTH: 'lots' })).toThrow();
     expect(() => loadProspectConfig({ VISITOR_READS_PER_DAY: '-1' })).toThrow();
+    expect(() => loadProspectConfig({ VISITOR_CREDITS_PER_MONTH: 'many' })).toThrow();
   });
 });

@@ -50,8 +50,11 @@ jobs:
           sed 's|https://demo.anypress.site/files/|http://127.0.0.1:8099/|g' \
             "templates/anypress-store/playground/${{ matrix.blueprint }}" > "$RUNNER_TEMP/blueprint.json"
           grep -q 'http://127.0.0.1:8099/anypress-api/' "$RUNNER_TEMP/blueprint.json"
-      # After the demo starts: a visitor whose website was read ("Make it yours" on anypress.io/try) answers twice, and
-      # test/playground/visitor-check.php checks the home page, About, Contact and menu are theirs, once.
+      # After the demo starts: "Make it yours" on anypress.io/try, as a visitor would use it. Typed answers, given twice;
+      # a website with almost nothing on it; then saved reads of real websites from the API (otakusolutions.io,
+      # tartinebakery.com, www.drybar.com). After each, test/playground/visitor-check.php checks the demo part by part
+      # against what was read: every part found shows, nothing of the sample business is on a public page, and the
+      # buttons wear their colour.
       - name: Add the Make It Yours check
         run: |
           answers() { jq -nc --arg name "$1" '{company: $name, route: "visitor", kit: null, brand: {name: $name,
@@ -59,16 +62,19 @@ jobs:
             address: "12 Harbor Lane, Portland", city: "Portland", hours: [], colors: {primary: "#1f5f8b"}, logo: null,
             photos: [], items: [{name: "Country Loaf", description: "Our everyday sourdough.", price: null, image: null},
             {name: "Morning Buns", description: "Orange and cinnamon.", price: null, image: null}]}}'; }
-          part="<?php define('ANYPRESS_SAMPLE_PARTS', ['prospect']); require '/wordpress/anypress-sample/run.php';"
-          jq --arg first "$(answers 'Harbor Lane Bakery')" --arg again "$(answers 'Harbor Lane Bakery Again')" \
-            --arg part "$part" --rawfile check test/playground/visitor-check.php \
-            '.steps += [
-              {step: "writeFile", path: "/wordpress/anypress-prospect.json", data: $first},
-              {step: "runPHP", code: $part},
-              {step: "writeFile", path: "/wordpress/anypress-prospect.json", data: $again},
-              {step: "runPHP", code: $part},
-              {step: "runPHP", code: $check}
-            ]' "$RUNNER_TEMP/blueprint.json" > "$RUNNER_TEMP/visitor.json"
+          thin='{"company":"thin.example","route":"visitor","kit":null,"brand":{"name":"Thin Example","tagline":null,"about":null,"phone":null,"address":null,"city":null,"hours":[],"colors":{},"logo":null,"photos":[],"items":[]}}'
+          reads=("$(answers 'Harbor Lane Bakery')" "$(answers 'Harbor Lane Bakery Again')" "$thin")
+          for code in p_si8JaaoKplV5rGVB p_FTx8YHICiMPkx5pV p_EJTpnvH6n3EdzHSW; do
+            reads+=("$(curl -fsS --retry 3 "https://api.anypress.io/demos/prospects/$code" | jq -c '{company, route: "visitor", kit, brand}')")
+          done
+          part="<?php define('ANYPRESS_SAMPLE_PARTS', ['prospect']); define('ANYPRESS_SAMPLE_STRICT', true); require '/wordpress/anypress-sample/run.php';"
+          steps='[]'
+          for i in "${!reads[@]}"; do
+            steps=$(jq -c --arg read "${reads[$i]}" --arg part "$part" --rawfile check test/playground/visitor-check.php --argjson check_it "$([ "$i" = 0 ] && echo false || echo true)" \
+              '. + [{step: "writeFile", path: "/wordpress/anypress-prospect.json", data: $read}, {step: "runPHP", code: $part}]
+                 + (if $check_it then [{step: "runPHP", code: $check}] else [] end)' <<< "$steps")
+          done
+          jq --argjson steps "$steps" '.steps += $steps' "$RUNNER_TEMP/blueprint.json" > "$RUNNER_TEMP/visitor.json"
           mv "$RUNNER_TEMP/visitor.json" "$RUNNER_TEMP/blueprint.json"
       - name: Run the blueprint
         run: |

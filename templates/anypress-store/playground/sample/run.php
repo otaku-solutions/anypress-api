@@ -249,7 +249,11 @@ foreach ($parts as $part => $on) {
     try {
         require ANYPRESS_SAMPLE . '/' . $part . '.php';
     } catch (\Throwable $e) {
-        // A part a plugin refuses is left out; the rest of the demo still has its content.
+        // A part a plugin refuses is left out; the rest of the demo still has its content. CI's checks run strict, so
+        // a part that fails fails the run.
+        if (defined('ANYPRESS_SAMPLE_STRICT')) {
+            throw $e;
+        }
         echo "Sample $part: " . $e->getMessage() . "\n";
     }
     anypress_sample_mail_at();

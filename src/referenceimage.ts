@@ -79,6 +79,9 @@ const PROMPT =
 const RADIUS: Record<PictureRead['corners'], string> = { square: '0px', 'slightly rounded': '4px', rounded: '12px', pill: '9999px' };
 const HEX = /^#[0-9a-f]{6}$/i;
 
+/** Claude takes a picture of up to 10 MB once base64-encoded (platform.claude.com/docs/en/build-with-claude/vision), which is 7.5 MB of file. */
+export const MAX_PICTURE = 7_500_000;
+
 /** Reads one picture into a bundle with one page: its sections, its words and estimated colours and type. */
 export async function readImage(source: string, picture: { data: Buffer }, reader: ImageReader, model: string): Promise<ReferenceBundle> {
   const type = sniffImage(picture.data);

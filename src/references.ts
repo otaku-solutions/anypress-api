@@ -15,7 +15,7 @@ import type { Pool } from './db.ts';
 import { HttpError } from './errors.ts';
 import { isUuid } from './http.ts';
 import { publicFetchUpTo } from './publicfetch.ts';
-import { IMAGE_TYPES, readImage, UNREADABLE_IMAGES, type ImageReader } from './referenceimage.ts';
+import { IMAGE_TYPES, MAX_PICTURE, readImage, UNREADABLE_IMAGES, type ImageReader } from './referenceimage.ts';
 import { ensureQueue, NOTIFY_POLL_SECONDS } from './queue.ts';
 import { clip, emptyDesign, pageOf, readWebsite, UnreadableReference, type ReferenceBundle, type ReferenceKind, type ReferencePage, type SiteFirecrawl, type Spend } from './referencesite.ts';
 import { Status } from './status.ts';
@@ -162,6 +162,7 @@ export function parseReferenceInput(body: unknown, pageLimit = 500): { kind: Ref
     const bytes = Buffer.from(data, 'base64');
     if (!bytes.length) throw new HttpError(400, 'file.data is not base64');
     if (bytes.length > MAX_UPLOAD) throw new HttpError(400, 'Files can be up to 10 MB');
+    if (kind === 'image' && bytes.length > MAX_PICTURE) throw new HttpError(400, 'Pictures can be up to 7.5 MB: send a smaller copy');
     return { kind, source: name.trim(), maxPages, upload: { data: bytes, type } };
   }
   if (typeof input.url !== 'string' || !input.url.trim()) throw new HttpError(400, 'Send a url (a website, Shopify shop, Figma file, document or picture link) or a file');
@@ -329,12 +330,12 @@ async function readPicture(ref: { source: string; upload?: { data: Buffer; type:
   let picture = ref.upload;
   if (!picture) {
     // One byte over the limit, so a bigger picture is turned away rather than read cut short.
-    const res = await (readers.siteFetch ?? publicFetchUpTo(MAX_UPLOAD + 1))(ref.source).catch(() => null);
+    const res = await (readers.siteFetch ?? publicFetchUpTo(MAX_PICTURE + 1))(ref.source).catch(() => null);
     const type = res?.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() ?? '';
     if (!res?.ok) throw new UnreadableReference(`The picture couldn't be downloaded${res ? ` (${res.status})` : ''}. Upload the file instead.`);
     if (!Object.values(IMAGE_TYPES).includes(type)) throw new UnreadableReference('That link is not a PNG, JPEG, WebP or GIF picture. Upload the file instead.');
     const data = Buffer.from(await res.arrayBuffer());
-    if (data.length > MAX_UPLOAD) throw new UnreadableReference('That picture is over 10 MB. Upload a smaller copy instead.');
+    if (data.length > MAX_PICTURE) throw new UnreadableReference('That picture is over 7.5 MB. Upload a smaller copy instead.');
     picture = { data, type };
   }
   return readImage(ref.source, picture, readers.images, readers.imageModel ?? 'claude-opus-5-6');

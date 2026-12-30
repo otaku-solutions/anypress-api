@@ -157,7 +157,7 @@ const siteFetch = (async (input: string | URL | Request) => {
     case 'pics.example':
       if (url.pathname === '/flyer.png') return new Response(PNG, { headers: { 'content-type': 'image/png' } });
       if (url.pathname === '/page.png') return html('<p>not a picture</p>');
-      if (url.pathname === '/huge.png') return new Response(Buffer.concat([PNG, Buffer.alloc(10 * 1024 * 1024)]), { headers: { 'content-type': 'image/png' } });
+      if (url.pathname === '/huge.png') return new Response(Buffer.concat([PNG, Buffer.alloc(7_500_000)]), { headers: { 'content-type': 'image/png' } });
       break;
     case 'example.com':
       if (url.pathname === '/') return html('<link href="https://cdn.shopify.com/s/theme.css">');
@@ -298,6 +298,10 @@ describe('reference input', () => {
     expect(() => parseReferenceInput({ file: { name: 'photo', contentType: 'image/heic', data: 'aGk=' } })).toThrow(/JPEG/);
     // A declared picture type doesn't let an iPhone photo through.
     expect(() => parseReferenceInput({ file: { name: 'IMG_0002.heic', contentType: 'image/jpeg', data: 'aGk=' } })).toThrow(/JPEG/);
+    // Claude takes 10 MB once base64-encoded, so a picture file can be 7.5 MB; a document can still be 10.
+    const big = Buffer.concat([PNG, Buffer.alloc(7_500_000)]).toString('base64');
+    expect(() => parseReferenceInput({ file: { name: 'big.png', data: big } })).toThrow(/7.5 MB/);
+    expect(parseReferenceInput({ file: { name: 'big.pdf', data: big } }).kind).toBe('document');
     expect(() => parseReferenceInput({ url: 'https://pics.example/logo.svg' })).toThrow(/PNG or JPEG/);
     expect(() => parseReferenceInput({ file: { name: 'a.exe', data: 'aGk=' } })).toThrow(/PNG, JPEG, WebP or GIF/);
     for (const bad of [{}, { url: 'ftp://example.com' }, { url: 'https://u:p@example.com' }, { url: 'https://example.com', maxPages: 501 }, { file: { name: 'a.exe', data: 'aGk=' } }, { url: 'https://example.com', file: { name: 'a.pdf', data: 'aGk=' } }]) {
@@ -509,7 +513,7 @@ describe('reading references', () => {
     expect(junk.error).toContain('not a PNG, JPEG, WebP or GIF');
     expect(pictureCalls.length).toBe(calls);
     const huge = await done((await (await start({ url: 'https://pics.example/huge.png' })).json()).id);
-    expect(huge.error).toContain('over 10 MB');
+    expect(huge.error).toContain('over 7.5 MB');
     expect((await start({ file: { name: 'IMG_0001.heic', data: 'aGk=' } })).status).toBe(400);
     // Failed reads don't count, so this one still fits in the month's reads.
     const r = await read({ url: 'https://pics.example/flyer.png' });

@@ -58,8 +58,8 @@ export interface ReferencePage {
   title: string | null;
   /** The page's text as Markdown. */
   text: string;
-  /** For a Figma frame: its top-level layers in order, each with its text. */
-  sections: { name: string; text: string[] }[];
+  /** For a Figma frame: its top-level layers in order, each with its text. For a picture: its sections, each with its layout. */
+  sections: { name: string; text: string[]; layout?: string }[];
   /** A picture of the whole page. Expires: copy it into the store's media (add_image) if it is kept. */
   screenshot: string | null;
   /** The home page at phone width. */

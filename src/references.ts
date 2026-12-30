@@ -131,10 +131,10 @@ const SUPPORTED = 'Upload a PDF, Word, Excel, OpenDocument, RTF or HTML file, or
 /** A file's kind and type from its declared type or its name, or a 400 saying what can be read. */
 function uploadKind(name: string, contentType: unknown): { kind: 'document' | 'image'; type: string } {
   const declared = typeof contentType === 'string' ? contentType.toLowerCase() : '';
-  if (Object.values(IMAGE_TYPES).includes(declared)) return { kind: 'image', type: declared };
-  if (Object.values(DOCUMENT_TYPES).includes(declared)) return { kind: 'document', type: declared };
   const unreadable = UNREADABLE_IMAGES[extension(name)] ?? UNREADABLE_IMAGES[declared.replace(/^image\/|\+xml$/g, '')];
   if (unreadable) throw new HttpError(400, unreadable);
+  if (Object.values(IMAGE_TYPES).includes(declared)) return { kind: 'image', type: declared };
+  if (Object.values(DOCUMENT_TYPES).includes(declared)) return { kind: 'document', type: declared };
   const image = imageType(name);
   if (image) return { kind: 'image', type: image };
   const doc = documentType(name);
@@ -328,11 +328,14 @@ async function readPicture(ref: { source: string; upload?: { data: Buffer; type:
   if (!readers.images) throw new UnreadableReference("Reading pictures isn't set up on this server yet.");
   let picture = ref.upload;
   if (!picture) {
-    const res = await (readers.siteFetch ?? publicFetchUpTo(MAX_UPLOAD))(ref.source).catch(() => null);
+    // One byte over the limit, so a bigger picture is turned away rather than read cut short.
+    const res = await (readers.siteFetch ?? publicFetchUpTo(MAX_UPLOAD + 1))(ref.source).catch(() => null);
     const type = res?.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() ?? '';
     if (!res?.ok) throw new UnreadableReference(`The picture couldn't be downloaded${res ? ` (${res.status})` : ''}. Upload the file instead.`);
     if (!Object.values(IMAGE_TYPES).includes(type)) throw new UnreadableReference('That link is not a PNG, JPEG, WebP or GIF picture. Upload the file instead.');
-    picture = { data: Buffer.from(await res.arrayBuffer()), type };
+    const data = Buffer.from(await res.arrayBuffer());
+    if (data.length > MAX_UPLOAD) throw new UnreadableReference('That picture is over 10 MB. Upload a smaller copy instead.');
+    picture = { data, type };
   }
   return readImage(ref.source, picture, readers.images, readers.imageModel ?? 'claude-opus-5-6');
 }

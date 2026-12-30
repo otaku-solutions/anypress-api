@@ -523,7 +523,7 @@ paths:
       description: 'Added for AnyPress.
 
 
-        Compares a store built from a reference (`startReference`) with that reference, page by page, through the store''s site API: free, no Firecrawl credits. Each reference page is matched to the store''s page (the home page, then by slug, then by title) and gets `pass`, `warn` or `fail` with what was found: no page on the store (fail), a draft, far fewer headings or images, links to pages the store lacks. With `ownContent` (the reference is the owner''s own site) its headings must be carried over (fail) and most of its text (warn); without it, a page that copies the reference''s text fails. The look is not judged here: compare `referenceScreenshot` with the store page. `offset` and `limit` go through a big reference a part at a time. The tenant must be Done and not suspended.'
+        Compares a store built from a reference (`startReference`) with that reference, page by page, through the store''s site API: free, no Firecrawl credits. Each reference page is matched to the store''s page (the home page, then by slug, then by title) and gets `pass`, `warn` or `fail` with what was found: no page on the store (fail), a draft, far fewer headings or images, links to pages the store lacks. With `ownContent` (the reference is the owner''s own site) its headings must be carried over (fail) and most of its text (warn); without it, a page that copies the reference''s text fails. The look is not judged here: compare `referenceScreenshot` with the store page (for a picture reference, compare the picture itself). `offset` and `limit` go through a big reference a part at a time. The tenant must be Done and not suspended.'
       parameters:
       - name: tenantId
         in: query
@@ -3837,13 +3837,14 @@ components:
               text: { type: string, description: The page's text as Markdown }
               sections:
                 type: array
-                description: For a Figma frame, its top-level layers in order with their text
+                description: For a Figma frame, its top-level layers in order with their text; for a picture, its sections top to bottom with their words
                 items:
                   type: object
                   required: [name, text]
                   properties:
                     name: { type: string }
                     text: { type: array, items: { type: string } }
+                    layout: { type: string, description: 'For a picture: how the section is laid out, in a sentence' }
               screenshot: { type: string, nullable: true, description: A picture of the whole page; the link expires }
               mobileScreenshot: { type: string, nullable: true, description: The home page at phone width; the link expires }
               images: { type: array, items: { type: string } }
@@ -6154,7 +6155,7 @@ components:
             properties:
               referenceUrl: { type: string }
               referenceTitle: { type: string, nullable: true }
-              referenceScreenshot: { type: string, nullable: true, description: A picture of the reference page; the link expires }
+              referenceScreenshot: { type: string, nullable: true, description: 'A picture of the reference page; the link expires. Null for a picture reference, so compare the picture itself' }
               storePage:
                 type: object
                 nullable: true

@@ -5,6 +5,7 @@
 import { gzipSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createAjv, spec } from '../src/openapi.ts';
+import { AnthropicError } from '@anthropic-ai/sdk';
 import { figmaLink, parseReferenceInput, startReferences, type ReferenceReaders } from '../src/references.ts';
 import { setup, waitFor, type TestContext } from './helpers.ts';
 
@@ -140,8 +141,10 @@ const images: NonNullable<ReferenceReaders['images']> = {
     messages: {
       parse: (async (params: any) => {
         pictureCalls.push(params);
-        const refused = params.messages[0].content[0].source.data === Buffer.from('refuse').toString('base64');
-        return refused ? { stop_reason: 'refusal', parsed_output: null } : { stop_reason: 'end_turn', parsed_output: pictureRead };
+        const said = Buffer.from(params.messages[0].content[0].source.data, 'base64').subarray(PNG.length).toString();
+        // parse() throws a plain AnthropicError when the answer isn't the requested JSON.
+        if (said === 'garbled') throw new AnthropicError('Failed to parse structured output');
+        return said === 'refuse' ? { stop_reason: 'refusal', parsed_output: null } : { stop_reason: 'end_turn', parsed_output: pictureRead };
       }) as any,
     },
   },
@@ -154,6 +157,7 @@ const siteFetch = (async (input: string | URL | Request) => {
     case 'pics.example':
       if (url.pathname === '/flyer.png') return new Response(PNG, { headers: { 'content-type': 'image/png' } });
       if (url.pathname === '/page.png') return html('<p>not a picture</p>');
+      if (url.pathname === '/huge.png') return new Response(Buffer.concat([PNG, Buffer.alloc(10 * 1024 * 1024)]), { headers: { 'content-type': 'image/png' } });
       break;
     case 'example.com':
       if (url.pathname === '/') return html('<link href="https://cdn.shopify.com/s/theme.css">');
@@ -292,6 +296,8 @@ describe('reference input', () => {
     expect(parseReferenceInput({ url: 'https://pics.example/menu.jpeg' }).kind).toBe('image');
     expect(() => parseReferenceInput({ file: { name: 'IMG_0001.HEIC', data: 'aGk=' } })).toThrow(/JPEG/);
     expect(() => parseReferenceInput({ file: { name: 'photo', contentType: 'image/heic', data: 'aGk=' } })).toThrow(/JPEG/);
+    // A declared picture type doesn't let an iPhone photo through.
+    expect(() => parseReferenceInput({ file: { name: 'IMG_0002.heic', contentType: 'image/jpeg', data: 'aGk=' } })).toThrow(/JPEG/);
     expect(() => parseReferenceInput({ url: 'https://pics.example/logo.svg' })).toThrow(/PNG or JPEG/);
     expect(() => parseReferenceInput({ file: { name: 'a.exe', data: 'aGk=' } })).toThrow(/PNG, JPEG, WebP or GIF/);
     for (const bad of [{}, { url: 'ftp://example.com' }, { url: 'https://u:p@example.com' }, { url: 'https://example.com', maxPages: 501 }, { file: { name: 'a.exe', data: 'aGk=' } }, { url: 'https://example.com', file: { name: 'a.pdf', data: 'aGk=' } }]) {
@@ -478,8 +484,9 @@ describe('reading references', () => {
     // The first colour given for a role wins; anything that isn't #rrggbb is left out.
     expect(b.design.colors).toEqual({ primary: '#C2410C', background: '#FFFBEB' });
     expect(b.design).toMatchObject({ fonts: { heading: 'Playfair Display', body: 'sans-serif' }, radius: '12px', colorScheme: 'light' });
-    expect(b.pages[0].sections[0]).toEqual({ name: 'Hero', text: ['Big photo of bread on the right, heading and button on the left', 'Fresh bread every morning', 'Order now'] });
-    expect(b.pages[0].text).toContain('## Footer');
+    expect(b.pages[0].sections[0]).toEqual({ name: 'Hero', layout: 'Big photo of bread on the right, heading and button on the left', text: ['Fresh bread every morning', 'Order now'] });
+    // The page text is only the picture's own words: no made-up headings for the check to ask for.
+    expect(b.pages[0].text).toBe('Fresh bread every morning\n\nOrder now\n\n12 Main St');
     expect(b.notes.join(' ')).toContain('estimates');
     const { rows } = await t.pool.query('SELECT upload FROM site_references WHERE id = $1', [r.id]);
     expect(rows[0].upload).toBeNull();
@@ -489,9 +496,20 @@ describe('reading references', () => {
     const notPicture = await done((await (await start({ url: 'https://pics.example/page.png' })).json()).id);
     expect(notPicture).toMatchObject({ statusCode: 2 });
     expect(notPicture.error).toContain('not a PNG');
-    const refused = await done((await (await start({ file: { name: 'refuse.jpg', data: Buffer.from('refuse').toString('base64') } })).json()).id);
+    const withMarker = (said: string) => Buffer.concat([PNG, Buffer.from(said)]).toString('base64');
+    const refused = await done((await (await start({ file: { name: 'refuse.png', data: withMarker('refuse') } })).json()).id);
     expect(refused).toMatchObject({ statusCode: 2 });
     expect(refused.error).toContain('refusal');
+    const garbled = await done((await (await start({ file: { name: 'garbled.png', data: withMarker('garbled') } })).json()).id);
+    expect(garbled).toMatchObject({ statusCode: 2 });
+    expect(garbled.error).toContain("couldn't be read");
+    // The bytes decide: a file named .png that isn't one never reaches Claude.
+    const calls = pictureCalls.length;
+    const junk = await done((await (await start({ file: { name: 'junk.png', data: Buffer.from('not really').toString('base64') } })).json()).id);
+    expect(junk.error).toContain('not a PNG, JPEG, WebP or GIF');
+    expect(pictureCalls.length).toBe(calls);
+    const huge = await done((await (await start({ url: 'https://pics.example/huge.png' })).json()).id);
+    expect(huge.error).toContain('over 10 MB');
     expect((await start({ file: { name: 'IMG_0001.heic', data: 'aGk=' } })).status).toBe(400);
     // Failed reads don't count, so this one still fits in the month's reads.
     const r = await read({ url: 'https://pics.example/flyer.png' });
@@ -502,7 +520,7 @@ describe('reading references', () => {
   it('keeps to the monthly reads and credits, not counting failed reads as reads, and to the storefront', async () => {
     const usage = await (await t.call('GET', '/v1/references/usage')).json();
     valid('getReferenceUsage', usage);
-    // Shop, WordPress, the site with search details (from its home page and from another page), Squarespace, plain site, Figma frame, document and two pictures were read; the broken site, missing Figma file and two pictures failed.
+    // Shop, WordPress, the site with search details (from its home page and from another page), Squarespace, plain site, Figma frame, document and two pictures were read; the broken site, missing Figma file and five pictures failed.
     expect(usage).toMatchObject({ available: true, used: 10, limit: 10 });
     expect(usage.creditsUsed).toBeGreaterThan(11);
     expect((await start({ url: 'https://example.com' })).status).toBe(429);

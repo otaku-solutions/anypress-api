@@ -319,6 +319,14 @@ describe('POST /v1/tenants/site/reference-check', () => {
     expect(rest.extraStorePages).toEqual([]);
   });
 
+  it('tells the caller to compare a picture reference with the picture itself, as no screenshot is kept', async () => {
+    const picture = { ...bundle, kind: 'image', source: 'flyer.png', platform: null, items: [], pages: [{ ...page('flyer.png', 'Flyer', 'Fresh bread daily'), screenshot: null }] };
+    const { rows } = await t.pool.query("INSERT INTO site_references (product_id, kind, source, status, bundle) VALUES ($1, 'image', 'flyer.png', 1, $2) RETURNING id", [t.productId, picture]);
+    const r = await (await check({ referenceId: rows[0].id })).json();
+    expect(r.pages[0].referenceScreenshot).toBeNull();
+    expect(r.notes.join(' ')).toContain('compare the store page with the picture the person gave');
+  });
+
   it('refuses a reference that is not read yet', async () => {
     const { rows } = await t.pool.query("INSERT INTO site_references (product_id, kind, source) VALUES ($1, 'website', 'https://x.example/') RETURNING id", [t.productId]);
     const res = await check({ referenceId: rows[0].id });

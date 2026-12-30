@@ -18,6 +18,15 @@ export const IMAGE_TYPES: Record<string, string> = {
 };
 type ImageType = 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
 
+/** What a picture really is, from its first bytes: a declared type or file name is not proof. */
+function sniffImage(data: Buffer): ImageType | null {
+  if (data.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) return 'image/png';
+  if (data.subarray(0, 3).equals(Buffer.from('ffd8ff', 'hex'))) return 'image/jpeg';
+  if (data.subarray(0, 4).toString('latin1') === 'GIF8') return 'image/gif';
+  if (data.subarray(0, 4).toString('latin1') === 'RIFF' && data.subarray(8, 12).toString('latin1') === 'WEBP') return 'image/webp';
+  return null;
+}
+
 /** Picture formats people send that can't be read, with what to send instead. */
 export const UNREADABLE_IMAGES: Record<string, string> = {
   heic: 'iPhone photos (HEIC) can\'t be read yet. Send it as a JPEG: on the iPhone, take a screenshot of the photo, or set Settings > Camera > Formats to Most Compatible.',
@@ -71,7 +80,9 @@ const RADIUS: Record<PictureRead['corners'], string> = { square: '0px', 'slightl
 const HEX = /^#[0-9a-f]{6}$/i;
 
 /** Reads one picture into a bundle with one page: its sections, its words and estimated colours and type. */
-export async function readImage(source: string, picture: { data: Buffer; type: string }, reader: ImageReader, model: string): Promise<ReferenceBundle> {
+export async function readImage(source: string, picture: { data: Buffer }, reader: ImageReader, model: string): Promise<ReferenceBundle> {
+  const type = sniffImage(picture.data);
+  if (!type) throw new UnreadableReference('That file is not a PNG, JPEG, WebP or GIF picture. iPhone photos (HEIC) need to be sent as a JPEG.');
   let read: PictureRead;
   try {
     const message = await reader.beta.messages.parse({
@@ -85,7 +96,7 @@ export async function readImage(source: string, picture: { data: Buffer; type: s
         {
           role: 'user',
           content: [
-            { type: 'image', source: { type: 'base64', media_type: picture.type as ImageType, data: picture.data.toString('base64') } },
+            { type: 'image', source: { type: 'base64', media_type: type, data: picture.data.toString('base64') } },
             { type: 'text', text: PROMPT },
           ],
         },
@@ -96,6 +107,8 @@ export async function readImage(source: string, picture: { data: Buffer; type: s
   } catch (err) {
     if (err instanceof UnreadableReference) throw err;
     if (err instanceof Anthropic.BadRequestError) throw new UnreadableReference(`The picture couldn't be read: ${err.message}`);
+    // parse() throws a plain AnthropicError when the answer isn't the requested JSON (a refusal in words, or cut off).
+    if (err instanceof Anthropic.AnthropicError && !(err instanceof Anthropic.APIError)) throw new UnreadableReference("The picture couldn't be read. Try a clearer or smaller picture.");
     throw err;
   }
   return pictureBundle(source, read);
@@ -105,8 +118,9 @@ function pictureBundle(source: string, read: PictureRead): ReferenceBundle {
   const colors: Record<string, string> = {};
   for (const c of read.colors) if (HEX.test(c.hex) && !colors[c.role]) colors[c.role] = c.hex.toUpperCase();
   const font = (t: PictureRead['headingType']) => t.looksLike?.trim() || t.style;
-  const sections = read.sections.map((s) => ({ name: s.name, text: [s.layout, ...s.text] }));
-  const text = read.sections.map((s) => [`## ${s.name}`, `_${s.layout}_`, ...s.text].join('\n\n')).join('\n\n');
+  // The text is only the words the picture shows; section names and layouts are the reader's own, so they stay in sections.
+  const sections = read.sections.map((s) => ({ name: s.name, layout: s.layout, text: s.text }));
+  const text = read.sections.flatMap((s) => s.text).join('\n\n');
   return {
     kind: 'image',
     source,
@@ -126,7 +140,7 @@ function pictureBundle(source: string, read: PictureRead): ReferenceBundle {
     coverage: null,
     verification: {},
     notes: [
-      `A picture (${read.what}): each section's first line is its layout, the rest its words.`,
+      `A picture (${read.what}): sections lists each part top to bottom with its layout and words. The picture itself isn't kept: compare the store with the picture you were given.`,
       'Colours, fonts and corners are estimates from the picture, not exact values: snap them to the nearest theme colour, font and radius slugs.',
       "Someone else's design: take its layout and style, and write the store's own text unless the picture is the customer's own.",
     ],

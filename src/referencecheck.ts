@@ -192,7 +192,11 @@ export async function checkAgainstReference(bundle: ReferenceBundle, site: SiteC
   const notes: string[] = [];
   if (bundle.pages.length > options.offset + options.limit) notes.push(`${bundle.pages.length - options.offset - options.limit} more reference pages: check them with offset ${options.offset + options.limit}.`);
   if (bundle.items.length || bundle.products.length) notes.push(`The reference also has ${bundle.items.length} posts or other items and ${bundle.products.length} products; this check covers pages only.`);
-  notes.push('Counts and text are checked here; the look is not. Compare each referenceScreenshot with the store page (the anypress-ui-check skill) before calling a page done.');
+  notes.push(
+    bundle.kind === 'image'
+      ? 'Counts and text are checked here; the look is not. The picture is not kept: compare the store page with the picture the person gave (the anypress-ui-check skill) before calling it done.'
+      : 'Counts and text are checked here; the look is not. Compare each referenceScreenshot with the store page (the anypress-ui-check skill) before calling a page done.',
+  );
   return {
     summary: { pages: results.length, pass: count('pass'), warn: count('warn'), fail: count('fail') },
     pages: results.map(({ matched: _m, ...r }) => r),

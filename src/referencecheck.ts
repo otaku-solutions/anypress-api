@@ -67,8 +67,10 @@ const stripTags = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g
 
 /** The reference page's text, headings and internal links, from its Markdown (or a Figma frame's sections). */
 function readReference(page: ReferencePage, home: URL) {
-  const md = page.text || page.sections.map((s) => [s.name, ...s.text].join('\n')).join('\n');
-  const headings = page.text ? [...md.matchAll(/^#{1,6}\s+(.+)$/gm)].map((m) => m[1]!.replace(/[*_`[\]]|\(.*?\)/g, '').trim()).filter(Boolean) : page.sections.map((s) => s.name);
+  // A Figma layer's name is the designer's own; a picture's section names (they come with a layout) are made up by the reader, so they are never headings.
+  const named = (sec: ReferencePage['sections'][number]) => sec.layout === undefined;
+  const md = page.text || page.sections.map((sec) => [...(named(sec) ? [sec.name] : []), ...sec.text].join('\n')).join('\n');
+  const headings = page.text ? [...md.matchAll(/^#{1,6}\s+(.+)$/gm)].map((m) => m[1]!.replace(/[*_`[\]]|\(.*?\)/g, '').trim()).filter(Boolean) : page.sections.filter(named).map((sec) => sec.name);
   const linked = [...(page.links ?? []), ...[...md.matchAll(/\]\((https?:\/\/[^)\s]+)\)/g)].map((m) => m[1]!)];
   const internal = new Set<string>();
   for (const l of linked) {

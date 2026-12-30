@@ -327,6 +327,15 @@ describe('POST /v1/tenants/site/reference-check', () => {
     expect(r.notes.join(' ')).toContain('compare the store page with the picture the person gave');
   });
 
+  it("doesn't ask for a wordless picture's made-up section names as headings", async () => {
+    const sections = [{ name: 'Hero', layout: 'A full-width photo of bread', text: [] }, { name: 'Footer', layout: 'A dark band', text: [] }];
+    const picture = { ...bundle, kind: 'image', source: 'photo.png', platform: null, items: [], pages: [{ ...page('photo.png', 'Welcome', ''), sections, screenshot: null }] };
+    const { rows } = await t.pool.query("INSERT INTO site_references (product_id, kind, source, status, bundle) VALUES ($1, 'image', 'photo.png', 1, $2) RETURNING id", [t.productId, picture]);
+    const r = await (await check({ referenceId: rows[0].id, ownContent: true })).json();
+    expect(r.pages[0].counts.headings[0]).toBe(0);
+    expect(r.pages[0].findings.map((f: any) => f.message).join(' ')).not.toContain('Headings not carried over');
+  });
+
   it('refuses a reference that is not read yet', async () => {
     const { rows } = await t.pool.query("INSERT INTO site_references (product_id, kind, source) VALUES ($1, 'website', 'https://x.example/') RETURNING id", [t.productId]);
     const res = await check({ referenceId: rows[0].id });

@@ -395,9 +395,12 @@ function anypress_visitor_menu(array $theirs, ?WP_Post $about, ?WP_Post $contact
     if (!$menu) {
         return;
     }
+    // Only pages the site type shows (Bookings keeps FluentCart for gift vouchers, with its shop page unpublished).
     $shopPage = $shop ? get_page_by_path('shop') : null;
+    $shopPage = $shopPage && $shopPage->post_status === 'publish' ? $shopPage : null;
     $blogPage = $blog ? (int) get_option('page_for_posts') : 0;
     $events = class_exists('\\FluentEvent\\App\\Services\\EventPageService') ? (int) \FluentEvent\App\Services\EventPageService::pageId('events_page_id') : 0;
+    $events = $events && get_post_status($events) === 'publish' ? $events : 0;
     // [kind, page id, our label]
     $pages = array_values(array_filter([
         ['shop', $shopPage ? (int) $shopPage->ID : 0, __('Shop')],

@@ -166,7 +166,7 @@ export interface paths {
          * Check the store against its reference
          * @description Added for AnyPress.
          *
-         *     Compares a store built from a reference (`startReference`) with that reference, page by page, through the store's site API: free, no Firecrawl credits. Each reference page is matched to the store's page (the home page, then by slug, then by title) and gets `pass`, `warn` or `fail` with what was found: no page on the store (fail), a draft, far fewer headings or images, links to pages the store lacks. With `ownContent` (the reference is the owner's own site) its headings must be carried over (fail) and most of its text (warn); without it, a page that copies the reference's text fails. The look is not judged here: compare `referenceScreenshot` with the store page. `offset` and `limit` go through a big reference a part at a time. The tenant must be Done and not suspended.
+         *     Compares a store built from a reference (`startReference`) with that reference, page by page, through the store's site API: free, no Firecrawl credits. Each reference page is matched to the store's page (the home page, then by slug, then by title) and gets `pass`, `warn` or `fail` with what was found: no page on the store (fail), a draft, far fewer headings or images, links to pages the store lacks. With `ownContent` (the reference is the owner's own site) its headings must be carried over (fail) and most of its text (warn); without it, a page that copies the reference's text fails. The look is not judged here: compare `referenceScreenshot` with the store page (for a picture reference, compare the picture itself). `offset` and `limit` go through a big reference a part at a time. The tenant must be Done and not suspended.
          */
         post: operations["checkSiteReference"];
         delete?: never;
@@ -1464,11 +1464,11 @@ export interface components {
         /** @description A `url` or a `file`, not both. */
         ReferenceRequest: {
             /**
-             * @description A website or Shopify shop, a Figma file or frame link, or a link to a PDF, Word or Excel document
+             * @description A website or Shopify shop, a Figma file or frame link, a link to a PDF, Word or Excel document, or a link to a PNG, JPEG, WebP or GIF picture
              * @example https://example.com
              */
             url?: string;
-            /** @description An uploaded document (PDF, Word, Excel, OpenDocument, RTF or HTML), up to 10 MB */
+            /** @description An uploaded document (PDF, Word, Excel, OpenDocument, RTF or HTML) or picture (a screenshot or photo as PNG, JPEG, WebP or GIF), up to 10 MB */
             file?: {
                 /** @example brief.pdf */
                 name: string;
@@ -1484,7 +1484,7 @@ export interface components {
             /** Format: uuid */
             id: string;
             /** @enum {string} */
-            kind: "website" | "figma" | "document";
+            kind: "website" | "figma" | "document" | "image";
             /** @description The link */
             source: string;
             /**
@@ -1513,15 +1513,15 @@ export interface components {
         /** @description What a reference was read into, null until it is Done. Every kind fills the same shape; what a kind can't tell is left empty. */
         ReferenceBundle: {
             /** @enum {string} */
-            kind: "website" | "figma" | "document";
-            /** @description For a website: the codes its home page shows search engines to prove who owns it, by engine (google, bing, baidu, yandex, pinterest, norton). Empty for Figma files and documents */
+            kind: "website" | "figma" | "document" | "image";
+            /** @description For a website: the codes its home page shows search engines to prove who owns it, by engine (google, bing, baidu, yandex, pinterest, norton). Empty for Figma files, documents and pictures */
             verification: {
                 [key: string]: string;
             };
             source: string;
             title: string | null;
             /**
-             * @description What the website runs on; null for Figma files and documents
+             * @description What the website runs on; null for Figma files, documents and pictures
              * @enum {string|null}
              */
             platform: "wordpress" | "shopify" | "squarespace" | "wix" | "webflow" | "other" | null;
@@ -1549,10 +1549,12 @@ export interface components {
                 title: string | null;
                 /** @description The page's text as Markdown */
                 text: string;
-                /** @description For a Figma frame, its top-level layers in order with their text */
+                /** @description For a Figma frame, its top-level layers in order with their text; for a picture, its sections top to bottom with their words */
                 sections: {
                     name: string;
                     text: string[];
+                    /** @description For a picture: how the section is laid out, in a sentence */
+                    layout?: string;
                 }[];
                 /** @description A picture of the whole page; the link expires */
                 screenshot: string | null;
@@ -1561,7 +1563,7 @@ export interface components {
                 images: string[];
                 /** @description The home page's links, its menus among them; empty on other pages */
                 links: string[];
-                /** @description For a web page, what search engines show for it; null for Figma frames and documents */
+                /** @description For a web page, what search engines show for it; null for Figma frames, documents and pictures */
                 seo: {
                     /** @description The page's <title> */
                     title: string | null;
@@ -3312,7 +3314,7 @@ export interface components {
             pages: {
                 referenceUrl: string;
                 referenceTitle: string | null;
-                /** @description A picture of the reference page; the link expires */
+                /** @description A picture of the reference page; the link expires. Null for a picture reference, so compare the picture itself */
                 referenceScreenshot: string | null;
                 storePage: {
                     id: number;

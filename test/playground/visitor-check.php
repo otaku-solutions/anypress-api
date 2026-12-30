@@ -79,8 +79,14 @@ if (defined('FLUENT_BOOKING_VERSION')) {
     if ($open) {
         $fail("$open of the sample hosts' booking times are still open");
     }
-    if (!$mine || !str_contains(wp_strip_all_tags(do_shortcode(do_blocks((string) get_post_field('post_content', $front)))), $name) && !str_contains((string) get_post_field('post_content', $front), 'fluent_booking_team')) {
-        $fail('the home page has no booking under their name');
+    // The home page's booking embed shows their calendar's own times, and only those.
+    $mineSlots = $mine ? \FluentBooking\App\Models\CalendarSlot::where('status', 'active')->where('calendar_id', $mine)->pluck('id')->all() : [];
+    $embed = preg_match('/\[fluent_booking_team event_ids="([\d,]+)"\]/', (string) get_post_field('post_content', $front), $em) ? array_map('intval', explode(',', $em[1])) : [];
+    if (!$mineSlots || !$embed || array_diff($embed, $mineSlots)) {
+        $fail('the home page has no booking of theirs');
+    }
+    if ($mine && stripos((string) \FluentBooking\App\Models\Calendar::find($mine)?->title, $name) === false) {
+        $fail('the booking calendar is not under their name');
     }
 }
 
@@ -104,6 +110,12 @@ foreach ($want as $w) {
     }
 }
 $names = array_map(static fn (array $b): string => (string) ($b['attrs']['metadata']['name'] ?? ''), parse_blocks((string) get_post_field('post_content', $front)));
+// The sample's own home sections (pages.php) never stay.
+foreach (['Features', 'Questions', 'Latest posts', 'Call to action'] as $section) {
+    if (in_array($section, $names, true)) {
+        $fail("the home page still has the sample's \"$section\" section");
+    }
+}
 foreach (['Hero' => true, 'Your offer' => !empty($brand['items']), 'Your about' => $found('about'), 'Your contact' => true, 'Your posts' => $found('blog')] as $section => $expected) {
     if (count(array_keys($names, $section, true)) !== ($expected ? 1 : 0)) {
         $fail("the home page has \"$section\" " . count(array_keys($names, $section, true)) . ' times');
@@ -122,16 +134,26 @@ foreach (array_filter([(string) ($brand['phone'] ?? ''), (string) ($brand['addre
 if ($found('blog') && count(get_posts(['post_type' => 'post', 'post_status' => 'publish', 'meta_key' => '_anypress_prospect', 'numberposts' => -1])) === 0) {
     $fail('their posts are not on the blog');
 }
-if ($found('logo') && !get_option('site_logo') && !str_contains((string) get_post_field('post_content', $front), 'wp-image-')) {
-    $fail('their logo is not shown');
+if ($found('logo')) {
+    $logo = (int) (get_posts(['post_type' => 'attachment', 'post_status' => 'inherit', 'numberposts' => 1, 'fields' => 'ids', 'meta_key' => '_anypress_prospect_logo', 'meta_value' => (string) $brand['logo']])[0] ?? 0);
+    if (!$logo || ((int) get_option('site_logo') !== $logo && !str_contains((string) get_post_field('post_content', $front), 'wp-image-' . $logo . '"'))) {
+        $fail('their logo is not shown');
+    }
+}
+// No page of the sample business's own stays public (Services, Intake...), however it is worded.
+foreach (anypress_visitor_sample_pages() as $id) {
+    if ($id !== (int) get_option('page_for_posts')) {
+        $fail('the sample\'s page "' . get_the_title($id) . '" is still public');
+    }
 }
 
 // The menu: only the demo's pages for them (no page of the sample business's own).
 $menu = get_posts(['post_type' => 'wp_navigation', 'title' => 'Main menu', 'numberposts' => 1, 'suppress_filters' => true]);
-$keep = array_filter([(int) get_option('page_for_posts'), (int) ($about->ID ?? 0), (int) ($contact->ID ?? 0), (int) (get_page_by_path('shop')->ID ?? 0)]);
+$events = class_exists('\\FluentEvent\\App\\Services\\EventPageService') ? (int) \FluentEvent\App\Services\EventPageService::pageId('events_page_id') : 0;
+$keep = array_filter([(int) get_option('page_for_posts'), (int) ($about->ID ?? 0), (int) ($contact->ID ?? 0), (int) (get_page_by_path('shop')->ID ?? 0), $events]);
 foreach ($menu ? parse_blocks((string) $menu[0]->post_content) : [] as $link) {
     $id = (int) ($link['attrs']['id'] ?? 0);
-    if ($id && (get_post_status($id) !== 'publish' || (!in_array($id, $keep, true) && get_post_type($id) === 'page' && !class_exists('\\FluentEvent\\App\\Services\\EventPageService')))) {
+    if ($id && (get_post_status($id) !== 'publish' || (!in_array($id, $keep, true) && get_post_type($id) === 'page'))) {
         $fail('the menu links "' . get_the_title($id) . '", which is not one of their pages');
     }
 }

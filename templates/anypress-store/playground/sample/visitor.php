@@ -41,7 +41,7 @@ function anypress_visitor_parts(array $brand): array
 /** A price as cents, from the words their website prints ("$12.50", "12"). 0 when there is none. */
 function anypress_visitor_cents(string $price): int
 {
-    return preg_match('/(\d[\d,]*)(?:\.(\d{1,2}))?/', $price, $m) ? (int) str_replace(',', '', $m[1]) * 100 + (int) str_pad($m[2] ?? '0', 2, '0') : 0;
+    return anypress_prospect_cents($price);
 }
 
 /**
@@ -383,6 +383,29 @@ function anypress_visitor_build(int $front, string $name, array $brand, array $i
 
     // The shop page stays in the menu even before it sells anything: it is what the site type is for.
     anypress_visitor_menu($x['menu'] ?? [], $has('about') ? $aboutPage : null, $contact, defined('FLUENTCART_VERSION'), $posts !== '');
+    anypress_visitor_retire_sample_pages();
+}
+
+/**
+ * The sample business's own pages that nothing of theirs replaced (Services, Intake, a law office's tables...) go to
+ * draft, so their addresses no longer show the sample. A page is the sample's while its content still matches what
+ * pages.php wrote (the _anypress_sample md5). The blog's own page stays: WordPress lists their posts on it.
+ */
+function anypress_visitor_retire_sample_pages(): void
+{
+    $keep = [(int) get_option('page_on_front'), (int) get_option('page_for_posts')];
+    foreach (anypress_visitor_sample_pages() as $id) {
+        if (!in_array($id, $keep, true)) {
+            wp_update_post(['ID' => $id, 'post_status' => 'draft']);
+        }
+    }
+}
+
+/** Published pages still holding the sample's words, as pages.php wrote them. */
+function anypress_visitor_sample_pages(): array
+{
+    $ids = get_posts(['post_type' => 'page', 'post_status' => 'publish', 'numberposts' => -1, 'fields' => 'ids', 'meta_key' => '_anypress_sample']);
+    return array_values(array_filter($ids, static fn (int $id): bool => get_post_meta($id, '_anypress_sample', true) === md5((string) get_post_field('post_content', $id))));
 }
 
 /**

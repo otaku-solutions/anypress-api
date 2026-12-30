@@ -395,11 +395,19 @@ describe("visitors' own websites on /try", () => {
     valid('PublicProspectDemo', demo);
     expect(demo.brand.about).toBe(LOAVES_ABOUT);
     expect(demo.brand.extras).toMatchObject({ bookingPage: 'https://loaves.example/book', emails: ['hello@loaves.example'], about: { from: 'https://loaves.example/about' } });
-    expect(demo.brand.photos.some((p: string) => p.includes('/files/photo-'))).toBe(true);
+    expect(downloads).toContain('https://cdn.example/oven.jpg');
+    expect(demo.brand.photos.filter((p: string) => p.includes('/files/photo-')).length).toBeGreaterThanOrEqual(2);
     expect(demo.brand.read).toMatchObject({ read: 5, mainPagesOnly: false });
     expect(demo.brand.parts).toMatchObject({ about: { status: 'found', from: ['https://loaves.example/about'] }, booking: { status: 'found' }, shop: { status: 'missing', from: [] }, logo: { status: 'found' } });
     const { rows } = await t.pool.query('SELECT credits_used FROM prospect_demos WHERE code = $1', [code]);
     expect(rows[0].credits_used).toBeGreaterThan(5);
+
+    // What the home page's read leaves (6 - 5 credits) is too little for more pages: the rest isn't read.
+    visitorCredits = rows[0].credits_used + 6;
+    const short = (await (await visit('https://chamber.example/', '192.0.2.42')).json()) as any;
+    expect(await done(short.code)).toMatchObject({ statusCode: 1 });
+    expect(((await (await t.call('GET', `/demos/prospects/${short.code}`, { auth: null })).json()) as any).brand.read).toBeUndefined();
+    await t.pool.query('DELETE FROM prospect_demos WHERE code = $1', [short.code]);
 
     // The month's visitor credits spent: the next visitor's site is read from its home page only.
     visitorCredits = rows[0].credits_used;

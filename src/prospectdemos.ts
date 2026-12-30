@@ -24,7 +24,7 @@ import { ensureQueue, NOTIFY_POLL_SECONDS } from './queue.ts';
 import { designFromBranding, readWebsite, type SiteFirecrawl } from './referencesite.ts';
 import { clientIp } from './requestlog.ts';
 import { Status } from './status.ts';
-import { extrasOf, partsOf, summaryOf, type PartName, type PartStatus, type ReadSummary, type VisitorExtras } from './visitorparts.ts';
+import { extrasOf, partsOf, summaryOf, withProducts, type PartName, type PartStatus, type ReadSummary, type VisitorExtras } from './visitorparts.ts';
 import { analyze, type Report } from './websitecheck.ts';
 
 const QUEUE = 'prospect-demos';
@@ -497,12 +497,13 @@ export function publicVisitorReadRoutes(deps: Pick<Deps, 'pool' | 'boss'>, limit
     );
     if (used.rows[0]!.day >= limits.readsPerDay) throw new HttpError(429, "You've used today's website reads. Fill in the form instead, or try again tomorrow.");
     if (used.rows[0]!.month >= limits.readsPerMonth) throw new HttpError(429, "Website reads are used up for this month. Fill in the form instead.");
+    // A failed read is read again as a new one; what the failed one spent still counts this month.
     if (known) await deps.pool.query('DELETE FROM prospect_demos WHERE id = $1', [known.id]);
     const inserted = await deps.pool.query<Row>(
-      `INSERT INTO prospect_demos (product_id, code, company, website, route, site_type, site_type_auto, status, visitor_ip)
-       VALUES (NULL, $1, $2, $3, $4, 'website', true, $5, $6)
+      `INSERT INTO prospect_demos (product_id, code, company, website, route, site_type, site_type_auto, status, visitor_ip, credits_used)
+       VALUES (NULL, $1, $2, $3, $4, 'website', true, $5, $6, $7)
        ON CONFLICT (product_id, lower(website)) WHERE website IS NOT NULL DO NOTHING RETURNING *`,
-      [`p_${randomBytes(12).toString('base64url')}`, new URL(website).hostname.replace(/^www\./, ''), website, VISITOR, Status.Pending, ip],
+      [`p_${randomBytes(12).toString('base64url')}`, new URL(website).hostname.replace(/^www\./, ''), website, VISITOR, Status.Pending, ip, known?.credits_used ?? 0],
     );
     const row = inserted.rows[0];
     // Another visitor asked for the same site a moment ago: theirs is the read.
@@ -748,7 +749,8 @@ const VISITOR_READ_CREDITS = 25;
  */
 async function readRest(brand: ProspectBrand, found: Extracted, readers: ProspectReaders, credits: number): Promise<number> {
   const fc = readers.firecrawl;
-  if (credits <= 0 || !fc?.map || !fc.startBatchScrape || !fc.startCrawl) return 0;
+  // Under 2 credits left is less than the reader's own start (the home page and the map): home page only.
+  if (credits < 2 || !fc?.map || !fc.startBatchScrape || !fc.startCrawl) return 0;
   const spend = { credits: 0 };
   const bundle = await readWebsite(
     brand.source,
@@ -762,26 +764,31 @@ async function readRest(brand: ProspectBrand, found: Extracted, readers: Prospec
   brand.read = summaryOf(bundle);
   if (extras.about) brand.about = extras.about.text;
   brand.phone ??= extras.phones[0] ?? null;
-  if (!found.items?.length && extras.products.length) found.items = extras.products;
+  found.items = withProducts(found.items ?? [], extras.products);
   found.photos = [...(found.photos ?? []), ...extras.photos];
   return spend.credits;
 }
 
-/** Reads the website once, checks it, and copies its images and fonts. */
-async function gather(website: string, readers: ProspectReaders, wholeSite?: { credits: number }) {
+
+/**
+ * Reads the website once, checks it, and copies its images and fonts. `visitorCredits` is what visitors' reads have
+ * left this month: the rest of a visitor's website is read with what the home page left of it, up to 25 credits.
+ */
+async function gather(website: string, readers: ProspectReaders, visitorCredits?: number) {
   const doc = await scrape(website, readers);
   const meta = doc.metadata ?? {};
   const found = (doc.json ?? {}) as Extracted;
   const brand = brandOf(doc, typeof meta.sourceURL === 'string' ? meta.sourceURL : website, found);
   let credits = meta.creditsUsed ?? 5;
-  if (wholeSite) credits += await readRest(brand, found, readers, wholeSite.credits);
+  const visitor = visitorCredits !== undefined;
+  if (visitor) credits += await readRest(brand, found, readers, Math.min(VISITOR_READ_CREDITS, visitorCredits - credits));
   const get = readers.download ?? publicFetchUpTo(MAX_FILE + 1);
   const [report, images, fonts] = await Promise.all([
     checkSite(doc, website, readers.page ?? publicFetch),
     copyImages(get, brand, found, [...(found.photos ?? []), meta.ogImage]),
     copyFonts(get, brand),
   ]);
-  if (wholeSite) brand.parts = partsOf(brand);
+  if (visitor) brand.parts = partsOf(brand);
   return { brand, report, files: [...images, ...fonts], credits };
 }
 
@@ -789,7 +796,7 @@ async function gather(website: string, readers: ProspectReaders, wholeSite?: { c
 async function visitorCreditsUsed(pool: Pool, now = new Date()) {
   const month = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
   const { rows } = await pool.query<{ used: string | null }>(
-    'SELECT sum(credits_used) AS used FROM prospect_demos WHERE product_id IS NULL AND route = $1 AND date_gathered >= $2',
+    'SELECT sum(credits_used) AS used FROM prospect_demos WHERE product_id IS NULL AND route = $1 AND date_created >= $2',
     [VISITOR, month],
   );
   return Number(rows[0]?.used ?? 0);
@@ -876,8 +883,10 @@ export async function startProspectDemos(
     if (!row?.website) return;
     try {
       const visitor = row.route === VISITOR && !row.product_id;
-      const wholeSite = visitor ? { credits: Math.min(VISITOR_READ_CREDITS, visitorCredits() - (await visitorCreditsUsed(pool))) } : undefined;
-      await saveRead(pool, provisioner, row, await gather(row.website, readers, wholeSite));
+      const read = await gather(row.website, readers, visitor ? visitorCredits() - (await visitorCreditsUsed(pool)) : undefined);
+      // What the read spent counts at once, so a failure to save it doesn't hand the credits back.
+      await pool.query('UPDATE prospect_demos SET credits_used = credits_used + $2 WHERE id = $1', [row.id, read.credits]);
+      await saveRead(pool, provisioner, row, read);
     } catch (err) {
       await failRead(pool, row.id, err, log);
     }
@@ -886,14 +895,14 @@ export async function startProspectDemos(
 
 /** Keeps what one read found: the files under the prospect's code, then the brand, report and site type. */
 async function saveRead(pool: Pool, provisioner: Provisioner, row: Row & { files: string[] }, read: Awaited<ReturnType<typeof gather>>) {
-  const { brand, report, files, credits } = read;
+  const { brand, report, files } = read;
   for (const f of files) await provisioner.putProspectFile({ code: row.code, name: f.name, body: f.body, contentType: f.type });
   const names = files.map((f) => f.name);
   await provisioner.deleteProspectFiles({ code: row.code, names: row.files.filter((n) => !names.includes(n)) });
   const siteType = row.site_type_auto ? siteTypeFor(brand.site?.features ?? []) : row.site_type;
   await pool.query(
-    'UPDATE prospect_demos SET status = $2, brand = $3, report = $4, site_type = $5, files = $6, error = NULL, credits_used = credits_used + $7, date_gathered = now() WHERE id = $1',
-    [row.id, Status.Done, JSON.stringify(brand), report ? JSON.stringify(report) : null, siteType, names, credits],
+    'UPDATE prospect_demos SET status = $2, brand = $3, report = $4, site_type = $5, files = $6, error = NULL, date_gathered = now() WHERE id = $1',
+    [row.id, Status.Done, JSON.stringify(brand), report ? JSON.stringify(report) : null, siteType, names],
   );
 }
 

@@ -73,7 +73,7 @@ export function wordsOf(markdown: string, max = 1000): string | null {
 export function extrasOf(bundle: ReferenceBundle): VisitorExtras {
   const aboutPage = bundle.pages.find((p) => ABOUT_RE.test(pathOf(p.url)));
   const aboutText = aboutPage ? wordsOf(aboutPage.text) : null;
-  const nativePosts = bundle.items.filter((i) => i.kind === 'post' && i.title).map((i) => ({ title: i.title, url: i.url, date: i.date ?? '' }));
+  const nativePosts = bundle.items.filter((i) => (i.kind === 'post' || i.kind === 'blog') && i.title).map((i) => ({ title: i.title, url: i.url, date: i.date ?? '' }));
   const pagePosts = bundle.pages.filter((p) => POSTS_RE.test(pathOf(p.url)) && p.title).map((p) => ({ title: p.title!, url: p.url, date: '' }));
   const posts = (nativePosts.length ? nativePosts.sort((a, b) => b.date.localeCompare(a.date)) : pagePosts).slice(0, 3).map(({ title, url }) => ({ title, url }));
   const menu = bundle.pages[0]?.menuLinks ?? [];
@@ -154,4 +154,16 @@ export function partsOf(brand: BrandForParts): Record<PartName, PartStatus> {
     shop: has(brand.items.some((i) => !!i.price)),
     blog: has(!!x?.posts.length, x?.posts.map((p) => p.url) ?? []),
   };
+}
+
+/**
+ * The home page's offers with the priced products found on other pages added (once each, by name). Priced ones come
+ * first, so the eight kept for the demo hold what its shop can sell.
+ */
+export function withProducts<T extends { name?: unknown; price?: unknown } | null | undefined>(items: T[], products: VisitorExtras['products']): (T | VisitorExtras['products'][number])[] {
+  const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+  const names = new Set(items.map((i) => text(i?.name).toLowerCase()).filter(Boolean));
+  const added = products.filter((p) => !names.has(p.name.toLowerCase()));
+  const priced = (i: T) => text(i?.price) !== '';
+  return [...items.filter(priced), ...added, ...items.filter((i) => !priced(i))];
 }

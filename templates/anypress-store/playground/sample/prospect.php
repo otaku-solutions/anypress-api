@@ -76,10 +76,25 @@ function anypress_prospect_media(?string $url, string $title): int
     return $copied[$url] = (int) $id;
 }
 
+/**
+ * A printed price in cents: "$1,234.50" and "1.234,50 €" are both 123450; a comma or point before one or two last
+ * digits is the decimal mark, any other is a thousands separator.
+ */
+function anypress_prospect_cents(string $price): int
+{
+    if (!preg_match('/\d[\d.,\s]*/', $price, $m)) {
+        return 0;
+    }
+    $number = preg_replace('/\s+/', '', rtrim($m[0], '., '));
+    $cents = preg_match('/^(.*\d)[.,](\d{1,2})$/', $number, $d) ? str_pad($d[2], 2, '0') : '00';
+    $whole = preg_replace('/\D/', '', $d[1] ?? $number);
+    return (int) $whole * 100 + (int) $cents;
+}
+
 /** Whether an SVG is a plain drawing: no script, event handlers, links out, embedded pages or entities. */
 function anypress_prospect_plain_svg(string $svg): bool
 {
-    return str_contains($svg, '<svg') && !preg_match('#<\s*(script|foreignObject|iframe|embed|object)\b|\bon[a-z]+\s*=|javascript:|@import|<!ENTITY|<!DOCTYPE|xlink:href\s*=\s*["\']\s*(?!\#)|\bhref\s*=\s*["\']\s*(?!\#)#i', $svg);
+    return str_contains($svg, '<svg') && !preg_match('#<\s*(?:[a-z][\w.-]*:)?(script|foreignObject|iframe|embed|object)\b|\bon[a-z]+\s*=|javascript:|@import|<!ENTITY|<!DOCTYPE|xlink:href\s*=\s*["\']\s*(?!\#)|\bhref\s*=\s*["\']\s*(?!\#)#i', $svg);
 }
 
 /** Whether a logo is light (white or pale on a see-through background), so it needs a dark place to sit. */
@@ -130,6 +145,17 @@ function anypress_prospect_photo_ids(array $urls, string $name): array
 // on it, as the theme's buttons need).
 $user = WP_Theme_JSON_Resolver::get_user_global_styles_post_id();
 $styles = json_decode((string) get_post_field('post_content', $user), true) ?: [];
+// Each answer starts from the palette the demo had before the first one, so an earlier answer's colours never stay.
+$before = get_option('anypress_prospect_palette');
+if ($before === false) {
+    $before = $styles['settings']['color']['palette'] ?? '';
+    update_option('anypress_prospect_palette', $before, false);
+}
+if ($before) {
+    $styles['settings']['color']['palette'] = $before;
+} else {
+    unset($styles['settings']['color']['palette']);
+}
 $kitFile = !empty($prospect['kit']) && preg_match('/^[a-z0-9-]+$/', (string) $prospect['kit']) ? get_theme_file_path('styles/kit-' . $prospect['kit'] . '.json') : '';
 if ($kitFile && is_file($kitFile)) {
     $kit = json_decode((string) file_get_contents($kitFile), true) ?: [];
@@ -232,6 +258,10 @@ if (defined('FLUENTCART_VERSION')) {
 // The logo in the header, unless it is pale (made for a dark header): then the header shows the name, and the logo
 // sits on the dark opening section of the home page.
 $logo = anypress_prospect_media($brand['logo'] ?? null, $name . ' logo');
+if ($logo) {
+    // Which file is their logo, for the visitor check.
+    update_post_meta($logo, '_anypress_prospect_logo', (string) $brand['logo']);
+}
 $lightLogo = $logo && anypress_prospect_light_logo($logo);
 if ($logo && !$lightLogo) {
     update_option('site_logo', $logo);
@@ -346,7 +376,7 @@ if ($menu) {
 if ($ownSite && $has('shop') && defined('FLUENTCART_VERSION') && class_exists('\\FluentCart\\App\\Services\\BulkProductInsertService')) {
     $made = [];
     foreach ($items as $i => $item) {
-        $cents = preg_match('/(\d[\d,]*)(?:\.(\d{1,2}))?/', (string) ($item['price'] ?? ''), $m) ? (int) str_replace(',', '', $m[1]) * 100 + (int) str_pad($m[2] ?? '0', 2, '0') : 0;
+        $cents = anypress_prospect_cents((string) ($item['price'] ?? ''));
         if ($cents <= 0) {
             continue;
         }

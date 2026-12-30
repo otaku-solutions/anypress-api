@@ -2,7 +2,7 @@
 // sorted into the demo's parts.
 import { describe, expect, it } from 'vitest';
 import { mainPagesOf, readWebsite, type ReferenceBundle, type SiteFirecrawl } from '../src/referencesite.ts';
-import { extrasOf, partsOf, summaryOf, wordsOf } from '../src/visitorparts.ts';
+import { extrasOf, partsOf, summaryOf, withProducts, wordsOf } from '../src/visitorparts.ts';
 
 const ABOUT = 'We are a family bakery on Main Street. We have baked sourdough every morning since 1998, with flour from local mills.';
 
@@ -179,5 +179,15 @@ describe('the parts a read gives a demo', () => {
     expect(parts.booking).toEqual({ status: 'found', from: ['https://bakery.example/book'] });
     expect(parts.contact.status).toBe('found');
     for (const missing of ['tagline', 'logo', 'about', 'offer', 'shop', 'blog', 'photos', 'fonts'] as const) expect(parts[missing]).toEqual({ status: 'missing', from: [] });
+  });
+
+  it('adds the priced products found on other pages to the home page offers, priced first, once each', () => {
+    const home = [{ name: 'Sourdough', price: null }, { name: 'Rye', price: '$8' }];
+    const products = [
+      { name: 'rye', description: null, price: '$8', image: null },
+      { name: 'Seeded loaf', description: 'Seeds', price: '$9', image: 'https://cdn.example/seeded.jpg' },
+    ];
+    expect(withProducts(home, products).map((i) => i?.name)).toEqual(['Rye', 'Seeded loaf', 'Sourdough']);
+    expect(withProducts([], products)).toHaveLength(2);
   });
 });

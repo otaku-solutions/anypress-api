@@ -3849,6 +3849,26 @@ components:
               mobileScreenshot: { type: string, nullable: true, description: The home page at phone width; the link expires }
               images: { type: array, items: { type: string } }
               links: { type: array, items: { type: string }, description: 'The home page''s links, its menus among them; empty on other pages' }
+              menuLinks:
+                type: array
+                description: 'For a website''s home page: its links with the words they show, so menus keep their labels'
+                items:
+                  type: object
+                  required: [url, text]
+                  properties:
+                    url: { type: string }
+                    text: { type: string }
+              imageDetails:
+                type: array
+                description: For a web page read by Firecrawl, its images with their alt text and size in pixels where known
+                items:
+                  type: object
+                  required: [url, alt, width, height]
+                  properties:
+                    url: { type: string }
+                    alt: { type: string, nullable: true }
+                    width: { type: integer, nullable: true }
+                    height: { type: integer, nullable: true }
               seo:
                 type: object
                 nullable: true
@@ -3936,6 +3956,13 @@ components:
                   status: { type: string, enum: [read, failed, skipped] }
                   via: { type: string, nullable: true, enum: [firecrawl, wordpress, shopify, squarespace, null], description: Read by Firecrawl or from the platform's own data }
                   reason: { type: string, nullable: true, description: Why it failed or was skipped }
+        contact:
+          type: object
+          description: 'For a website: the email addresses and phone numbers its pages show, for the new site''s business profile'
+          required: [emails, phones]
+          properties:
+            emails: { type: array, items: { type: string } }
+            phones: { type: array, items: { type: string } }
         notes:
           type: array
           items: { type: string }

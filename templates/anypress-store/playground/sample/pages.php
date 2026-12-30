@@ -36,6 +36,8 @@ update_option('page_for_posts', $ids['blog']);
 if (!empty($copy['services'])) {
     [$servicesTitle, $servicesSlug] = $copy['services'];
     $ids['services'] = $pageFor($servicesSlug, $servicesTitle);
+    // The business's own services page (prospect.php takes it out of the menu when a visitor's website was read).
+    update_option('anypress_sample_services_page', $ids['services']);
 }
 if (!empty($copy['intake'])) {
     $ids['intake'] = $pageFor($copy['intake'][1], $copy['intake'][0]);

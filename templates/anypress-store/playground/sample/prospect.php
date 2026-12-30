@@ -59,6 +59,10 @@ const ANYPRESS_PROSPECT_UPLOADS = '/wordpress/anypress-prospect/';
 /** Copies an image (a web address, or a visitor's file in the demo) into the media library. Answers its id, or 0. */
 function anypress_prospect_media(?string $url, string $title): int
 {
+    static $copied = [];
+    if ($url && isset($copied[$url])) {
+        return $copied[$url];
+    }
     require_once ABSPATH . 'wp-admin/includes/file.php';
     require_once ABSPATH . 'wp-admin/includes/media.php';
     require_once ABSPATH . 'wp-admin/includes/image.php';
@@ -79,7 +83,7 @@ function anypress_prospect_media(?string $url, string $title): int
         return 0;
     }
     update_post_meta($id, '_wp_attachment_image_alt', $title);
-    return (int) $id;
+    return $copied[$url] = (int) $id;
 }
 
 /** Whether a logo is light (white or pale on a see-through background), so it needs a dark place to sit. */
@@ -107,6 +111,164 @@ function anypress_prospect_light_logo(int $id): bool
         }
     }
     return $seen > 0 && $sum / $seen > 0.75;
+}
+
+/** Whether the shop sells their own products (made from the prices their website prints, below). */
+function anypress_prospect_has_products(): bool
+{
+    return (bool) get_posts(['post_type' => 'fluent-products', 'numberposts' => 1, 'fields' => 'ids', 'meta_key' => '_anypress_prospect', 'post_status' => 'publish']);
+}
+
+/** A visitor's photos that read well on a page, widest first: none smaller than 600 pixels across, none tall and thin. */
+function anypress_prospect_photo_ids(array $urls, string $name): array
+{
+    $good = [];
+    foreach (array_slice(array_values($urls), 0, 8) as $n => $url) {
+        $id = anypress_prospect_media(is_string($url) ? $url : null, $name . ' photo ' . ($n + 1));
+        $meta = $id ? wp_get_attachment_metadata($id) : [];
+        $w = (int) ($meta['width'] ?? 0);
+        $h = (int) ($meta['height'] ?? 0);
+        if ($w >= 600 && $h > 0 && $w / $h >= 0.75 && $w / $h <= 2.6) {
+            $good[$id] = $w / $h;
+        }
+    }
+    arsort($good);
+    return array_keys($good);
+}
+
+/**
+ * A visitor's website was read: their words and pictures take the sample business's place on the home page, About,
+ * Contact and the menu. Everything the site type does (shop, bookings, community, blog) stays.
+ */
+function anypress_prospect_make_theirs(int $front, string $name, array $brand, array $items): void
+{
+    $photos = anypress_prospect_photo_ids($brand['photos'] ?? [], $name);
+    // No photos on their website: the pictures of what they offer, when they are big enough.
+    $photos = $photos ?: anypress_prospect_photo_ids(array_column($items, 'image'), $name);
+    $heroPhoto = $photos[0] ?? 0;
+    $about = trim((string) ($brand['about'] ?? ''));
+    $contact = get_page_by_path('contact');
+    $contactUrl = $contact ? get_permalink($contact) : home_url('/contact/');
+    $reach = array_values(array_filter([
+        ['Call', (string) ($brand['phone'] ?? '')],
+        ['Visit', (string) ($brand['address'] ?? '')],
+        ['Opening hours', implode(', ', array_map('strval', $brand['hours'] ?? []))],
+    ], static fn (array $r): bool => $r[1] !== ''));
+    $picture = static function (int $id, string $alt): string {
+        $url = (string) wp_get_attachment_image_url($id, 'large');
+        return $url ? '<!-- wp:image {"id":' . $id . ',"aspectRatio":"4/3","scale":"cover","sizeSlug":"large"} --><figure class="wp-block-image size-large"><img src="' . esc_url($url) . '" alt="' . esc_attr($alt) . '" class="wp-image-' . $id . '" style="aspect-ratio:4/3;object-fit:cover"/></figure><!-- /wp:image -->' : '';
+    };
+    // Two or three photos side by side; one alone would fill the page, so it waits for a place beside words.
+    $gallery = static function (array $ids) use ($picture, $name): string {
+        if (count($ids) < 2) {
+            return '';
+        }
+        $columns = '';
+        foreach (array_slice($ids, 0, 3) as $id) {
+            $columns .= '<!-- wp:column --><div class="wp-block-column">' . $picture($id, $name) . '</div><!-- /wp:column -->';
+        }
+        return $columns ? anypress_section('Your photos', '<!-- wp:columns {"align":"wide"} --><div class="wp-block-columns alignwide">' . $columns . '</div><!-- /wp:columns -->') : '';
+    };
+
+    // What they offer, three to a row, each with its picture and a price only where their own website prints one.
+    $offer = '';
+    if ($items) {
+        $grid = '';
+        foreach ($items as $item) {
+            $id = anypress_prospect_media($item['image'] ?? null, (string) $item['name']);
+            // Small pictures (icons, thumbnails) don't fill the card: the card shows a rule above its name instead.
+            $id = $id && (int) (wp_get_attachment_metadata($id)['width'] ?? 0) >= 400 ? $id : 0;
+            $grid .= '<!-- wp:group {"style":{"spacing":{"blockGap":"var:preset|spacing|small"}},"layout":{"type":"default"}} --><div class="wp-block-group">'
+                . ($id ? $picture($id, (string) $item['name']) : '<!-- wp:separator {"className":"is-style-wide"} --><hr class="wp-block-separator has-alpha-channel-opacity is-style-wide"/><!-- /wp:separator -->')
+                . '<!-- wp:heading {"level":3,"fontSize":"medium"} --><h3 class="wp-block-heading has-medium-font-size">' . esc_html((string) $item['name']) . '</h3><!-- /wp:heading -->'
+                . (!empty($item['description']) ? '<!-- wp:paragraph {"textColor":"secondary"} --><p class="has-secondary-color has-text-color">' . esc_html((string) $item['description']) . '</p><!-- /wp:paragraph -->' : '')
+                . (!empty($item['price']) ? '<!-- wp:paragraph --><p><strong>' . esc_html((string) $item['price']) . '</strong></p><!-- /wp:paragraph -->' : '')
+                . '</div><!-- /wp:group -->';
+        }
+        $offer = anypress_section('Your offer', anypress_titles(__('What we offer')) . '<!-- wp:group {"align":"wide","style":{"spacing":{"blockGap":"var:preset|spacing|x-large"}},"layout":{"type":"grid","columnCount":3,"minimumColumnWidth":"15rem"}} --><div class="wp-block-group alignwide">' . $grid . '</div><!-- /wp:group -->', '', '80rem', 'offer');
+    }
+    // Their words about them, beside their second photo when there is one.
+    $aboutPhoto = $photos[1] ?? 0;
+    $aboutText = anypress_titles(sprintf(__('About %s'), $name)) . '<!-- wp:paragraph {"fontSize":"medium"} --><p class="has-medium-font-size">' . esc_html($about) . '</p><!-- /wp:paragraph -->';
+    $aboutSection = $about === '' ? '' : ($aboutPhoto
+        ? anypress_section('Your about', '<!-- wp:media-text {"align":"wide","mediaId":' . $aboutPhoto . ',"mediaType":"image","verticalAlignment":"center"} --><div class="wp-block-media-text alignwide is-stacked-on-mobile is-vertically-aligned-center"><figure class="wp-block-media-text__media"><img src="' . esc_url((string) wp_get_attachment_image_url($aboutPhoto, 'large')) . '" alt="' . esc_attr($name) . '" class="wp-image-' . $aboutPhoto . ' size-full"/></figure><div class="wp-block-media-text__content">' . $aboutText . '</div></div><!-- /wp:media-text -->', 'tint')
+        : anypress_section('Your about', $aboutText, 'tint', '44rem'));
+    $more = array_slice($photos, $aboutSection !== '' && $aboutPhoto ? 2 : 1);
+    $closing = anypress_section('Your contact', '<!-- wp:group {"style":{"spacing":{"blockGap":"var:preset|spacing|medium"}},"layout":{"type":"default"}} --><div class="wp-block-group">'
+        . anypress_titles(sprintf(__('Work with %s'), $name), '', true)
+        . ($reach ? '<!-- wp:paragraph {"align":"center","fontSize":"medium"} --><p class="has-text-align-center has-medium-font-size">' . esc_html(implode(' · ', array_column($reach, 1))) . '</p><!-- /wp:paragraph -->' : '')
+        . anypress_buttons([[__('Get in touch'), $contactUrl]], true)
+        . '</div><!-- /wp:group -->', 'dark', '44rem');
+
+    // The home page: the sample's opening with their photo and buttons, then theirs, then what the site type does.
+    $home = '';
+    foreach (parse_blocks((string) get_post_field('post_content', $front)) as $block) {
+        $label = $block['attrs']['metadata']['name'] ?? '';
+        $anchor = $block['attrs']['anchor'] ?? '';
+        if ($label === 'Hero') {
+            $links = array_values(array_filter([$items ? [__('What we offer'), '#offer'] : null, [__('Get in touch'), $contactUrl]]));
+            // Their opening in the theme's brand section: their photo beside their name, tagline and buttons, or, with no
+            // photo of theirs, words only (never the sample's photo).
+            $words = '<!-- wp:heading {"level":1,"fontSize":"xxx-large"} --><h1 class="wp-block-heading has-xxx-large-font-size">' . esc_html($name) . '</h1><!-- /wp:heading -->'
+                . (!empty($brand['tagline']) ? '<!-- wp:paragraph {"fontSize":"medium"} --><p class="has-medium-font-size">' . esc_html((string) $brand['tagline']) . '</p><!-- /wp:paragraph -->' : '')
+                . anypress_buttons($links);
+            $home .= ($heroPhoto
+                ? anypress_section('Hero', '<!-- wp:media-text {"align":"wide","mediaId":' . $heroPhoto . ',"mediaType":"image","verticalAlignment":"center"} --><div class="wp-block-media-text alignwide is-stacked-on-mobile is-vertically-aligned-center"><figure class="wp-block-media-text__media"><img src="' . esc_url((string) wp_get_attachment_image_url($heroPhoto, 'large')) . '" alt="' . esc_attr($name) . '" class="wp-image-' . $heroPhoto . ' size-full"/></figure><div class="wp-block-media-text__content">' . $words . '</div></div><!-- /wp:media-text -->', 'brand', '80rem')
+                : anypress_section('Hero', '<!-- wp:group {"style":{"spacing":{"blockGap":"var:preset|spacing|medium"}},"layout":{"type":"default"}} --><div class="wp-block-group">' . $words . '</div><!-- /wp:group -->', 'brand', '60rem'))
+                . $offer . $aboutSection;
+        } elseif ($label === 'Newsletter') {
+            $home .= $gallery($more);
+            $more = [];
+            $html = (string) preg_replace('#(<h2\b[^>]*>).*?(</h2>)#s', '$1' . esc_html(sprintf(__('Hear from %s'), $name)) . '$2', serialize_block($block), 1);
+            $home .= (string) preg_replace('#(<p\b[^>]*>).*?(</p>)#s', '$1' . esc_html__('News and offers now and then. Leave any time.') . '$2', $html, 1);
+        } elseif ($anchor === 'book' || ($anchor === 'shop' && anypress_prospect_has_products())) {
+            // Their booking calendar, and the shop once it sells what they sell (a price their website prints); the
+            // sample's own products stay off their home page.
+            $home .= serialize_block($block);
+        }
+        // The rest (the sample's reasons, questions, latest posts, closing band and the sections added before) goes.
+    }
+    kses_remove_filters();
+    wp_update_post(['ID' => $front, 'post_content' => wp_slash($home . $gallery($more) . $closing)]);
+
+    // About: their own words and photos. Contact: how to reach them, and the contact form.
+    $aboutPage = get_page_by_path('about');
+    if ($aboutPage) {
+        wp_update_post(['ID' => $aboutPage->ID, 'post_content' => wp_slash(
+            anypress_story(sprintf(__('About %s'), $name), $about !== '' ? [$about] : [(string) ($brand['tagline'] ?? $name)])
+            . $gallery($photos)
+            . anypress_call_to_action(__('Say hello'), '', [[__('Contact us'), $contactUrl]])
+        )]);
+    }
+    if ($contact) {
+        wp_update_post(['ID' => $contact->ID, 'post_content' => wp_slash(($reach ? anypress_features(__('Get in touch'), $reach, 'tint') : '') . anypress_contact_form())]);
+    }
+    kses_init();
+
+    // The menu: what the site type does (shop, community, events, blog) and their About and Contact; the sample
+    // business's own pages (its services, size guide and the like) go, and its blog is just the blog.
+    $blog = (int) get_option('page_for_posts');
+    if ($blog) {
+        wp_update_post(['ID' => $blog, 'post_title' => __('Blog')]);
+    }
+    $shop = get_page_by_path('shop');
+    $events = class_exists('\\FluentEvent\\App\\Services\\EventPageService') ? (int) \FluentEvent\App\Services\EventPageService::pageId('events_page_id') : 0;
+    $keep = array_filter([$shop ? (int) $shop->ID : 0, $events, $blog, $aboutPage ? (int) $aboutPage->ID : 0, $contact ? (int) $contact->ID : 0]);
+    $menu = get_posts(['post_type' => 'wp_navigation', 'title' => 'Main menu', 'numberposts' => 1, 'suppress_filters' => true]);
+    if ($menu) {
+        $links = [];
+        foreach (parse_blocks((string) $menu[0]->post_content) as $link) {
+            $id = (int) ($link['attrs']['id'] ?? 0);
+            if ($id && !in_array($id, $keep, true)) {
+                continue;
+            }
+            if ($id && $id === $blog) {
+                $link['attrs']['label'] = __('Blog');
+            }
+            $links[] = $link;
+        }
+        wp_update_post(['ID' => $menu[0]->ID, 'post_content' => wp_slash(serialize_blocks($links))]);
+    }
 }
 
 // The kit the demo was planned in, then the business's own brand colour on top (only where white text stays readable
@@ -274,7 +436,7 @@ if ($reach) {
 
 $front = (int) get_option('page_on_front');
 // The sections this part adds, by name: answers given again replace them.
-$ours = static fn (array $b): bool => in_array($b['attrs']['metadata']['name'] ?? '', ['Your opening', 'Your offer', 'Your photos', 'Your contact'], true);
+$ours = static fn (array $b): bool => in_array($b['attrs']['metadata']['name'] ?? '', ['Your opening', 'Your offer', 'Your about', 'Your photos', 'Your contact'], true);
 // A visitor's name and tagline take the place of the sample's in its opening (the Hero), which keeps its design and
 // takes their colour. Done again with new answers, it replaces the ones before.
 $heroDone = false;
@@ -300,6 +462,13 @@ if ($front && $route === 'visitor') {
         wp_update_post(['ID' => $front, 'post_content' => wp_slash(serialize_blocks($page))]);
     }
 }
+// A visitor whose website was read: the sample business's words and pictures make way for theirs. The home page keeps
+// the sample's opening design (with their photo and buttons to what they offer and to Contact), then what they offer,
+// their own words about them and their photos; the sections that only make sense for the sample business (its
+// reasons, questions and latest posts) go, and its sign-up and closing band speak for them. About and Contact become
+// theirs, and the menu loses the sample's own pages. The shop, bookings, community and blog stay, so every screen of
+// the site type they picked still works.
+$read = $route === 'visitor' && $heroDone && ($items || !empty($brand['about']) || !empty($brand['photos']));
 if ($front && !$heroDone) {
     // A visitor can change their answers: the opening they had before makes way for the new one.
     $before = array_filter(parse_blocks((string) get_post_field('post_content', $front)), static fn (array $b): bool => !$ours($b));
@@ -364,6 +533,7 @@ if ($ownSite && $has('shop') && defined('FLUENTCART_VERSION') && class_exists('\
             set_post_thumbnail($id, $picture);
         }
         if ($id) {
+            update_post_meta($id, '_anypress_prospect', 1);
             $made[] = $id;
         }
     }
@@ -376,4 +546,10 @@ if ($ownSite && $has('shop') && defined('FLUENTCART_VERSION') && class_exists('\
             wp_delete_term((int) $term, 'product-categories');
         }
     }
+}
+
+// Last, once their shop sells what they sell: a visitor whose website was read gets their own home page, About,
+// Contact and menu.
+if ($read) {
+    anypress_prospect_make_theirs($front, $name, $brand, $items);
 }

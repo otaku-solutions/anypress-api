@@ -70,7 +70,20 @@ const firecrawl = {
   scrape: async (url: string, options: any) => {
     scraped.push({ url, options });
     if (url.includes('broken')) throw new Error('Request failed with status 500');
-    const home = doc(url, { branding, links: [abs(url, '/about'), abs(url, '/contact'), ...(url.includes('seo.example') ? [abs(url, '/flyer.pdf')] : [])] });
+    const home = doc(url, {
+      branding,
+      links: [abs(url, '/about'), abs(url, '/contact'), ...(url.includes('seo.example') ? [abs(url, '/flyer.pdf')] : [])],
+      // The same address twice keeps its first label; a link with no words is left out.
+      linksWithText: [{ url: abs(url, '/about'), text: ' About  us ' }, { url: abs(url, '/about'), text: 'Our story' }, { url: abs(url, '/contact'), text: '' }],
+      emails: ['Hello@Example.com'],
+      phoneNumbers: ['+1 (555) 010-2000'],
+      imageDetails: [
+        { url: 'https://cdn.example/a.jpg', alt: ' Our shop front ', width: 1600, height: 900 },
+        { url: 'https://cdn.example/a.jpg', alt: 'again', width: 1, height: 1 },
+        { url: 'data:image/png;base64,AAA', alt: 'inline' },
+        { url: 'https://cdn.example/b.jpg', alt: '', width: 'wide' },
+      ],
+    });
     // Only the home page carries the meta tags, so a read that starts on /a must find the codes on / itself.
     return url.includes('seo.example') && new URL(url).pathname === '/' ? { ...home, metadata: { ...home.metadata, ...seoMeta } } : home;
   },
@@ -83,7 +96,7 @@ const firecrawl = {
     const url = id.slice(6);
     const data = siteOf(url)
       .crawl.slice(0, crawls.at(-1)!.options.limit)
-      .map((p) => (p === '/missing' ? { ...doc(abs(url, p)), metadata: { sourceURL: abs(url, p), statusCode: 404 } } : doc(abs(url, p))));
+      .map((p) => (p === '/missing' ? { ...doc(abs(url, p)), metadata: { sourceURL: abs(url, p), statusCode: 404 } } : doc(abs(url, p), p === '/about' ? { emails: ['hello@example.com', 'sales@example.com'], phoneNumbers: ['+15550102000'] } : {})));
     return { id, status: 'completed', total: data.length, completed: data.length, creditsUsed: data.length, data };
   },
   getCrawlErrors: async (id: string) => (id.includes('example.com') ? { errors: [{ id: '1', url: 'https://example.com/slow', error: 'Timed out' }], robotsBlocked: ['https://example.com/private'] } : { errors: [], robotsBlocked: [] }),
@@ -271,12 +284,29 @@ describe('reading references', () => {
     expect(b.design).toMatchObject({ colors: { primary: '#1D4ED8' }, fonts: { heading: 'Fraunces', body: 'Inter' }, fontSizes: { h1: '56px' }, radius: '8px', logo: 'https://example.com/logo.svg' });
     // The home page whole (menus, brand, phone picture); every other page its main content, a product format and a full-page picture.
     const homeScrape = scraped.find((s) => s.url === 'https://example.com/' && s.options.formats.includes('branding'))!;
-    expect(homeScrape.options).toMatchObject({ onlyMainContent: false, proxy: 'auto', blockAds: true });
+    expect(homeScrape.options).toMatchObject({ onlyMainContent: false, proxy: 'auto', blockAds: true, dismissCookies: true, dismissPopups: true });
+    expect(homeScrape.options.formats).toEqual(
+      expect.arrayContaining(['emails', 'phoneNumbers', { type: 'links', includeText: true }, { type: 'images', detailed: true, enrich: ['dimensions'] }, { type: 'screenshot', fullPage: true, settleAnimations: true }]),
+    );
+    expect(scraped.find((s) => s.options.mobile === true)!.options).toMatchObject({ dismissCookies: true, dismissPopups: true, formats: [{ type: 'screenshot', fullPage: true, settleAnimations: true }] });
+    // Menus keep their labels, images their alt text and sizes, and the site's emails and phone numbers come once each.
+    expect(b.pages[0].menuLinks).toEqual([{ url: 'https://example.com/about', text: 'About us' }]);
+    expect(b.pages[0].imageDetails).toEqual([
+      { url: 'https://cdn.example/a.jpg', alt: 'Our shop front', width: 1600, height: 900 },
+      { url: 'https://cdn.example/b.jpg', alt: null, width: null, height: null },
+    ]);
+    expect(b.contact).toEqual({ emails: ['hello@example.com', 'sales@example.com'], phones: ['+15550102000'] });
     expect(scraped.some((s) => s.options.mobile === true)).toBe(true);
     expect(b.pages[0]).toMatchObject({ url: 'https://example.com/', mobileScreenshot: 'https://shots.example/1.png', links: ['https://example.com/about', 'https://example.com/contact'] });
     const crawl = crawls.at(-1)!;
     expect(crawl.options).toMatchObject({ sitemap: 'include', crawlEntireDomain: true, ignoreQueryParameters: true, deduplicateSimilarURLs: true, limit: 49 });
-    expect(crawl.options.scrapeOptions).toMatchObject({ onlyMainContent: true, proxy: 'auto', formats: expect.arrayContaining(['product', { type: 'screenshot', fullPage: true }]) });
+    expect(crawl.options.scrapeOptions).toMatchObject({
+      onlyMainContent: true,
+      proxy: 'auto',
+      dismissCookies: true,
+      dismissPopups: true,
+      formats: expect.arrayContaining(['product', 'emails', 'phoneNumbers', { type: 'images', detailed: true, enrich: ['dimensions'] }, { type: 'screenshot', fullPage: true, settleAnimations: true }]),
+    });
     expect(crawl.options.excludePaths).toEqual(expect.arrayContaining(['^/products/.+', '^/products/walker/?$']));
     expect(crawl.options.excludePaths).toEqual(expect.arrayContaining(['^/collections/[^/]+/?$']));
     // The crawl reached three pages; the batch read what the map found that it didn't (the FAQ) and one product and

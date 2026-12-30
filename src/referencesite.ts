@@ -8,7 +8,7 @@
 // left out, then a batch read of whatever the map found that the crawl didn't reach. Every address found ends up in
 // the coverage list as read, failed or skipped, with the reason.
 import { gunzipSync } from 'node:zlib';
-import type { BrandingProfile, CrawlErrorsResponse, Document, Firecrawl, ProductProfile, ScrapeOptions } from '@mendable/firecrawl-js';
+import type { BrandingProfile, CrawlErrorsResponse, Document, Firecrawl, FormatOption, ProductProfile, ScrapeOptions } from '@mendable/firecrawl-js';
 
 /** A reference that can't be read for a reason the person can act on; its message is shown to them as is. */
 export class UnreadableReference extends Error {}
@@ -37,6 +37,8 @@ export interface ReferenceBundle {
    * pinterest, norton). Set them on the new site (site_seo) so Search Console and the others keep the site verified.
    */
   verification: Record<string, string>;
+  /** For a website: the email addresses and phone numbers its pages show, to carry into the new site's business profile. */
+  contact?: { emails: string[]; phones: string[] };
   /** Plain notes for the site builder: what was left out, links that expire, what to do with someone else's copy. */
   notes: string[];
 }
@@ -67,8 +69,19 @@ export interface ReferencePage {
   images: string[];
   /** The home page's links (its menus); empty on other pages. */
   links: string[];
+  /** For a website's home page: its links with the words they show, so menus keep their labels. */
+  menuLinks?: { url: string; text: string }[];
+  /** For a web page: its images with their alt text and size in pixels, where the page or the image gives them. */
+  imageDetails?: ImageDetail[];
   /** For a web page: what search engines show for it. Keep the title and description on the new page (site_pages seo). */
   seo: PageSeo | null;
+}
+
+export interface ImageDetail {
+  url: string;
+  alt: string | null;
+  width: number | null;
+  height: number | null;
 }
 
 export interface PageSeo {
@@ -152,9 +165,21 @@ const MAX_MAP = 5_000;
 const JOB_MS = 20 * 60_000;
 const COPY_NOTE = "Someone else's site or file: take its layout and style, and write the store's own text.";
 
-/** Each page: its text, images, a full-page picture, and a product when the page has one (no extra credit). */
+/**
+ * Firecrawl's images format with alt text and pixel sizes (docs.firecrawl.dev/features/scrape, Enriched image
+ * extraction; no extra credit). SDK 4.61.0 passes the options through but doesn't declare them yet, nor the answer's
+ * imageDetails.
+ */
+const IMAGES = { type: 'images', detailed: true, enrich: ['dimensions'] } as unknown as FormatOption;
+/** A full-page picture taken once animations have finished. */
+const SCREENSHOT: FormatOption = { type: 'screenshot', fullPage: true, settleAnimations: true };
+/** Cookie banners and popups closed first, so they don't cover the page or its screenshots (no extra credit). */
+const CLEAR = { dismissCookies: true, dismissPopups: true } as const;
+
+/** Each page: its text, images, contact details, a full-page picture, and a product when the page has one (no extra credit). */
 const PAGE_OPTIONS: ScrapeOptions = {
-  formats: ['markdown', 'images', 'product', { type: 'screenshot', fullPage: true }],
+  formats: ['markdown', IMAGES, 'emails', 'phoneNumbers', 'product', SCREENSHOT],
+  ...CLEAR,
   // The page's own content; the menus, header and footer come from the home page, read whole.
   onlyMainContent: true,
   // Basic proxies first, a stronger one only when a page blocks them: no extra credits either way.
@@ -279,8 +304,38 @@ export function pageOf(url: string, doc: Document): ReferencePage {
     mobileScreenshot: null,
     images: [...new Set(doc.images ?? [])].slice(0, 60),
     links: [],
+    imageDetails: imageDetailsOf(doc),
     seo: seoOf(doc),
   };
+}
+
+const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.round(v) : null);
+
+/** Firecrawl's imageDetails (alt text and sizes), with the same 60-image limit as the page's images. */
+function imageDetailsOf(doc: Document): ImageDetail[] {
+  const details = (doc as Document & { imageDetails?: unknown }).imageDetails;
+  if (!Array.isArray(details)) return [];
+  const seen = new Set<string>();
+  const out: ImageDetail[] = [];
+  for (const d of details as Array<Record<string, unknown>>) {
+    const url = typeof d?.url === 'string' ? d.url : '';
+    if (!/^https?:/.test(url) || seen.has(url)) continue;
+    seen.add(url);
+    out.push({ url, alt: typeof d.alt === 'string' && d.alt.trim() ? d.alt.trim() : null, width: num(d.width), height: num(d.height) });
+    if (out.length === 60) break;
+  }
+  return out;
+}
+
+/** The emails and phone numbers every read page showed, each once. */
+function contactOf(docs: Document[]): { emails: string[]; phones: string[] } {
+  const emails = new Map<string, string>();
+  const phones = new Map<string, string>();
+  for (const doc of docs) {
+    for (const e of doc.emails ?? []) if (typeof e === 'string' && e.includes('@')) emails.set(e.trim().toLowerCase(), e.trim().toLowerCase());
+    for (const p of doc.phoneNumbers ?? []) if (typeof p === 'string' && /\d/.test(p)) phones.set(p.replace(/[^\d+]/g, ''), p.trim());
+  }
+  return { emails: [...emails.values()].slice(0, 20), phones: [...phones.values()].slice(0, 20) };
 }
 
 // --- Which addresses are worth a read ---------------------------------------------------------------------------
@@ -731,7 +786,7 @@ function productOf(p: ProductProfile): ReferenceProduct {
     price: amount(first?.price),
     compareAtPrice: amount(first?.sale?.originalPrice),
     images: [...new Set(p.variants.flatMap((v) => (v.images ?? []).map((i) => i.url)))],
-    variants: p.variants.map((v) => ({ title: v.title ?? (Object.values(v.values ?? {}).join(' / ') || 'Default'), sku: v.sku ?? null, price: amount(v.price), compareAtPrice: amount(v.sale?.originalPrice), available: v.availability.inStock })),
+    variants: p.variants.map((v) => ({ title: v.title ?? (Object.values(v.values ?? {}).join(' / ') || 'Default'), sku: v.sku ?? null, price: amount(v.price), compareAtPrice: amount(v.sale?.originalPrice), available: v.availability.inStock !== false })),
   };
 }
 
@@ -773,6 +828,8 @@ const exactPath = (url: string) => `^${new URL(url).pathname.replace(/\/+$/, '')
 interface SiteRead {
   pages: ReferencePage[];
   products: ReferenceProduct[];
+  /** What Firecrawl read, for the emails and phone numbers across pages. */
+  contacts: Pick<Document, 'emails' | 'phoneNumbers'>[];
 }
 
 /** Takes in what a crawl or batch read: pages into the bundle, every address into the ledger. */
@@ -788,6 +845,7 @@ function takeIn(result: JobResult, ledger: Ledger, out: SiteRead, sampleKinds: M
     const key = ledger.key(url);
     ledger.read(url, 'firecrawl', key ? sampleKinds.get(key) : undefined);
     out.pages.push(pageOf(url, doc));
+    out.contacts.push({ emails: doc.emails, phoneNumbers: doc.phoneNumbers });
     if (doc.product) out.products.push(productOf(doc.product));
   }
   for (const e of result.errors.errors) ledger.failed(e.url, e.code === 'EXTERNAL_LINK' ? 'another site' : e.error);
@@ -798,15 +856,33 @@ function takeIn(result: JobResult, ledger: Ledger, out: SiteRead, sampleKinds: M
 async function readHome(fc: SiteFirecrawl, source: string, home: URL, spend: Spend): Promise<{ first: Document; page: ReferencePage }> {
   let first: Document;
   try {
-    first = await fc.scrape(source, { formats: ['markdown', 'links', 'images', 'branding', 'product', { type: 'screenshot', fullPage: true }], onlyMainContent: false, proxy: 'auto', blockAds: true, removeBase64Images: true, timeout: 60_000 });
+    first = await fc.scrape(source, {
+      formats: ['markdown', { type: 'links', includeText: true }, IMAGES, 'emails', 'phoneNumbers', 'branding', 'product', SCREENSHOT],
+      ...CLEAR,
+      onlyMainContent: false,
+      proxy: 'auto',
+      blockAds: true,
+      removeBase64Images: true,
+      timeout: 60_000,
+    });
   } catch (err) {
     throw new UnreadableReference(`${home.hostname} couldn't be read: ${(err as Error).message}`);
   } finally {
     spend.credits += 1;
   }
-  const phone = await fc.scrape(source, { formats: [{ type: 'screenshot', fullPage: true }], mobile: true, proxy: 'auto', blockAds: true, timeout: 60_000 }).catch(() => null);
+  const phone = await fc.scrape(source, { formats: [SCREENSHOT], ...CLEAR, mobile: true, proxy: 'auto', blockAds: true, timeout: 60_000 }).catch(() => null);
   spend.credits += 1;
-  return { first, page: { ...pageOf(source, first), mobileScreenshot: phone?.screenshot ?? null, links: [...new Set(first.links ?? [])].slice(0, 300) } };
+  return { first, page: { ...pageOf(source, first), mobileScreenshot: phone?.screenshot ?? null, links: [...new Set(first.links ?? [])].slice(0, 300), menuLinks: menuLinksOf(first) } };
+}
+
+/** The home page's links with the words they show, each address once (its first label), like links. */
+function menuLinksOf(doc: Document): { url: string; text: string }[] {
+  const seen = new Map<string, string>();
+  for (const l of doc.linksWithText ?? []) {
+    const text = (l.text ?? '').replace(/\s+/g, ' ').trim();
+    if (l.url && text && !seen.has(l.url)) seen.set(l.url, text.slice(0, 200));
+  }
+  return [...seen].slice(0, 300).map(([url, text]) => ({ url, text }));
 }
 
 /**
@@ -937,7 +1013,7 @@ export async function readWebsite(requested: string, limits: { maxPages: number;
   for (const l of [...sitemap.urls, ...links, ...(native?.pageUrls ?? []), ...page.links.filter((l) => DOCUMENT_RE.test(pathOf(l)))]) ledger.found(l);
   const { samples, excluded } = takeNative(native, platform, ledger);
 
-  const run: Run = { fc, pollMs: readers.pollMs ?? 5_000, ledger, out: { pages: [page], products: [] }, samples, spend, timedOut: false };
+  const run: Run = { fc, pollMs: readers.pollMs ?? 5_000, ledger, out: { pages: [page], products: [], contacts: [first] }, samples, spend, timedOut: false };
   const budget = () => Math.min(limits.maxPages - run.out.pages.length, limits.credits - spend.credits);
   if (budget() > 0) await crawlSite(run, source, budget(), excluded);
   // What the map or the platform listed that the crawl didn't reach (pages no link points to, the samples).
@@ -963,6 +1039,7 @@ export async function readWebsite(requested: string, limits: { maxPages: number;
     collections: native?.collections ?? [],
     coverage,
     verification: await homeVerification(home, first, readers.get),
+    contact: contactOf(run.out.contacts),
     notes: siteNotes(native, coverage, unread.length, cap),
   };
 }

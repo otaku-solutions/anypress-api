@@ -1561,6 +1561,18 @@ export interface components {
                 images: string[];
                 /** @description The home page's links, its menus among them; empty on other pages */
                 links: string[];
+                /** @description For a website's home page: its links with the words they show, so menus keep their labels */
+                menuLinks?: {
+                    url: string;
+                    text: string;
+                }[];
+                /** @description For a web page read by Firecrawl, its images with their alt text and size in pixels where known */
+                imageDetails?: {
+                    url: string;
+                    alt: string | null;
+                    width: number | null;
+                    height: number | null;
+                }[];
                 /** @description For a web page, what search engines show for it; null for Figma frames and documents */
                 seo: {
                     /** @description The page's <title> */
@@ -1634,6 +1646,11 @@ export interface components {
                     reason: string | null;
                 }[];
             } | null;
+            /** @description For a website: the email addresses and phone numbers its pages show, for the new site's business profile */
+            contact?: {
+                emails: string[];
+                phones: string[];
+            };
             /** @description Notes for whoever builds from it, such as links that expire */
             notes: string[];
         } | null;

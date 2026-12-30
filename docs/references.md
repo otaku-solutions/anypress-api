@@ -118,7 +118,7 @@ Each reference page is matched to the store's page (the home page, then by slug,
 - `fail`: the store has no page for it; with `ownContent` (the reference is the owner's own site), a heading that wasn't carried over; without it, a page whose text is copied from the reference.
 - `warn`: the page is still a draft; it has far fewer headings or images than the reference; the reference links to a page the store doesn't have; with `ownContent`, less than about 60% of the reference's text is on the page.
 
-`extraStorePages` lists store pages no reference page matched. The look isn't judged here: compare each `referenceScreenshot` with the store page before calling it done. A big reference goes through 50 pages at a time (`offset`, `limit`). Posts and products are counted in `notes` but not checked page by page.
+`extraStorePages` lists store pages no reference page matched. The look isn't judged here: compare each `referenceScreenshot` with the store page before calling it done (a picture reference keeps no screenshot, so compare with the picture itself). A big reference goes through 50 pages at a time (`offset`, `limit`). Posts and products are counted in `notes` but not checked page by page.
 
 ## Adding the products to the store
 

@@ -8,9 +8,7 @@ import { chromium, type Browser } from 'playwright-core';
 import { pacer, pageKey, readForCopy, RefusedError, type CopyFirecrawl } from '../src/copyread.ts';
 
 const SITE = new URL('./copyread/site/', import.meta.url);
-const TYPES: Record<string, string> = { html: 'text/html', svg: 'image/svg+xml' };
-// The site's stylesheet, served from here so the read lists it.
-const STYLE = 'body { margin: 0; font-family: sans-serif; } .panel[hidden], .answer[hidden] { display: none; } .word { color: #b4235a; }';
+const TYPES: Record<string, string> = { html: 'text/html', svg: 'image/svg+xml', css: 'text/css' };
 
 let server: Server;
 let base = '';
@@ -23,7 +21,6 @@ beforeAll(async () => {
   server = createServer(async (req, res) => {
     asked.push(req.url ?? '/');
     const path = new URL(req.url ?? '/', 'http://x').pathname;
-    if (path === '/style.css') { res.writeHead(200, { 'content-type': 'text/css', 'cache-control': 'max-age=600' }).end(STYLE); return; }
     if (path === '/busy') { res.writeHead(429, { 'content-type': 'text/html' }).end('<title>Too many requests</title>'); return; }
     const file = path === '/' ? 'index.html' : path.slice(1);
     try {

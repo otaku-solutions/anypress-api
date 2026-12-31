@@ -341,6 +341,23 @@
       ]
     },
     {
+      "name": "am-lottieplayer",
+      "source": "wordpress-plugin:am-lottieplayer",
+      "places": [
+        {
+          "file": "templates/anypress-store/build.sh",
+          "match": "^am\\-lottieplayer (?<version>\\S+) (?<sha>[0-9a-f]{64})$"
+        },
+        {
+          "file": "templates/anypress-store/README.md",
+          "match": "^\\| [^|]+ \\| `am-lottieplayer` \\| (?<version>[^ |]+) \\|$"
+        }
+      ],
+      "run": [
+        "node templates/anypress-store/playground/blueprints.mjs"
+      ]
+    },
+    {
       "name": "wp-social-reviews",
       "source": "wordpress-plugin:wp-social-reviews",
       "places": [

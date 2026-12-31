@@ -128,6 +128,25 @@ function anypress_sample_image(string $name, int $postId = 0, string $title = ''
     return (int) $id;
 }
 
+/** An animation from the sample's own set (sample/animations, made for the sample), added to the media library. Answers its id, or 0 when it can't be added. */
+function anypress_sample_animation(string $name, string $title): int
+{
+    $images = defined('ANYPRESS_SAMPLE_IMAGES') ? ANYPRESS_SAMPLE_IMAGES : 'https://demo.anypress.site/files/anypress-api/templates/anypress-store/playground/sample/images/';
+    require_once ABSPATH . 'wp-admin/includes/file.php';
+    require_once ABSPATH . 'wp-admin/includes/media.php';
+    require_once ABSPATH . 'wp-admin/includes/image.php';
+    $file = download_url(dirname(rtrim($images, '/')) . '/animations/' . $name, 30);
+    if (is_wp_error($file)) {
+        return 0;
+    }
+    $id = media_handle_sideload(['name' => $name, 'tmp_name' => $file], 0, $title);
+    if (is_wp_error($id)) {
+        @unlink($file);
+        return 0;
+    }
+    return (int) $id;
+}
+
 /**
  * Emails a step sent (logged by FluentSMTP's simulator) dated when that step happened, not when the demo was made.
  * Every email logged since the last call takes $when; with no $when, they keep the time they were sent.

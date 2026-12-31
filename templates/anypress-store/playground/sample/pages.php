@@ -149,6 +149,29 @@ foreach ($sample['made']['tables'] ?? [] as $made) {
     );
 }
 
+// AM LottiePlayer: a short animation on the About page, so the plugin has something to show. The block saves its own
+// markup; this is what its editor saves for these settings, so the block stays valid when the page is opened.
+if (defined('AAMD_LOTTIE_SLUG')) {
+    $animation = anypress_sample_animation('dots.json', __('Three dots'));
+    if ($animation) {
+        $src = (string) wp_get_attachment_url($animation);
+        $says = __('Three dots rising one after another');
+        $player = '<!-- wp:gb/lottieplayer ' . wp_json_encode(['autoplay' => true, 'controls' => false, 'description' => $says, 'height' => 180, 'id' => (string) $animation, 'loop' => true, 'src' => $src], JSON_UNESCAPED_SLASHES) . " -->\n"
+            . sprintf(
+                '<figure id="%1$d" class="wp-block-gb-lottieplayer alignnone" style="background-color:transparent;height:180px;width:auto"><dotlottie-player mouseout="stop" description="%2$s" direction="1" id="dotlottie-%1$d" loop objectfit="contain" speed="1" src="%3$s" subframe="" autoplay class="lottie-element"></dotlottie-player></figure>',
+                $animation,
+                esc_attr($says),
+                esc_url($src)
+            ) . "\n<!-- /wp:gb/lottieplayer -->";
+        $extra['about'] = ($extra['about'] ?? '') . anypress_section(
+            'Animation',
+            anypress_titles(__('A little movement'), __('An animation plays here as a block, light and sharp at any size.')) . $player,
+            '',
+            '40rem'
+        );
+    }
+}
+
 // The pages, from the template's own sections with the business's words in them.
 $content = [];
 $content['home'] = $hero($name, $copy['hero'], $buttons($copy['buttons']), $photo)

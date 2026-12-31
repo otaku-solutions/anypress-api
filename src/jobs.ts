@@ -25,7 +25,7 @@ import type { ReleaseStore } from './releases.ts';
 import type { Secrets } from './secrets.ts';
 import { failDownload, makeDownload, purgeExpiredDownloads } from './sitedownloads.ts';
 import { Status } from './status.ts';
-import { decodePhpConstants, emailPacksBought, siteTypesOf, TENANT_SELECT } from './tenants.ts';
+import { constantsForVersion, decodePhpConstants, emailPacksBought, siteTypesOf, TENANT_SELECT } from './tenants.ts';
 import type { DashboardHost } from './vercel.ts';
 
 /**
@@ -162,13 +162,15 @@ export function createJobHandlers(
       case 'tenant.create':
         return createTenant(pool, provisioner, secrets, data, await mailbox(data.tenantId), ownerMail(), boss, siteCall);
       case 'tenant.update': {
-        const { rows } = await pool.query('SELECT php_constants, size FROM tenants WHERE id = $1', [data.tenantId]);
+        const { rows } = await pool.query('SELECT php_constants, size, version_id FROM tenants WHERE id = $1', [data.tenantId]);
         if (!rows[0]) return;
         await provisioner.updateStore({
           storeId: data.tenantId,
           wpOptions: data.wpOptions,
           // The full set whenever any constant changed: a host may have to rewrite them all at once.
-          phpConstants: data.phpConstantNames?.length ? decodePhpConstants(secrets, rows[0].php_constants) : undefined,
+          phpConstants: data.phpConstantNames?.length
+            ? await constantsForVersion(pool, provisioner, rows[0].version_id, decodePhpConstants(secrets, rows[0].php_constants))
+            : undefined,
           // The size on record, not the job's: a later PUT may have changed it again before this ran.
           size: data.size ? rows[0].size : undefined,
         });
@@ -252,7 +254,7 @@ export function createJobHandlers(
           versionId: tenant.version_id,
           mainDomain: tenant.main_domain,
           redirectDomains: tenant.redirect_domains,
-          phpConstants: decodePhpConstants(secrets, tenant.php_constants),
+          phpConstants: await constantsForVersion(pool, provisioner, tenant.version_id, decodePhpConstants(secrets, tenant.php_constants)),
           wpOptions: { ...tenant.wp_options, ...(await brandOptions(pool, tenant.id)) },
           size: tenant.size,
           ownCode: tenant.own_code,
@@ -589,7 +591,7 @@ async function createTenant(
     snapshotId: tenant.snapshot_id,
     mainDomain: tenant.main_domain,
     redirectDomains: tenant.redirect_domains,
-    phpConstants: decodePhpConstants(secrets, tenant.php_constants),
+    phpConstants: await constantsForVersion(pool, provisioner, tenant.version_id, decodePhpConstants(secrets, tenant.php_constants)),
     wpOptions: { ...tenant.wp_options, ...(await brandOptions(pool, tenant.id)) },
     size: tenant.size,
     ownCode: tenant.own_code,

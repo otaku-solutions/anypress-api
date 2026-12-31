@@ -5,7 +5,7 @@ import type { AppEnv } from './app.ts';
 import { withTransaction, type Client, type Pool } from './db.ts';
 import { badRequest, conflict } from './errors.ts';
 import { compact, isUuid } from './http.ts';
-import type { PhpConstant } from './provisioner/provisioner.ts';
+import type { PhpConstant, Provisioner } from './provisioner/provisioner.ts';
 import { enqueue } from './queue.ts';
 import { careOf } from './care.ts';
 import type { Secrets } from './secrets.ts';
@@ -50,11 +50,22 @@ export function siteTypesOf(stored: StoredPhpConstants | null | undefined): stri
 }
 
 /** Site types by an older name: Back Office is called Headless now. AnyPress Client reads the old name the same way. */
-const OLD_SITE_TYPE_NAMES: Record<string, string> = { 'back-office': 'headless' };
+const OLD_SITE_TYPE_NAMES = new Map([['back-office', 'headless']]);
 
 /** A site type (a roles.json key) by its current name. */
 function currentSiteType(type: string): string {
-  return OLD_SITE_TYPE_NAMES[type] ?? type;
+  return OLD_SITE_TYPE_NAMES.get(type) ?? type;
+}
+
+/** The ANYPRESS_TENANT_ROLES constant with each site type passed through `rename`; null when it is missing or private. */
+function renamedRoles<T extends { value: string; isPrivate?: boolean }>(constants: Record<string, T>, rename: (type: string) => string): Record<string, T> | null {
+  const roles = constants.ANYPRESS_TENANT_ROLES;
+  if (!roles || roles.isPrivate || typeof roles.value !== 'string') return null;
+  const value = roles.value
+    .split(',')
+    .map((type) => rename(type.trim()))
+    .join(',');
+  return value === roles.value ? null : { ...constants, ANYPRESS_TENANT_ROLES: { ...roles, value } };
 }
 
 /**
@@ -62,13 +73,54 @@ function currentSiteType(type: string): string {
  * still sending `back-office` saves `headless`. Anything else is returned as it came.
  */
 export function withCurrentSiteTypes<T extends { value: string; isPrivate?: boolean }>(constants: Record<string, T>): Record<string, T> {
+  return renamedRoles(constants, currentSiteType) ?? constants;
+}
+
+/**
+ * A site type under the name a version's roles.json gives it: a version built before a rename knows it only by its
+ * older name (Headless as `back-office`), and its AnyPress Client only reads that one.
+ */
+function siteTypeForRoles(roles: unknown, type: string): string {
+  const known = (key: string) => !!roles && typeof roles === 'object' && Object.hasOwn(roles, key);
+  if (!roles || known(type)) return type;
+  for (const [old, current] of OLD_SITE_TYPE_NAMES) if (current === type && known(old)) return old;
+  return type;
+}
+
+/** Site types (current names) as the version with these roles.json names them. */
+export function siteTypesForRoles(roles: unknown, types: string[]): string[] {
+  return types.map((type) => siteTypeForRoles(roles, type));
+}
+
+/** The constants sent to a store, with its site types named as its version's roles.json names them. */
+function constantsForRoles(roles: unknown, constants: Record<string, PhpConstant>): Record<string, PhpConstant> {
+  return renamedRoles(constants, (type) => siteTypeForRoles(roles, type)) ?? constants;
+}
+
+/**
+ * The constants to send a store on this version: the same, unless a site type was renamed since the version was
+ * built (then its roles.json is read to name it as the version does).
+ */
+export async function constantsForVersion(
+  pool: Pool,
+  provisioner: Pick<Provisioner, 'readVersionRoles'>,
+  versionId: string,
+  constants: Record<string, PhpConstant>,
+): Promise<Record<string, PhpConstant>> {
+  const renamed = new Set(OLD_SITE_TYPE_NAMES.values());
   const roles = constants.ANYPRESS_TENANT_ROLES;
-  if (!roles || roles.isPrivate || typeof roles.value !== 'string') return constants;
-  const value = roles.value
-    .split(',')
-    .map((type) => currentSiteType(type.trim()))
-    .join(',');
-  return value === roles.value ? constants : { ...constants, ANYPRESS_TENANT_ROLES: { ...roles, value } };
+  if (!roles || roles.isPrivate || !roles.value.split(',').some((type) => renamed.has(type.trim()))) return constants;
+  return constantsForRoles(await versionRoles(pool, provisioner, versionId), constants);
+}
+
+/** A version's roles.json, read from its saved code the first time and kept in versions.roles; null when it has none. */
+export async function versionRoles(pool: Pool, provisioner: Pick<Provisioner, 'readVersionRoles'>, versionId: string, saved?: unknown): Promise<unknown> {
+  if (saved !== undefined && saved !== null) return saved;
+  const { rows } = await pool.query('SELECT roles FROM versions WHERE id = $1', [versionId]);
+  if (rows[0]?.roles != null) return rows[0].roles as unknown;
+  const roles = await provisioner.readVersionRoles({ versionId });
+  if (roles !== null) await pool.query('UPDATE versions SET roles = $2 WHERE id = $1', [versionId, JSON.stringify(roles)]);
+  return roles;
 }
 
 const HOSTNAME = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;

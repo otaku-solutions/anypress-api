@@ -28,8 +28,10 @@ export interface CopyReadOptions {
   paceMs?: number;
   /** Longest browser session, in seconds (Firecrawl allows 30 to 3600); a new session starts before it ends. */
   sessionSeconds?: number;
-  /** Browser time the read may take, in seconds: no page is started after it (the page under way finishes). */
+  /** Browser time the read may take, in seconds: no page is started after it (pages under way finish). */
   budgetSeconds?: number;
+  /** Pages read at once in one session (default 3), each in its own tabs; loads are still paced across all of them. */
+  pagesAtOnce?: number;
   /** Connects to the session's browser; tests pass their own. */
   connect?: (cdpUrl: string) => Promise<Browser>;
 }
@@ -59,58 +61,107 @@ const PAGE_ROOM_MS = 15 * 60 * 1000;
  * the read (rate limit or challenge: reading on would make it worse); any other failure is listed and the read goes on.
  */
 export async function readForCopy(firecrawl: CopyFirecrawl, urls: string[], options: CopyReadOptions = {}): Promise<CopyRead> {
-  const { paceMs = 1500, sessionSeconds = 3600 } = options;
+  const { paceMs = 1500, sessionSeconds = 3600, pagesAtOnce = 3 } = options;
   const connect = options.connect ?? ((cdpUrl: string) => chromium.connectOverCDP(cdpUrl));
   const out: CopyRead = { url: urls[0] ?? '', pages: {}, failed: [], requests: 0, credits: 0 };
   const counter = { asked: 0 };
+  // Shared by every page under way: loads start one at a time, `paceMs` apart, however many pages are read at once.
   const pace = pacer(paceMs);
   const deadline = options.budgetSeconds === undefined ? Infinity : Date.now() + options.budgetSeconds * 1000;
-  // In an object, so TypeScript follows the changes made inside the helpers.
-  const live: { session: { id: string; browser: Browser; context: BrowserContext; ends: number } | null } = { session: null };
+  const sessions: Session[] = [];
+  let opening: Promise<Session> | null = null;
 
-  const close = async () => {
-    if (!live.session) return;
-    const { id, browser } = live.session;
-    live.session = null;
-    await browser.close().catch(() => {});
-    const done = await firecrawl.deleteBrowser(id).catch(() => null);
+  const end = async (session: Session) => {
+    if (!sessions.includes(session)) return;
+    sessions.splice(sessions.indexOf(session), 1);
+    await session.browser.close().catch(() => {});
+    const done = await firecrawl.deleteBrowser(session.id).catch(() => null);
     out.credits += done?.creditsBilled ?? 0;
   };
-  const open = async () => {
+  const open = async (): Promise<Session> => {
     const made = await firecrawl.browser({ ttl: sessionSeconds, activityTtl: 600 });
     if (!made.success || !made.id || !made.cdpUrl) throw new Error(`Firecrawl's browser did not start: ${made.error ?? 'no session'}`);
     const ends = made.expiresAt ? Date.parse(made.expiresAt) : Date.now() + sessionSeconds * 1000;
     try {
       const browser = await connect(made.cdpUrl);
-      live.session = { id: made.id, browser, context: await browser.newContext({ viewport: { width: 1440, height: 900 } }), ends };
+      const session = { id: made.id, browser, context: await browser.newContext({ viewport: { width: 1440, height: 900 } }), ends, busy: 0, retired: false };
+      sessions.push(session);
+      return session;
     } catch (err) {
       await firecrawl.deleteBrowser(made.id).catch(() => null);
       throw err;
     }
-    return live.session;
+  };
+  /** The session new pages start in: a fresh one once the current is near its end or broke (it closes when its pages finish). */
+  const current = async (): Promise<Session> => {
+    const session = sessions.find((s) => !s.retired);
+    if (session && session.ends - Date.now() >= PAGE_ROOM_MS && session.browser.isConnected()) return session;
+    if (session) {
+      session.retired = true;
+      if (!session.busy) await end(session);
+    }
+    opening ??= open().finally(() => (opening = null));
+    return opening;
+  };
+
+  const read: (CopyRead['failed'][number] | { key: string; tree: PageTree })[] = [];
+  let next = 0;
+  let stop: unknown = null;
+  const worker = async () => {
+    while (stop === null && next < urls.length) {
+      const url = urls[next]!;
+      const at = next++;
+      const key = pageKey(url);
+      if (Date.now() >= deadline) {
+        read[at] = { key, url, reason: 'not read: out of time' };
+        continue;
+      }
+      let session: Session;
+      try {
+        session = await current();
+      } catch (err) {
+        stop ??= err;
+        return;
+      }
+      session.busy++;
+      try {
+        read[at] = { key, tree: await readPage(session.context, url, { counter, pace }) };
+      } catch (err) {
+        // A page the website turns away stops the read; reading on would make it worse.
+        if (err instanceof RefusedError) stop ??= err;
+        else read[at] = { key, url, reason: err instanceof Error ? err.message.split('\n')[0]! : String(err) };
+        // A browser that broke mid-page is not trusted with the next one.
+        if (!session.browser.isConnected()) session.retired = true;
+      } finally {
+        session.busy--;
+        if (session.retired && !session.busy) await end(session);
+      }
+    }
   };
 
   try {
-    for (const url of urls) {
-      const key = pageKey(url);
-      if (Date.now() >= deadline) {
-        out.failed.push({ key, url, reason: 'not read: out of time' });
-        continue;
-      }
-      if (live.session && live.session.ends - Date.now() < PAGE_ROOM_MS) await close();
-      const { browser, context } = live.session ?? (await open());
-      try {
-        out.pages[key] = await readPage(context, url, { counter, pace });
-      } catch (err) {
-        if (err instanceof RefusedError) throw err;
-        out.failed.push({ key, url, reason: err instanceof Error ? err.message.split('\n')[0]! : String(err) });
-        // A browser that broke mid-page is not trusted with the next one.
-        if (!browser.isConnected()) await close();
-      }
-    }
+    await Promise.all(Array.from({ length: Math.max(1, Math.min(pagesAtOnce, urls.length)) }, worker));
+    if (stop !== null) throw stop;
   } finally {
-    await close();
+    for (const session of [...sessions]) await end(session);
     out.requests = counter.asked;
   }
+  // In the order asked, the home page first.
+  for (const r of read) {
+    if (!r) continue;
+    if ('tree' in r) out.pages[r.key] = r.tree;
+    else out.failed.push(r);
+  }
   return out;
+}
+
+interface Session {
+  id: string;
+  browser: Browser;
+  context: BrowserContext;
+  ends: number;
+  /** Pages under way in it. */
+  busy: number;
+  /** No new page starts in it; it closes once its pages finish. */
+  retired: boolean;
 }

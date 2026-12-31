@@ -148,11 +148,20 @@ describe('reading a website for a copy', () => {
 
   it('starts a fresh session when the current one is near its end', { timeout: 120_000 }, async () => {
     const { firecrawl, made, deleted } = fakeFirecrawl();
-    // A 10-minute session leaves less room than a page may take, so each page gets its own.
-    const read = await readForCopy(firecrawl, [`${base}/about.html`, `${base}/about.html?again`], { paceMs: 0, sessionSeconds: 600 });
+    // A 10-minute session leaves less room than a page may take, so each page (one at a time here) gets its own.
+    const read = await readForCopy(firecrawl, [`${base}/about.html`, `${base}/about.html?again`], { paceMs: 0, sessionSeconds: 600, pagesAtOnce: 1 });
     expect(made).toEqual(['s1', 's2']);
     expect(deleted).toEqual(['s1', 's2']);
     expect(read.credits).toBe(4);
+  });
+
+  it('reads pages at once in one session, and answers them in the order asked', { timeout: 120_000 }, async () => {
+    const { firecrawl, made } = fakeFirecrawl();
+    const urls = [`${base}/about.html`, `${base}/about.html?b`, `${base}/about.html?c`];
+    const read = await readForCopy(firecrawl, [`${base}/`, ...urls], { paceMs: 0 });
+    expect(made).toEqual(['s1']);
+    expect(Object.keys(read.pages)).toEqual(['home', 'about-html']);
+    expect(read.failed).toEqual([]);
   });
 
   it('starts no page once the time the credits pay for is used', async () => {

@@ -147,6 +147,7 @@ beforeAll(async () => {
     read: async (_firecrawl, urls, options = {}) => {
       copied.push({ urls, options });
       if (copyFails) throw new Error('browser gone');
+      await options.onPage?.(1);
       return { url: urls[0]!, pages: { home: { url: urls[0]!, title: 'Loaves', css: ['https://loaves.example/style.css'], blocks: [{ name: 'core/heading', attrs: { level: 1, content: 'Loaves' } }], menus: {}, media: [{ url: 'https://loaves.example/_next/image?url=%2Fhero.png&w=1080', kind: 'image' }], left: [] } }, failed: [], requests: 40, credits: 12 };
     },
   });
@@ -466,7 +467,7 @@ describe("a copy of a visitor's website", () => {
     expect(res.headers.get('access-control-allow-origin')).toBe('*');
     const done: any = await made(code);
     valid('VisitorCopy', done);
-    expect(done).toMatchObject({ code, statusCode: 1, error: null, pages: 1 });
+    expect(done).toMatchObject({ code, statusCode: 1, error: null, pages: 1, total: LOAVES.length });
     expect(done.file).toMatch(new RegExp(`/demos/prospects/${code}/files/copy\\.json$`));
     // The home page first, then the other pages the read found; the browser time the credits left pay for.
     expect(copied[0]!.urls[0]).toBe('https://loaves.example/');

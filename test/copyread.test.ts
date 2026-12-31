@@ -158,8 +158,11 @@ describe('reading a website for a copy', () => {
   it('reads pages at once in one session, and answers them in the order asked', { timeout: 120_000 }, async () => {
     const { firecrawl, made } = fakeFirecrawl();
     const urls = [`${base}/about.html`, `${base}/about.html?b`, `${base}/about.html?c`];
-    const read = await readForCopy(firecrawl, [`${base}/`, ...urls], { paceMs: 0 });
+    const seen: number[] = [];
+    const read = await readForCopy(firecrawl, [`${base}/`, ...urls], { paceMs: 0, onPage: (n) => seen.push(n) });
     expect(made).toEqual(['s1']);
+    // Told as each page is read, for the visitor watching.
+    expect(seen.sort()).toEqual([1, 2, 3, 4]);
     expect(Object.keys(read.pages)).toEqual(['home', 'about-html']);
     expect(read.failed).toEqual([]);
   });

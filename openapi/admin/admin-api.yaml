@@ -3734,12 +3734,13 @@ components:
         error: { type: string, nullable: true, description: "Why the website couldn't be read" }
     VisitorCopy:
       type: object
-      required: [code, statusCode, error, pages, file]
+      required: [code, statusCode, error, pages, total, file]
       properties:
         code: { type: string }
         statusCode: { type: integer, enum: [0, 1, 2], description: '0 being made, 1 made, 2 failed' }
         error: { type: string, nullable: true, description: "Why the website couldn't be copied" }
-        pages: { type: integer, nullable: true, description: Pages copied }
+        pages: { type: integer, nullable: true, description: Pages copied so far }
+        total: { type: integer, description: Pages the copy reads }
         file: { type: string, nullable: true, description: "The copy (copy.json: the website's address and each page as blocks), once made" }
     PublicProspectDemo:
       type: object

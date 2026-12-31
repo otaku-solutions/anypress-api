@@ -63,13 +63,14 @@ function pagesToCopy(brand: CopyRow['brand'], website: string): string[] {
   return out;
 }
 
-const answer = (c: Context<AppEnv>, r: Pick<CopyRow, 'code' | 'copy_status' | 'copy_error' | 'copy_pages'>, publicUrl: string, status: 200 | 202 = 200) =>
+const answer = (c: Context<AppEnv>, r: CopyRow, publicUrl: string, status: 200 | 202 = 200) =>
   c.json(
     {
       code: r.code,
       statusCode: r.copy_status,
       error: r.copy_error,
       pages: r.copy_pages,
+      total: pagesToCopy(r.brand, r.website ?? '').length,
       file: r.copy_status === Status.Done ? `${publicUrl}/demos/prospects/${r.code}/files/${COPY_FILE}` : null,
     },
     status,
@@ -95,7 +96,7 @@ export function visitorCopyRoutes(deps: { pool: Pool; boss: PgBoss }, base: (c: 
       throw new HttpError(429, 'Website copies are used up for this month. Try the new website made from yours instead.');
     }
     const { rows } = await deps.pool.query<CopyRow>(
-      `UPDATE prospect_demos SET copy_status = $2, copy_error = NULL, copy_requested = now()
+      `UPDATE prospect_demos SET copy_status = $2, copy_error = NULL, copy_pages = 0, copy_requested = now()
         WHERE id = $1 AND (copy_status IS NULL OR copy_status = $3) RETURNING *`,
       [row.id, Status.Pending, Status.Failed],
     );
@@ -150,7 +151,9 @@ export async function startVisitorCopies(
       const left = Math.min(COPY_MAX_CREDITS, creditsPerMonth() - (await visitorCreditsUsed(pool)));
       if (left < COPY_MIN_CREDITS) return void (await fail('Website copies are used up for this month.'));
       // The browser time the credits left pay for (2 credits a minute), as the read's whole budget.
-      const copy = await read(firecrawl, pagesToCopy(row.brand, row.website), { ...readOptions, budgetSeconds: left * 30 });
+      // Pages read so far, for the visitor watching the copy.
+      const onPage = (n: number) => pool.query('UPDATE prospect_demos SET copy_pages = $2 WHERE id = $1 AND copy_status = $3', [row.id, n, Status.Pending]);
+      const copy = await read(firecrawl, pagesToCopy(row.brand, row.website), { ...readOptions, budgetSeconds: left * 30, onPage });
       // What the copy spent counts at once, so a failure to save it doesn't hand the credits back.
       await pool.query('UPDATE prospect_demos SET credits_used = credits_used + $2 WHERE id = $1', [row.id, copy.credits]);
       const pages = Object.keys(copy.pages).length;

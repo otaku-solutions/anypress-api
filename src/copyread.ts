@@ -30,6 +30,8 @@ export interface CopyReadOptions {
   sessionSeconds?: number;
   /** Browser time the read may take, in seconds: no page is started after it (pages under way finish). */
   budgetSeconds?: number;
+  /** Called as each page is read, with how many are read so far. */
+  onPage?: (read: number) => unknown;
   /** Pages read at once in one session (default 3), each in its own tabs; loads are still paced across all of them. */
   pagesAtOnce?: number;
   /** Connects to the session's browser; tests pass their own. */
@@ -126,6 +128,7 @@ export async function readForCopy(firecrawl: CopyFirecrawl, urls: string[], opti
       session.busy++;
       try {
         read[at] = { key, tree: await readPage(session.context, url, { counter, pace }) };
+        await options.onPage?.(read.filter((r) => r && 'tree' in r).length);
       } catch (err) {
         // A page the website turns away stops the read; reading on would make it worse.
         if (err instanceof RefusedError) stop ??= err;

@@ -1,5 +1,5 @@
 /**
- * Back Office: keep a Back Office store's FluentCRM in step with payments taken somewhere else.
+ * Headless: keep a Headless store's FluentCRM in step with payments taken somewhere else.
  *
  * A site or app built outside WordPress takes its own payments with Stripe. Its server checks each Stripe webhook
  * with Stripe's own SDK (`stripe.webhooks.constructEvent`), does its own work, then turns the event into a contact
@@ -24,7 +24,7 @@ export interface StripeEventLike {
 }
 
 /** The tag names used for each state. Change any to match the tags already in your FluentCRM. */
-export interface BackOfficeTagNames {
+export interface HeadlessTagNames {
   customer: string;
   trial: string;
   trialEnding: string;
@@ -36,7 +36,10 @@ export interface BackOfficeTagNames {
   disputed: string;
 }
 
-export const DEFAULT_TAG_NAMES: BackOfficeTagNames = {
+/** @deprecated The Back Office site type is called Headless now: use `HeadlessTagNames`. */
+export type BackOfficeTagNames = HeadlessTagNames;
+
+export const DEFAULT_TAG_NAMES: HeadlessTagNames = {
   customer: 'Customer',
   trial: 'Trial',
   trialEnding: 'Trial Ending',
@@ -50,7 +53,7 @@ export const DEFAULT_TAG_NAMES: BackOfficeTagNames = {
 
 export interface ContactUpdateOptions {
   /** Tag names to use instead of the defaults. */
-  tags?: Partial<BackOfficeTagNames>;
+  tags?: Partial<HeadlessTagNames>;
   /**
    * The plan's name, added as a tag when someone pays and taken off when they cancel. Defaults to the Stripe object's
    * `metadata.plan`, so setting `metadata: { plan: 'Pro' }` on the Checkout Session and subscription is enough.
@@ -99,7 +102,7 @@ interface Change {
 interface Context {
   object: Obj;
   previous: Obj;
-  tags: BackOfficeTagNames;
+  tags: HeadlessTagNames;
   plan?: string;
 }
 
@@ -130,7 +133,7 @@ function planSwap(previous: Obj, plan?: string): [string[], string[]] {
 }
 
 /** A status change: late payments add Past Due, and an active subscription clears it. */
-function statusSwap(object: Obj, previous: Obj, tags: BackOfficeTagNames): [string[], string[]] {
+function statusSwap(object: Obj, previous: Obj, tags: HeadlessTagNames): [string[], string[]] {
   if (!('status' in previous)) return [[], []];
   if (object.status === 'past_due' || object.status === 'unpaid') return [[tags.pastDue], []];
   return object.status === 'active' ? [[], [tags.pastDue, tags.paymentFailed]] : [[], []];

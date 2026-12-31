@@ -49,6 +49,22 @@
       ]
     },
     {
+      "name": "Headless FluentCart",
+      "source": "github:otaku-solutions/anypress-plugins",
+      "tagPrefix": "headless-fluentcart-v",
+      "asset": "headless-fluentcart.zip",
+      "places": [
+        {
+          "file": "templates/anypress-store/build.sh",
+          "match": "HEADLESS_FLUENTCART_VERSION=\\$\\{HEADLESS_FLUENTCART_VERSION:-(?<version>[^}]+)\\}\\nHEADLESS_FLUENTCART_SHA256=\\$\\{HEADLESS_FLUENTCART_SHA256:-(?<sha>[0-9a-f]{64})\\}"
+        },
+        {
+          "file": "templates/anypress-store/README.md",
+          "match": "\\(`headless-fluentcart`\\) (?<version>[0-9][^, ]*),"
+        }
+      ]
+    },
+    {
       "name": "WordPress",
       "source": "wordpress-core:wordpress",
       "line": "7.1",

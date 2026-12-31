@@ -37,7 +37,7 @@ and commenters are emailed when their comment is approved or someone replies to 
 saves these settings and its email colours; [`mu-plugins/anypress-store.php`](mu-plugins/anypress-store.php) keeps its
 email logo the site's logo). New posts are open for comments. It doesn't place itself on block themes, so the AnyPress
 theme (0.25.0 or later) puts its block in the post templates. It is on for every site type with a public blog, so not
-for `back-office` or `highlevel`.
+for `headless` or `highlevel`.
 
 Plus FluentToolkit 2.1.4 (`fluent-toolkit`, shown in wp-admin as FluentHub: one dashboard for the Fluent plugins). It isn't
 on wordpress.org, so its GPL zip from WPManageNinja is kept in [`plugins/`](plugins/) and checked by SHA-256 like the others;
@@ -68,6 +68,11 @@ And [AnyPress Blocks](https://github.com/otaku-solutions/anypress-blocks) (`anyp
 for signups, offers and booking forms, and Carousel, Counter, Map, Countdown, Before and After, Star Rating, Notice Bar,
 Phone Bar, Location Finder and Age Check blocks (0.4.4). A release is pinned by version and checksum in [`build.sh`](build.sh)
 (`BLOCKS_VERSION`, `BLOCKS_SHA256`) and it is active on every site type.
+
+And [Headless FluentCart](https://github.com/otaku-solutions/anypress-plugins/tree/main/packages/headless-fluentcart)
+(`headless-fluentcart`) 0.8.1, our own plugin that opens FluentCart's products, cart, checkout and customer accounts to a
+shop front end built outside WordPress. A release is pinned by version and checksum in [`build.sh`](build.sh)
+(`HEADLESS_FLUENTCART_VERSION`, `HEADLESS_FLUENTCART_SHA256`) and it is active on Headless stores only.
 
 And HighLevel's [LeadConnector](https://wordpress.org/plugins/leadconnector/) 4.0.10 (`leadconnector`): HighLevel forms,
 chat widget and calendars on the site. It is installed **off** (`OFF_PLUGINS` in [`build.sh`](build.sh)) and only the
@@ -209,7 +214,7 @@ owner sees it in WordPress on Dashboard > Your plan, and the AnyPress dashboard 
 | `online-store` | Online store | Website's, plus FluentCart with Customer Rights, Fluent Support and FluentAffiliate |
 | `community` | Community & courses | Website's, plus FluentCommunity, FluentEvent (events and RSVPs) and FluentCart with Customer Rights (to sell memberships and courses) |
 | `everything` | Everything | all of them |
-| `back-office` | Back Office, behind a website or app that isn't built on WordPress | Website's except FluentComments and AM LottiePlayer (the store has no public pages), plus Fluent Support. The business's own site or app sends contacts to FluentCRM (its incoming webhooks or REST API) and opens tickets in Fluent Support (its REST API); the store holds the CRM, the emails, the support desk and its help pages |
+| `headless` | Headless, behind a website or app that isn't built on WordPress | Website's except FluentComments and AM LottiePlayer (the store has no public pages), plus Fluent Support, FluentCart and Headless FluentCart. The business's own site or app sells through Headless FluentCart's API, sends contacts to FluentCRM (its incoming webhooks or REST API) and opens tickets in Fluent Support (its REST API); the store holds the shop, the CRM, the emails and the support desk, and shows no public pages. Stores made before the rename keep `back-office` in their constant, which AnyPress Client reads as `headless` |
 | `highlevel` | HighLevel site, for a HighLevel agency's sites | FluentAuth (login protection), FluentPlayer (video), FluentSnippets (code snippets and shortcodes), Rank Math, AutomatorWP, WP Fusion Lite, LeadConnector, FluentHub (FluentToolkit). HighLevel is the CRM, forms, calendars, payments and email, so no Fluent business plugin. Owners may add plugins of their own (`ownPlugins`) |
 | `store` | Everything, for stores bought before site types | all of them |
 

@@ -129,7 +129,7 @@ describe('version previews', () => {
       `/demos/template-versions/${TAG}/files/plugins/missing.zip`,
       '/demos/template-versions/templates-v9.9.9/files/roles.json',
       '/demos/template-versions/templates-v9.9.9/website',
-      `/demos/template-versions/${TAG}/back-office`,
+      `/demos/template-versions/${TAG}/headless`,
     ]) {
       expect((await app.request(path)).status, path).toBe(404);
     }
@@ -148,7 +148,7 @@ describe('version previews', () => {
     const noBlueprint = await admin('POST', `/products/${t.productId}/versions/${released}/preview/community`);
     expect(noBlueprint.status).toBe(409);
     expect(((await noBlueprint.json()) as any).message).toBe('v1.1.90 has no Playground preview for community sites.');
-    expect((await admin('POST', `/products/${t.productId}/versions/${released}/preview/back-office`)).status).toBe(400);
+    expect((await admin('POST', `/products/${t.productId}/versions/${released}/preview/headless`)).status).toBe(400);
     // Another storefront's version, or none at all.
     expect((await admin('POST', `/products/${(t as any).follower}/versions/${released}/preview/website`)).status).toBe(404);
     expect((await admin('POST', `/products/${t.productId}/versions/not-a-uuid/preview/website`)).status).toBe(404);

@@ -50,9 +50,9 @@ describe('FluentComments', () => {
   const theme = readFileSync(new URL('theme.sh', store), 'utf8');
   const BLOG_TYPES = ['website', 'bookings', 'online-store', 'community', 'everything', 'store'];
 
-  it('is on for every site type with a public blog, and not for back-office or HighLevel', () => {
+  it('is on for every site type with a public blog, and not for Headless or HighLevel', () => {
     for (const role of BLOG_TYPES) expect(roles[role]!.plugins, role).toContain('fluent-comments/fluent-comments.php');
-    for (const role of ['back-office', 'highlevel']) expect(roles[role]!.plugins, role).not.toContain('fluent-comments/fluent-comments.php');
+    for (const role of ['headless', 'highlevel']) expect(roles[role]!.plugins, role).not.toContain('fluent-comments/fluent-comments.php');
   });
 
   // FluentComments doesn't place itself on block themes and turns away comments from WordPress's own form; the

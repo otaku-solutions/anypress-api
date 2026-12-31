@@ -45,7 +45,7 @@ import { adminSiteDownloadRoutes } from '../sitedownloads.ts';
 import { createTenant } from './tenants.ts';
 import { loadSetup } from '../setup.ts';
 import { sitePluginsOf } from '../siteplugins.ts';
-import { deleteTenant, goLiveTenant, HIGHLEVEL_SITE_TYPE, resumeTenant, setTenantHistory, siteTypesOf, suspendTenant } from '../tenants.ts';
+import { deleteTenant, goLiveTenant, HIGHLEVEL_SITE_TYPE, resumeTenant, setTenantHistory, siteTypesForRoles, siteTypesOf, suspendTenant, versionRoles } from '../tenants.ts';
 import { versionService } from './versions.ts';
 import { wpLogin } from '../wplogin.ts';
 import { emailWebsiteReady, purgeTenantBackups } from '../jobs.ts';
@@ -787,12 +787,8 @@ export function adminRoutes(deps: Deps, { session = false } = {}) {
     );
     const t = rows[0];
     if (!t) throw notFound(`Tenant ${id} not found`);
-    let roles = t.roles as unknown;
-    if (roles === null) {
-      roles = await deps.provisioner.readVersionRoles({ versionId: t.version_id });
-      if (roles !== null) await pool.query('UPDATE versions SET roles = $2 WHERE id = $1', [t.version_id, JSON.stringify(roles)]);
-    }
-    return c.json(sitePluginsOf(roles, siteTypesOf(t.php_constants)));
+    const roles = await versionRoles(pool, deps.provisioner, t.version_id, t.roles);
+    return c.json(sitePluginsOf(roles, siteTypesForRoles(roles, siteTypesOf(t.php_constants))));
   });
 
   // "Check now" for a HighLevel site's sub-account link: tells the site (AnyPress Client 2.16.0 or later, signed with

@@ -50,6 +50,15 @@ jobs:
           sed 's|https://demo.anypress.site/files/|http://127.0.0.1:8099/|g' \
             "templates/anypress-store/playground/${{ matrix.blueprint }}" > "$RUNNER_TEMP/blueprint.json"
           grep -q 'http://127.0.0.1:8099/anypress-api/' "$RUNNER_TEMP/blueprint.json"
+          # WordPress refuses downloads from this machine's own address and from ports other than 80, 443 and 8080, so
+          # without this the sample's photos and animations are left out of the run. This lets it fetch from 8099 only.
+          allow='<?php add_filter("http_request_host_is_external", static fn ($ok, $host) => $ok || "127.0.0.1" === $host, 10, 2); add_filter("http_allowed_safe_ports", static fn ($ports) => array_merge($ports, [8099]));'
+          # Then, once the demo is built and before "Make it yours" changes its pages, test/playground/sample-media-check.php
+          # checks the photos and the About page's animation arrived.
+          jq --arg allow "$allow" --rawfile check test/playground/sample-media-check.php \
+            '.steps = [{step: "mkdir", path: "/wordpress/wp-content/mu-plugins"}, {step: "writeFile", path: "/wordpress/wp-content/mu-plugins/ci-local-files.php", data: $allow}] + .steps + [{step: "runPHP", code: $check}]' \
+            "$RUNNER_TEMP/blueprint.json" > "$RUNNER_TEMP/allowed.json"
+          mv "$RUNNER_TEMP/allowed.json" "$RUNNER_TEMP/blueprint.json"
       # After the demo starts: "Make it yours" on anypress.io/try, as a visitor would use it. Typed answers, given twice;
       # a website with almost nothing on it; then saved reads of real websites from the API (otakusolutions.io,
       # tartinebakery.com, www.drybar.com). After each, test/playground/visitor-check.php checks the demo part by part

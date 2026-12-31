@@ -70,6 +70,11 @@ fluent-cart-migrator 1.1.0-beta 69de5e9033dfad69ccbf4a7c4ece96d5e28f1fc23bb4a290
 # and checksum (from the release's SHA256SUMS). Active on every site type (roles.json).
 BLOCKS_VERSION=${BLOCKS_VERSION:-0.4.4}
 BLOCKS_SHA256=${BLOCKS_SHA256:-e58c61a2b9035452db979395c509344c66873410853d9b3f8f3431557be8d754}
+# Headless FluentCart (FluentCart's products, cart, checkout and customer accounts over REST, for a shop front end built
+# outside WordPress): a release of github.com/otaku-solutions/anypress-plugins, pinned by version and checksum (from the
+# release's SHA256SUMS). Active on Headless stores (roles.json).
+HEADLESS_FLUENTCART_VERSION=${HEADLESS_FLUENTCART_VERSION:-0.8.1}
+HEADLESS_FLUENTCART_SHA256=${HEADLESS_FLUENTCART_SHA256:-be80cde350e908194bc101048c47fb7739914acf75b53eb3dc19e37d5e2a44b6}
 # The AnyPress block theme: a release of github.com/otaku-solutions/anypress-theme, pinned in theme.sh.
 THEME=anypress
 # shellcheck source=theme.sh
@@ -118,6 +123,7 @@ while read -r slug version sha; do
 done <<<"$PLUGINS$OFF_PLUGINS"
 anypress_theme_fetch "$WORK/downloads"
 fetch "https://github.com/otaku-solutions/anypress-blocks/releases/download/v$BLOCKS_VERSION/anypress-blocks.zip" "$BLOCKS_SHA256" "$WORK/downloads/anypress-blocks.$BLOCKS_VERSION.zip"
+fetch "https://github.com/otaku-solutions/anypress-plugins/releases/download/headless-fluentcart-v$HEADLESS_FLUENTCART_VERSION/headless-fluentcart.zip" "$HEADLESS_FLUENTCART_SHA256" "$WORK/downloads/headless-fluentcart.$HEADLESS_FLUENTCART_VERSION.zip"
 while read -r slug version sha; do
     [ -n "$slug" ] || continue
     echo "$sha  $HERE/plugins/$slug-$version.zip" | sha256sum -c --quiet || { echo "checksum mismatch: plugins/$slug-$version.zip" >&2; exit 1; }
@@ -138,7 +144,8 @@ while read -r slug version sha; do
     unzip -q "$HERE/plugins/$slug-$version.zip" -d "$SITE/wp-content/plugins"
 done <<<"$VENDORED$OFF_VENDORED"
 unzip -q "$WORK/downloads/anypress-blocks.$BLOCKS_VERSION.zip" -d "$SITE/wp-content/plugins"
-SLUGS=$( (awk 'NF {print $1}' <<<"$PLUGINS$VENDORED"; echo anypress-blocks) | sort | tr '\n' ' ')
+unzip -q "$WORK/downloads/headless-fluentcart.$HEADLESS_FLUENTCART_VERSION.zip" -d "$SITE/wp-content/plugins"
+SLUGS=$( (awk 'NF {print $1}' <<<"$PLUGINS$VENDORED"; echo anypress-blocks; echo headless-fluentcart) | sort | tr '\n' ' ')
 OFF_SLUGS=$(awk 'NF {print $1}' <<<"$OFF_PLUGINS$OFF_VENDORED" | sort | tr '\n' ' ')
 
 echo "== AnyPress Client from $PLUGINS_REPO"
@@ -261,7 +268,7 @@ done
 mv "$SITE/database.sql" "$WORK/out/database.sql"
 cp -a "$SITE/wp-content" "$WORK/out/wp-content"
 rm -rf "$WORK/out/wp-content/"{cache,upgrade,upgrade-temp-backup,debug.log}
-PLUGINS_JSON=$( (echo "anypress-client $CLIENT_VERSION ($CLIENT_COMMIT)"; awk 'NF {print $1, $2}' <<<"$PLUGINS$VENDORED"; awk 'NF {print $1, $2 " (off)"}' <<<"$OFF_PLUGINS$OFF_VENDORED"; echo "anypress-blocks $BLOCKS_VERSION") \
+PLUGINS_JSON=$( (echo "anypress-client $CLIENT_VERSION ($CLIENT_COMMIT)"; awk 'NF {print $1, $2}' <<<"$PLUGINS$VENDORED"; awk 'NF {print $1, $2 " (off)"}' <<<"$OFF_PLUGINS$OFF_VENDORED"; echo "anypress-blocks $BLOCKS_VERSION"; echo "headless-fluentcart $HEADLESS_FLUENTCART_VERSION") \
     | jq -Rnc '[inputs | capture("^(?<key>[^ ]+) (?<value>.+)$")] | from_entries')
 cat >"$WORK/out/waas-template.json" <<JSON
 {

@@ -19,7 +19,7 @@ import { parseSiteType, templateContentService } from './templatecontent.ts';
 export const PLAYGROUND_SITE = 'https://demo.anypress.site';
 /** The site types' blueprints (templates/anypress-store/playground), as of this repository's main branch (playground/files.sh). */
 const BLUEPRINTS = `${PLAYGROUND_SITE}/files/anypress-api/templates/anypress-store/playground`;
-/** The site types with a blueprint; `store` is the older name of `everything`. Back-office sites have no front end to try. */
+/** The site types with a blueprint; `store` is the older name of `everything`. Headless sites have no front end to try. */
 export const BLUEPRINT_OF: Record<string, string> = {
   website: 'website',
   bookings: 'bookings',

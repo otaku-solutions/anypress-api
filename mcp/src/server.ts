@@ -538,7 +538,7 @@ export function createWaasMcpServer(client: WaasClient, options: WaasMcpOptions 
   // The storefront's own template (docs/template-content.md, docs/plugin-choices.md): what every new store of a site
   // type gets. The seller makes it by talking to their AI tool, tries it on Playground, then uses it for their stores.
 
-  const SITE_TYPES = ['website', 'bookings', 'online-store', 'community', 'everything', 'back-office', 'highlevel'] as const;
+  const SITE_TYPES = ['website', 'bookings', 'online-store', 'community', 'everything', 'headless', 'highlevel'] as const;
   const siteTypeOf = (args: { siteType?: (typeof SITE_TYPES)[number] | undefined }, action: string) => need(args.siteType, 'siteType', action);
   actionTool('store_template', {
     title: 'Store template', area: 'versions', strict: true,

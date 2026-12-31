@@ -12,7 +12,7 @@ import { createImport, importCode, importDetail, newReprintKey, renewImport, rep
 import { publicBase } from '../oauth.ts';
 import { enqueue } from '../queue.ts';
 import { Status, statusName } from '../status.ts';
-import { checkTenantCap, deleteTenant, dnsSafeLabel, domainInUse, encodePhpConstants, findTenant, HIGHLEVEL_SITE_TYPE, keepHistoryAllowed, normalizeDomain, TENANT_SELECT, toTenant } from '../tenants.ts';
+import { checkTenantCap, deleteTenant, dnsSafeLabel, domainInUse, encodePhpConstants, findTenant, HIGHLEVEL_SITE_TYPE, keepHistoryAllowed, normalizeDomain, TENANT_SELECT, toTenant, withCurrentSiteTypes } from '../tenants.ts';
 
 export interface CreateTenantParams {
   name: string;
@@ -77,7 +77,7 @@ export function tenantRoutes({ config, pool, boss, secrets, provisioner }: Deps)
     if (tenant.status === Status.Removing) throw badRequest(`Tenant ${tenant.external_id} is being removed`);
     if (tenant.status === Status.Failed) throw badRequest(`Tenant ${tenant.external_id} failed and cannot be updated`);
     const wpOptions = body.wpOptions ?? {};
-    const phpConstants = body.phpConstants ?? {};
+    const phpConstants = withCurrentSiteTypes(body.phpConstants ?? {});
     // The size it already has is no change: no job, no restart.
     const size = body.size && body.size !== tenant.size ? body.size : undefined;
     if (Object.keys(wpOptions).length || Object.keys(phpConstants).length || size) {
@@ -236,7 +236,7 @@ export async function createTenant(
     );
   }
 
-  const phpConstants = { ...(body.phpConstants ?? {}) };
+  const phpConstants = { ...withCurrentSiteTypes(body.phpConstants ?? {}) };
   // A HighLevel agency's site with no site type gets the HighLevel one (the template's roles.json): without one,
   // AnyPress Client switches nothing off and every plugin of the build stays on.
   if (!imported && !phpConstants.ANYPRESS_TENANT_ROLES?.value?.trim() && !phpConstants.WAAS_TENANT_ROLES?.value?.trim()) {

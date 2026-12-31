@@ -29,7 +29,7 @@ in it; and business details (what the business does, hours, contact) belong to e
 | `POST /v1/template-content/{siteType}/preview` | A private link that opens the template in WordPress Playground, to try it before using it for stores |
 
 `siteType` is one of the template's site types: `website`, `bookings`, `online-store`, `community`, `everything`,
-`back-office`, `store` or `highlevel`. `kit` is the kit the look started from, when there is one.
+`headless`, `store` or `highlevel`. `kit` is the kit the look started from, when there is one.
 
 `content` holds:
 
@@ -68,7 +68,7 @@ browser and nothing is saved.
 
 The link stays the same and always shows what is saved now, so save a change and reload it. Premium plugins you
 uploaded are not public, so the preview leaves them out and `leftOut` names them; they are still added to your stores.
-Back-office sites have no preview. Anyone with the link can open the preview, so share it only with people who
+Headless sites have no preview. Anyone with the link can open the preview, so share it only with people who
 should see the template.
 
 ## Using it for your stores

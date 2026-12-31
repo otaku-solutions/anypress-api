@@ -94,7 +94,7 @@ describe('template previews', () => {
     expect(preview.leftOut).toEqual([]);
     expect(template(await blueprintOf(preview))).toMatchObject({ type: 'website', add: [], off: [], content: null });
 
-    expect((await call('POST', '/v1/template-content/back-office/preview')).status).toBe(400);
+    expect((await call('POST', '/v1/template-content/headless/preview')).status).toBe(400);
     expect((await call('POST', '/v1/template-content/shop/preview')).status).toBe(400);
     // A site type whose blueprint can't be read.
     const bookings = (await (await call('POST', '/v1/template-content/bookings/preview')).json()) as any;

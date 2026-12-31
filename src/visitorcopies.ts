@@ -6,10 +6,12 @@
 import { Hono, type Context } from 'hono';
 import type { JobWithMetadata, PgBoss } from 'pg-boss';
 import type { AppEnv } from './app.ts';
+import { copyFiles, type CopyFilesOptions } from './copyfiles.ts';
 import { readForCopy, RefusedError, type CopyFirecrawl, type CopyReadOptions } from './copyread.ts';
 import type { Pool } from './db.ts';
 import { HttpError } from './errors.ts';
 import type { Provisioner } from './provisioner/provisioner.ts';
+import { publicFetchUpTo } from './publicfetch.ts';
 import { ensureQueue, NOTIFY_POLL_SECONDS } from './queue.ts';
 import { Status } from './status.ts';
 
@@ -99,7 +101,8 @@ export function visitorCopyRoutes(deps: { pool: Pool; boss: PgBoss }, base: (c: 
     );
     // Another visitor asked a moment ago: theirs is the copy.
     if (!rows[0]) return answer(c, (await find(row.code))!, base(c));
-    await deps.boss.send(QUEUE, { id: row.id }, { retryLimit: 0, expireInSeconds: 2 * 3600 });
+    // The API's public address goes with the job: the copy names where its files are served.
+    await deps.boss.send(QUEUE, { id: row.id, base: base(c) }, { retryLimit: 0, expireInSeconds: 2 * 3600 });
     return answer(c, rows[0], base(c), 202);
   });
   app.get('/:code/copy', async (c) => {
@@ -120,6 +123,7 @@ export async function startVisitorCopies(
     creditsPerMonth = () => 0,
     read = readForCopy,
     readOptions = {},
+    files = { get: publicFetchUpTo(50 * 1024 ** 2) },
     log = console,
     pollingIntervalSeconds = 2,
   }: {
@@ -128,12 +132,14 @@ export async function startVisitorCopies(
     /** The reader; tests pass the same one with their own browser. */
     read?: typeof readForCopy;
     readOptions?: CopyReadOptions;
+    /** How the website's files are downloaded; tests pass a GET that may reach their own server. */
+    files?: CopyFilesOptions;
     log?: Pick<Console, 'error'>;
     pollingIntervalSeconds?: number;
   } = {},
 ) {
   await ensureQueue(boss, QUEUE, { retryLimit: 0, expireInSeconds: 2 * 3600, deleteAfterSeconds: 7 * 24 * 3600 });
-  await boss.work(QUEUE, { includeMetadata: true, pollingIntervalSeconds, notifyPollingIntervalSeconds: NOTIFY_POLL_SECONDS, localConcurrency: 2 }, async ([job]: JobWithMetadata<{ id: string }>[]) => {
+  await boss.work(QUEUE, { includeMetadata: true, pollingIntervalSeconds, notifyPollingIntervalSeconds: NOTIFY_POLL_SECONDS, localConcurrency: 2 }, async ([job]: JobWithMetadata<{ id: string; base: string }>[]) => {
     if (!job) return;
     const { rows } = await pool.query<CopyRow>('SELECT * FROM prospect_demos WHERE id = $1 AND copy_status = $2', [job.data.id, Status.Pending]);
     const row = rows[0];
@@ -149,11 +155,14 @@ export async function startVisitorCopies(
       await pool.query('UPDATE prospect_demos SET credits_used = credits_used + $2 WHERE id = $1', [row.id, copy.credits]);
       const pages = Object.keys(copy.pages).length;
       if (!pages) return void (await fail("The website's pages couldn't be read for a copy. Try again in an hour."));
-      const body = new TextEncoder().encode(JSON.stringify({ url: copy.url, pages: copy.pages }));
+      // The pages' files go with the copy: a demo in the visitor's browser may not download them from the website.
+      const kept = await copyFiles(copy.pages, files);
+      for (const f of kept.files) await provisioner.putProspectFile({ code: row.code, name: f.name, body: f.body, contentType: f.type });
+      const body = new TextEncoder().encode(JSON.stringify({ url: copy.url, pages: copy.pages, files: { base: `${job.data.base}/demos/prospects/${row.code}/files/`, map: kept.map } }));
       await provisioner.putProspectFile({ code: row.code, name: COPY_FILE, body, contentType: 'application/json' });
       await pool.query(
         'UPDATE prospect_demos SET copy_status = $2, copy_error = NULL, copy_pages = $3, files = array(SELECT DISTINCT unnest(files || $4::text[])) WHERE id = $1',
-        [row.id, Status.Done, pages, [COPY_FILE]],
+        [row.id, Status.Done, pages, [COPY_FILE, ...kept.files.map((f) => f.name)]],
       );
     } catch (err) {
       if (!(err instanceof RefusedError)) log.error(`visitor copy ${row.id} failed:`, err);

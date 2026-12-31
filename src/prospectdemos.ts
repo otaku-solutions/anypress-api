@@ -25,6 +25,7 @@ import { designFromBranding, readWebsite, type SiteFirecrawl } from './reference
 import { clientIp } from './requestlog.ts';
 import { Status } from './status.ts';
 import { extrasOf, partsOf, summaryOf, withProducts, type PartName, type PartStatus, type ReadSummary, type VisitorExtras } from './visitorparts.ts';
+import { COPY_FILE_NAME, COPY_FILE_TYPES } from './copyfiles.ts';
 import { COPY_FILE, visitorCopyRoutes, visitorCreditsUsed } from './visitorcopies.ts';
 import { analyze, type Report } from './websitecheck.ts';
 
@@ -44,6 +45,8 @@ const MAX_ITEMS = 8;
 const MAX_PHOTOS = 4;
 const IMAGE_TYPES: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif', 'image/svg+xml': 'svg' };
 const FILE_TYPES: Record<string, string> = { ...Object.fromEntries(Object.entries(IMAGE_TYPES).map(([type, ext]) => [ext, type])), woff2: 'font/woff2', json: 'application/json' };
+/** A copied website's files (copyfiles.ts), by extension. */
+const COPY_TYPES: Record<string, string> = Object.fromEntries(Object.entries(COPY_FILE_TYPES).map(([type, ext]) => [ext, type]));
 /** Open-licence fonts by name, with their files (fontsource.org; it has no official client, so this is a plain GET). */
 const FONTSOURCE = 'https://api.fontsource.org/v1/fonts/';
 const FONT_WEIGHTS = [400, 700] as const;
@@ -446,11 +449,11 @@ export function publicProspectDemoRoutes(deps: Pick<Deps, 'pool' | 'provisioner'
   });
   app.get('/:code/files/:name', async (c) => {
     const { code, name } = c.req.param();
-    const bytes = CODE.test(code) && FILE.test(name) ? await deps.provisioner.readProspectFile({ code, name }) : null;
+    const bytes = CODE.test(code) && (FILE.test(name) || COPY_FILE_NAME.test(name)) ? await deps.provisioner.readProspectFile({ code, name }) : null;
     if (!bytes) return notFound(c);
     return c.body(new Uint8Array(bytes), 200, {
       ...PUBLIC_HEADERS,
-      'Content-Type': FILE_TYPES[name.split('.').pop()!]!,
+      'Content-Type': FILE_TYPES[name.split('.').pop()!] ?? COPY_TYPES[name.split('.').pop()!]!,
       'Cross-Origin-Resource-Policy': 'cross-origin',
       'X-Content-Type-Options': 'nosniff',
       'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'",
@@ -893,7 +896,7 @@ async function saveRead(pool: Pool, provisioner: Provisioner, row: Row & { files
   const { brand, report, files } = read;
   for (const f of files) await provisioner.putProspectFile({ code: row.code, name: f.name, body: f.body, contentType: f.type });
   const names = files.map((f) => f.name);
-  await provisioner.deleteProspectFiles({ code: row.code, names: row.files.filter((n) => !names.includes(n) && n !== COPY_FILE) });
+  await provisioner.deleteProspectFiles({ code: row.code, names: row.files.filter((n) => !names.includes(n) && n !== COPY_FILE && !COPY_FILE_NAME.test(n)) });
   const siteType = row.site_type_auto ? siteTypeFor(brand.site?.features ?? []) : row.site_type;
   await pool.query(
     'UPDATE prospect_demos SET status = $2, brand = $3, report = $4, site_type = $5, files = $6, error = NULL, date_gathered = now() WHERE id = $1',

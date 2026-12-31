@@ -61,6 +61,17 @@ const loavesPage = (url: string) => {
 const LOAVES = ['/', '/about', '/contact', '/book', '/news/new-rye'];
 let visitorCredits = 0;
 /** The copies' reader stands in for Firecrawl's browser (its own tests: test/copyread.test.ts): what it was asked for. */
+/** The copied website's own files, as its server answers them. */
+const SITE_FILES: Record<string, [string, string]> = {
+  'https://loaves.example/style.css': ['text/css; charset=utf-8', 'h1{background:url("/bg.png")}@font-face{src:url(fonts/b.woff2)}i{background:url(data:image/png;base64,AA==)}'],
+  'https://loaves.example/bg.png': ['image/png', 'png-bg'],
+  'https://loaves.example/fonts/b.woff2': ['font/woff2', 'woff2'],
+  'https://loaves.example/hero.png': ['image/png', 'png-hero'],
+};
+const siteFiles = (async (input: string | URL | Request) => {
+  const hit = SITE_FILES[String(input)];
+  return hit ? new Response(hit[1], { headers: { 'content-type': hit[0] } }) : new Response('gone', { status: 404 });
+}) as typeof fetch;
 const copied: Array<{ urls: string[]; options: CopyReadOptions }> = [];
 let copyFails = false;
 
@@ -132,10 +143,11 @@ beforeAll(async () => {
     pollingIntervalSeconds: 0.5,
     log: { error: () => {} },
     creditsPerMonth: () => visitorCredits,
+    files: { get: siteFiles, paceMs: 0 },
     read: async (_firecrawl, urls, options = {}) => {
       copied.push({ urls, options });
       if (copyFails) throw new Error('browser gone');
-      return { url: urls[0]!, pages: { home: { url: urls[0]!, title: 'Loaves', css: [], blocks: [{ name: 'core/heading', attrs: { level: 1, content: 'Loaves' } }], menus: {}, media: [], left: [] } }, failed: [], requests: 40, credits: 12 };
+      return { url: urls[0]!, pages: { home: { url: urls[0]!, title: 'Loaves', css: ['https://loaves.example/style.css'], blocks: [{ name: 'core/heading', attrs: { level: 1, content: 'Loaves' } }], menus: {}, media: [{ url: 'https://loaves.example/_next/image?url=%2Fhero.png&w=1080', kind: 'image' }], left: [] } }, failed: [], requests: 40, credits: 12 };
     },
   });
 });
@@ -464,7 +476,17 @@ describe("a copy of a visitor's website", () => {
     expect(rows[0].credits_used).toBe(before[0].credits_used + 12);
     const file = await t.call('GET', `/demos/prospects/${code}/files/copy.json`, { auth: null });
     expect(file.headers.get('content-type')).toBe('application/json');
-    expect(((await file.json()) as any).pages.home.title).toBe('Loaves');
+    const copy = (await file.json()) as any;
+    expect(copy.pages.home.title).toBe('Loaves');
+    // The pages' files are kept with the copy (the stylesheet, what it points at, the picture behind Next.js's resized
+    // one), named in a map the import reads, and served like the demo's other files.
+    expect(copy.files.base).toMatch(new RegExp(`/demos/prospects/${code}/files/$`));
+    expect(Object.keys(copy.files.map).sort()).toEqual(Object.keys(SITE_FILES).sort());
+    const css = await t.call('GET', `/demos/prospects/${code}/files/${copy.files.map['https://loaves.example/style.css']}`, { auth: null });
+    expect(css.headers.get('content-type')).toBe('text/css');
+    expect(await css.text()).toContain('fonts/b.woff2');
+    const hero = await t.call('GET', `/demos/prospects/${code}/files/${copy.files.map['https://loaves.example/hero.png']}`, { auth: null });
+    expect(await hero.text()).toBe('png-hero');
 
     // Asked again: the same copy, no new read.
     expect((await ask(code)).status).toBe(200);

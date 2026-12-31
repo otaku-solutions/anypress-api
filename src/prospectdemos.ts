@@ -25,6 +25,7 @@ import { designFromBranding, readWebsite, type SiteFirecrawl } from './reference
 import { clientIp } from './requestlog.ts';
 import { Status } from './status.ts';
 import { extrasOf, partsOf, summaryOf, withProducts, type PartName, type PartStatus, type ReadSummary, type VisitorExtras } from './visitorparts.ts';
+import { COPY_FILE, visitorCopyRoutes, visitorCreditsUsed } from './visitorcopies.ts';
 import { analyze, type Report } from './websitecheck.ts';
 
 const QUEUE = 'prospect-demos';
@@ -34,7 +35,7 @@ const ROUTES = ['seller', 'reseller', 'affiliate', 'chamber', 'owner'] as const;
 const VISITOR = 'visitor';
 const KIT = /^[a-z][a-z0-9-]{0,39}$/;
 const CODE = /^p_[A-Za-z0-9_-]{16}$/;
-const FILE = /^((logo|photo-[1-4]|item-[1-8])\.(png|jpg|webp|gif|svg)|font-[12]-(400|700)\.woff2)$/;
+const FILE = /^((logo|photo-[1-4]|item-[1-8])\.(png|jpg|webp|gif|svg)|font-[12]-(400|700)\.woff2|copy\.json)$/;
 const MAX_IMPORT = 200;
 /** A business's own page on its demo site, for the board: what the finder or the list said about it. */
 type ProspectDetails = Omit<CrmProspect, 'id' | 'name'>;
@@ -42,7 +43,7 @@ const MAX_FILE = 5 * 1024 ** 2;
 const MAX_ITEMS = 8;
 const MAX_PHOTOS = 4;
 const IMAGE_TYPES: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif', 'image/svg+xml': 'svg' };
-const FILE_TYPES: Record<string, string> = { ...Object.fromEntries(Object.entries(IMAGE_TYPES).map(([type, ext]) => [ext, type])), woff2: 'font/woff2' };
+const FILE_TYPES: Record<string, string> = { ...Object.fromEntries(Object.entries(IMAGE_TYPES).map(([type, ext]) => [ext, type])), woff2: 'font/woff2', json: 'application/json' };
 /** Open-licence fonts by name, with their files (fontsource.org; it has no official client, so this is a plain GET). */
 const FONTSOURCE = 'https://api.fontsource.org/v1/fonts/';
 const FONT_WEIGHTS = [400, 700] as const;
@@ -463,6 +464,8 @@ export function publicProspectDemoRoutes(deps: Pick<Deps, 'pool' | 'provisioner'
 export interface VisitorLimits {
   readsPerMonth: number;
   readsPerDay: number;
+  /** Firecrawl credits all visitors' reads and copies may spend in a month (VISITOR_CREDITS_PER_MONTH). */
+  creditsPerMonth: number;
 }
 
 /** A failed read of the same website may be tried again after this long. */
@@ -474,7 +477,7 @@ const RETRY_AFTER_MS = 60 * 60 * 1000;
  * visitor with the same site gets the first read), a few per address a day and a number a month for everyone. The
  * demo reads the result from GET /demos/prospects/:code once its statusCode is 1.
  */
-export function publicVisitorReadRoutes(deps: Pick<Deps, 'pool' | 'boss'>, limitsOf: () => VisitorLimits) {
+export function publicVisitorReadRoutes(deps: Pick<Deps, 'pool' | 'boss'>, base: BaseOf, limitsOf: () => VisitorLimits) {
   const app = new Hono<AppEnv>();
   const headers = { ...PUBLIC_HEADERS, 'Cache-Control': 'no-store' };
   const answer = (c: Context<AppEnv>, r: Pick<Row, 'code' | 'status' | 'error'>, status: 200 | 202) => c.json({ code: r.code, statusCode: r.status, error: r.error }, status, headers);
@@ -520,6 +523,8 @@ export function publicVisitorReadRoutes(deps: Pick<Deps, 'pool' | 'boss'>, limit
     if (!rows[0]) return c.json({ statusCode: 404, message: 'Not found' }, 404, headers);
     return answer(c, rows[0], 200);
   });
+  // A copy of the visitor's website, once it is read (src/visitorcopies.ts).
+  app.route('/', visitorCopyRoutes(deps, base, () => limitsOf().creditsPerMonth));
   return app;
 }
 
@@ -792,16 +797,6 @@ async function gather(website: string, readers: ProspectReaders, visitorCredits?
   return { brand, report, files: [...images, ...fonts], credits };
 }
 
-/** Credits visitors' reads spent this calendar month. */
-async function visitorCreditsUsed(pool: Pool, now = new Date()) {
-  const month = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-  const { rows } = await pool.query<{ used: string | null }>(
-    'SELECT sum(credits_used) AS used FROM prospect_demos WHERE product_id IS NULL AND route = $1 AND date_created >= $2',
-    [VISITOR, month],
-  );
-  return Number(rows[0]?.used ?? 0);
-}
-
 /** Copies the logo, photos and item pictures, and puts their file names in the brand. */
 async function copyImages(get: typeof fetch, brand: ProspectBrand, found: Extracted, photoList: unknown[]) {
   const page = brand.source;
@@ -898,7 +893,7 @@ async function saveRead(pool: Pool, provisioner: Provisioner, row: Row & { files
   const { brand, report, files } = read;
   for (const f of files) await provisioner.putProspectFile({ code: row.code, name: f.name, body: f.body, contentType: f.type });
   const names = files.map((f) => f.name);
-  await provisioner.deleteProspectFiles({ code: row.code, names: row.files.filter((n) => !names.includes(n)) });
+  await provisioner.deleteProspectFiles({ code: row.code, names: row.files.filter((n) => !names.includes(n) && n !== COPY_FILE) });
   const siteType = row.site_type_auto ? siteTypeFor(brand.site?.features ?? []) : row.site_type;
   await pool.query(
     'UPDATE prospect_demos SET status = $2, brand = $3, report = $4, site_type = $5, files = $6, error = NULL, date_gathered = now() WHERE id = $1',

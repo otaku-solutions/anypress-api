@@ -40,6 +40,8 @@ export interface ReadSummary {
   creditsUsed: number;
   /** True when the site was too big to read whole, so only its main pages were read. */
   mainPagesOnly: boolean;
+  /** The pages read, the home page first: what "A copy of my website" copies (src/copyread.ts). */
+  pages: string[];
 }
 
 const ABOUT_RE = /\/(about|about-us|our-story|story|who-we-are|team|our-team)\/?$/i;
@@ -110,6 +112,7 @@ export function summaryOf(bundle: ReferenceBundle): ReadSummary {
     skipped: c?.skipped ?? 0,
     creditsUsed: c?.creditsUsed ?? 0,
     mainPagesOnly: !!c?.urls.some((u) => u.reason?.startsWith('not read: main pages only')),
+    pages: bundle.pages.map((p) => p.url),
   };
 }
 

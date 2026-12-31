@@ -7,6 +7,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { createAjv } from '../src/openapi.ts';
 import { claimPlatformProspects, siteTypeFor, startProspectDemos, type ProspectReaders } from '../src/prospectdemos.ts';
+import { startVisitorCopies } from '../src/visitorcopies.ts';
+import type { CopyFirecrawl, CopyReadOptions } from '../src/copyread.ts';
 import { setup, TEST_ADMIN_TOKEN, waitFor, type TestContext } from './helpers.ts';
 
 const adminSpec: any = parse(readFileSync(new URL('../openapi/admin/admin-api.yaml', import.meta.url), 'utf8'));
@@ -58,6 +60,9 @@ const loavesPage = (url: string) => {
 };
 const LOAVES = ['/', '/about', '/contact', '/book', '/news/new-rye'];
 let visitorCredits = 0;
+/** The copies' reader stands in for Firecrawl's browser (its own tests: test/copyread.test.ts): what it was asked for. */
+const copied: Array<{ urls: string[]; options: CopyReadOptions }> = [];
+let copyFails = false;
 
 const firecrawl = {
   scrape: async (url: string, options: any) => {
@@ -123,6 +128,16 @@ beforeAll(async () => {
   t = await setup();
   t.deps.config.prospects = { searchesPerMonth: 10, readsPerMonth: 4 };
   await startProspectDemos(t.boss, t.pool, t.provisioner, { firecrawl: firecrawl as unknown as NonNullable<ProspectReaders['firecrawl']>, download: fetchImage, page, site, pollMs: 1 }, { pollingIntervalSeconds: 0.5, notifyPollingIntervalSeconds: 0.5, log: { error: () => {} }, visitorCredits: () => visitorCredits });
+  await startVisitorCopies(t.boss, t.pool, t.provisioner, {} as CopyFirecrawl, {
+    pollingIntervalSeconds: 0.5,
+    log: { error: () => {} },
+    creditsPerMonth: () => visitorCredits,
+    read: async (_firecrawl, urls, options = {}) => {
+      copied.push({ urls, options });
+      if (copyFails) throw new Error('browser gone');
+      return { url: urls[0]!, pages: { home: { url: urls[0]!, title: 'Loaves', css: [], blocks: [{ name: 'core/heading', attrs: { level: 1, content: 'Loaves' } }], menus: {}, media: [], left: [] } }, failed: [], requests: 40, credits: 12 };
+    },
+  });
 });
 afterAll(() => t.close());
 
@@ -416,6 +431,74 @@ describe("visitors' own websites on /try", () => {
     const only: any = await (await t.call('GET', `/demos/prospects/${home.code}`, { auth: null })).json();
     expect(only.brand.read).toBeUndefined();
     expect(only.brand.parts).toMatchObject({ name: { status: 'found', from: [only.brand.source] }, about: { status: 'missing' }, blog: { status: 'missing' } });
+    visitorCredits = 0;
+  });
+});
+
+describe("a copy of a visitor's website", () => {
+  const visit = (website: string, ip: string) => t.call('POST', '/demos/visitors', { auth: null, body: { website }, headers: { 'x-real-ip': ip } });
+  const ask = (code: string) => t.call('POST', `/demos/visitors/${code}/copy`, { auth: null });
+  const copyOf = async (code: string) => (await t.call('GET', `/demos/visitors/${code}/copy`, { auth: null })).json() as Promise<any>;
+  const made = (code: string) => waitFor(async () => ((await copyOf(code)).statusCode !== 0 ? copyOf(code) : null));
+
+  it('copies the pages the read found, from the visitors\' credits, once', async () => {
+    t.deps.config.prospects = { searchesPerMonth: 10, readsPerMonth: 50, visitorReadsPerMonth: 100, visitorReadsPerDay: 5, visitorCreditsPerMonth: 1000 };
+    visitorCredits = 1000;
+    const { code } = (await (await visit('https://loaves.example/', '192.0.2.40')).json()) as any;
+    expect((await copyOf(code)).statusCode).toBe(404);
+    expect((await t.call('POST', '/demos/visitors/p_nopenopenopenope/copy', { auth: null })).status).toBe(404);
+    const { rows: before } = await t.pool.query('SELECT credits_used FROM prospect_demos WHERE code = $1', [code]);
+
+    const res = await ask(code);
+    expect(res.status).toBe(202);
+    expect(res.headers.get('access-control-allow-origin')).toBe('*');
+    const done: any = await made(code);
+    valid('VisitorCopy', done);
+    expect(done).toMatchObject({ code, statusCode: 1, error: null, pages: 1 });
+    expect(done.file).toMatch(new RegExp(`/demos/prospects/${code}/files/copy\\.json$`));
+    // The home page first, then the other pages the read found; the browser time the credits left pay for.
+    expect(copied[0]!.urls[0]).toBe('https://loaves.example/');
+    expect([...copied[0]!.urls].sort()).toEqual(LOAVES.map((p) => `https://loaves.example${p}`).sort());
+    expect(copied[0]!.options.budgetSeconds).toBe(120 * 30);
+    const { rows } = await t.pool.query('SELECT credits_used FROM prospect_demos WHERE code = $1', [code]);
+    expect(rows[0].credits_used).toBe(before[0].credits_used + 12);
+    const file = await t.call('GET', `/demos/prospects/${code}/files/copy.json`, { auth: null });
+    expect(file.headers.get('content-type')).toBe('application/json');
+    expect(((await file.json()) as any).pages.home.title).toBe('Loaves');
+
+    // Asked again: the same copy, no new read.
+    expect((await ask(code)).status).toBe(200);
+    expect(copied).toHaveLength(1);
+  });
+
+  it('waits for the read, and needs credits left', async () => {
+    visitorCredits = 0;
+    const { code } = (await (await visit('https://gone.example/', '192.0.2.50')).json()) as any;
+    await waitFor(async () => ((await (await t.call('GET', `/demos/visitors/${code}`, { auth: null })).json()) as any).statusCode !== 0 || null);
+    expect((await ask(code)).status).toBe(409);
+    const boba = (await (await visit('https://boba.example/', '192.0.2.51')).json()) as any;
+    const used = await t.pool.query("SELECT sum(credits_used)::int AS used FROM prospect_demos WHERE product_id IS NULL AND route = 'visitor'");
+    t.deps.config.prospects!.visitorCreditsPerMonth = used.rows[0].used + 19;
+    const refused = await ask(boba.code);
+    expect(refused.status).toBe(429);
+    expect(((await refused.json()) as any).message).toContain('this month');
+  });
+
+  it('says when a copy failed, and tries again only after an hour', async () => {
+    const boba = (await (await visit('https://boba.example/', '192.0.2.51')).json()) as any;
+    t.deps.config.prospects!.visitorCreditsPerMonth = 100_000;
+    visitorCredits = 100_000;
+    copyFails = true;
+    expect((await ask(boba.code)).status).toBe(202);
+    expect(await made(boba.code)).toMatchObject({ statusCode: 2, error: "The website couldn't be copied. Try again in an hour.", file: null });
+    const calls = copied.length;
+    expect((await ask(boba.code)).status).toBe(200);
+    expect(copied).toHaveLength(calls);
+    copyFails = false;
+    await t.pool.query("UPDATE prospect_demos SET copy_requested = now() - interval '2 hours' WHERE code = $1", [boba.code]);
+    expect((await ask(boba.code)).status).toBe(202);
+    expect(await made(boba.code)).toMatchObject({ statusCode: 1 });
+    expect(copied.at(-1)!.urls).toEqual(['https://boba.example/']);
     visitorCredits = 0;
   });
 });

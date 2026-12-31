@@ -228,7 +228,11 @@ export function createApp(deps: Deps) {
   // A visitor's own website, read for their demo on anypress.io/try (src/prospectdemos.ts). No key; capped reads.
   app.route(
     '/demos/visitors',
-    publicVisitorReadRoutes(deps, () => ({ readsPerMonth: deps.config.prospects?.visitorReadsPerMonth ?? 0, readsPerDay: deps.config.prospects?.visitorReadsPerDay ?? 0 })),
+    publicVisitorReadRoutes(deps, (c) => publicBase(c, deps.config.publicUrl), () => ({
+      readsPerMonth: deps.config.prospects?.visitorReadsPerMonth ?? 0,
+      readsPerDay: deps.config.prospects?.visitorReadsPerDay ?? 0,
+      creditsPerMonth: deps.config.prospects?.visitorCreditsPerMonth ?? 0,
+    })),
   );
   // Playground previews of a storefront's template (src/templatepreview.ts). No API key: the code is the key.
   app.route('/demos/templates', publicTemplatePreviewRoutes(deps));

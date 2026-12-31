@@ -96,7 +96,7 @@ export interface paths {
         put?: never;
         /**
          * A Playground link to try one site type's template
-         * @description A private link to WordPress Playground on demo.anypress.site: a new store of this site type as the template makes it, with the plugin choices and template content for it, the way a store gets them. It runs in the browser; nothing is made on the server. The link is the same each time and always shows what is saved now. Premium plugins (uploads) are left out of it, as they are not public; leftOut names them. Back-office sites have no preview.
+         * @description A private link to WordPress Playground on demo.anypress.site: a new store of this site type as the template makes it, with the plugin choices and template content for it, the way a store gets them. It runs in the browser; nothing is made on the server. The link is the same each time and always shows what is saved now. Premium plugins (uploads) are left out of it, as they are not public; leftOut names them. Headless sites have no preview.
          */
         post: operations["previewTemplateContent"];
         delete?: never;
@@ -114,7 +114,7 @@ export interface components {
             message: string;
         };
         /** @enum {string} */
-        SiteType: "website" | "bookings" | "online-store" | "community" | "everything" | "back-office" | "store" | "highlevel";
+        SiteType: "website" | "bookings" | "online-store" | "community" | "everything" | "headless" | "store" | "highlevel";
         Page: {
             title: string;
             slug: string;

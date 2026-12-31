@@ -4,6 +4,7 @@ All notable changes to `waas-provisioning-sdk` are listed here. Versions follow 
 
 ## Unreleased
 
+- `HeadlessTagNames`: the tag names type for a Headless store (the Back Office site type's new name). `BackOfficeTagNames` still works and means the same.
 - `templateContent`: a storefront's own template per site type (`list`, `get`, `set`, `delete`), its Playground link (`preview`) and using it for the stores (`use`) (`/v1/template-content`).
 - `pluginChoices`: plugins added to a storefront's stores or switched off (`list`, `search`, `set`, `delete`) (`/v1/plugin-choices`).
 

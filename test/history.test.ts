@@ -84,18 +84,29 @@ describe('History', () => {
     expect((await retype('online-store')).status).toBe(200);
   });
 
-  it('turns History on for a Back Office store too', async () => {
-    const tenant = await newTenant('Clip Studio', 'back-office');
+  it('turns History on for a Headless store too', async () => {
+    const tenant = await newTenant('Clip Studio', 'headless');
     expect((await setHistory(`tenantId=${tenant.id}`, { history: true })).status).toBe(200);
     await waitFor(async () => (await getTenant(tenant.externalId)).statusCode === Status.Done);
     expect(t.provisioner.stores.get(tenant.id)!.history).toBe(true);
+  });
+
+  it('saves a store sent as Back Office, the old name, as Headless and lets it have History', async () => {
+    const tenant = await newTenant('Old Name Studio', 'back-office');
+    const { rows } = await t.pool.query(`SELECT php_constants -> 'ANYPRESS_TENANT_ROLES' ->> 'value' AS roles FROM tenants WHERE id = $1`, [tenant.id]);
+    expect(rows[0].roles).toBe('headless');
+    expect((await t.call('PUT', `/v1/tenants?tenantId=${tenant.id}`, { body: { phpConstants: { ANYPRESS_TENANT_ROLES: { value: 'website, back-office', isPrivate: false } } } })).status).toBe(200);
+    await waitFor(async () => (await getTenant(tenant.externalId)).statusCode === Status.Done);
+    const after = await t.pool.query(`SELECT php_constants -> 'ANYPRESS_TENANT_ROLES' ->> 'value' AS roles FROM tenants WHERE id = $1`, [tenant.id]);
+    expect(after.rows[0].roles).toBe('website,headless');
+    expect((await setHistory(`tenantId=${tenant.id}`, { history: true })).status).toBe(200);
   });
 
   it('is for website stores only, and refuses a busy store and bad bodies', async () => {
     const shop = await newTenant('Gadget Shop', 'online-store');
     const res = await setHistory(`tenantId=${shop.id}`, { history: true });
     expect(res.status).toBe(400);
-    expect(((await res.json()) as { message: string }).message).toMatch(/website and Back Office stores/);
+    expect(((await res.json()) as { message: string }).message).toMatch(/website and Headless stores/);
 
     // A site moved in keeps its own plugins, and a store with no site type could be anything.
     const moved = await newTenant('Moved Bakery', 'website');

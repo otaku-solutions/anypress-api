@@ -1,11 +1,11 @@
-// The SDK's Back Office helper (sdk/typescript/src/back-office.ts): Stripe events, signed and checked by Stripe's own
+// The SDK's Headless helper (sdk/typescript/src/headless.ts): Stripe events, signed and checked by Stripe's own
 // SDK as an app's webhook handler would, turned into FluentCRM incoming-webhook updates.
 import Stripe from 'stripe';
 import { describe, expect, it, vi } from 'vitest';
 import { contactUpdateFromStripe, sendContactUpdate, tagTimes } from '../sdk/typescript/src/index.ts';
 
-const stripe = new Stripe('sk_test_back_office');
-const SECRET = 'whsec_back_office_test';
+const stripe = new Stripe('sk_test_headless');
+const SECRET = 'whsec_headless_test';
 
 /** What an app's handler gets: a payload signed by Stripe, checked with constructEvent. */
 function received(type: string, object: object): Stripe.Event {

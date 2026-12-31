@@ -45,8 +45,30 @@ export function siteTypesOf(stored: StoredPhpConstants | null | undefined): stri
   if (!c || c.isPrivate) return [];
   return c.value
     .split(',')
-    .map((type) => type.trim())
+    .map((type) => currentSiteType(type.trim()))
     .filter(Boolean);
+}
+
+/** Site types by an older name: Back Office is called Headless now. AnyPress Client reads the old name the same way. */
+const OLD_SITE_TYPE_NAMES: Record<string, string> = { 'back-office': 'headless' };
+
+/** A site type (a roles.json key) by its current name. */
+function currentSiteType(type: string): string {
+  return OLD_SITE_TYPE_NAMES[type] ?? type;
+}
+
+/**
+ * The phpConstants with their public ANYPRESS_TENANT_ROLES under the site types' current names, so a storefront
+ * still sending `back-office` saves `headless`. Anything else is returned as it came.
+ */
+export function withCurrentSiteTypes<T extends { value: string; isPrivate?: boolean }>(constants: Record<string, T>): Record<string, T> {
+  const roles = constants.ANYPRESS_TENANT_ROLES;
+  if (!roles || roles.isPrivate || typeof roles.value !== 'string') return constants;
+  const value = roles.value
+    .split(',')
+    .map((type) => currentSiteType(type.trim()))
+    .join(',');
+  return value === roles.value ? constants : { ...constants, ANYPRESS_TENANT_ROLES: { ...roles, value } };
 }
 
 const HOSTNAME = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
@@ -270,10 +292,10 @@ export async function suspendTenant(pool: Pool, boss: PgBoss, tenant: TenantRef,
  * for what the store already has changes nothing.
  */
 /** The site types History is for: no shop plugins, whose orders an undo must never touch. */
-const HISTORY_SITE_TYPES = new Set(['website', 'back-office']);
+const HISTORY_SITE_TYPES = new Set(['website', 'headless']);
 
 /**
- * History only for a store whose site types are Website or Back Office and that runs AnyPress's own code: a site
+ * History only for a store whose site types are Website or Headless and that runs AnyPress's own code: a site
  * moved in keeps its own plugins (a shop's orders among them), and undo must never put back an order. The
  * platform's own admins may turn it on for any store (setTenantHistory's anyStore), after checking it on Dolt.
  */
@@ -298,7 +320,7 @@ export async function keepHistoryAllowed(client: Client, tenantId: string, chang
   // may have none).
   const same = (c: StoredPhpConstants | null | undefined) => JSON.stringify(siteTypesOf(c)) + String(!!c?.ANYPRESS_TENANT_ROLES?.isPrivate);
   if (row?.history && same(row.php_constants) !== same(after) && !historyAllowed({ ...row, php_constants: after })) {
-    throw badRequest('This store has History on, which is for website and Back Office stores only: turn History off before changing its site type');
+    throw badRequest('This store has History on, which is for website and Headless stores only: turn History off before changing its site type');
   }
 }
 
@@ -317,7 +339,7 @@ export async function setTenantHistory(
     );
     const now = rows[0] ?? tenant;
     if (now.history === history) return;
-    if (history && !anyStore && !historyAllowed(now)) throw badRequest('History is for website and Back Office stores built by AnyPress for now');
+    if (history && !anyStore && !historyAllowed(now)) throw badRequest('History is for website and Headless stores built by AnyPress for now');
     if (now.status === Status.Pending) throw conflict(`Tenant ${tenant.external_id} is busy with another change; try again when it is done`);
     await client.query('UPDATE tenants SET history = $2, status = $3, date_changed = now() WHERE id = $1', [tenant.id, history, Status.Pending]);
     await enqueue(boss, client, { type: 'tenant.history', tenantId: tenant.id, history });

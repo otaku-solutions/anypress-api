@@ -9,9 +9,8 @@
  * - seller, affiliate: the site stays the sample business, a site they could make or recommend for their customers,
  *   in their kit.
  * - visitor: a visitor on /try ("Make it yours"): what was read from their website, or what they typed (name,
- *   tagline, logo, colour, kit), written by the page in the browser; a logo they chose is a file in the demo. Their
- *   name and tagline go into the sample's opening, followed by what their website offers, and the site keeps
- *   everything of the site type they picked.
+ *   tagline, logo, colour, kit), written by the page in the browser; a logo they chose is a file in the demo. Every
+ *   part of the site is built from that alone (visitor.php): nothing of the sample business shows.
  * Every page gets a bar saying who the demo was made for. The rest of the sample stays, so every screen still works.
  */
 $prospect = json_decode((string) file_get_contents(ANYPRESS_PROSPECT), true);
@@ -23,35 +22,7 @@ $company = (string) $prospect['company'];
 $route = (string) ($prospect['route'] ?? 'owner');
 $ownSite = in_array($route, ['owner', 'chamber', 'reseller', 'visitor'], true);
 
-/** A colour's relative luminance (WCAG), from #rrggbb. Null for anything else. */
-function anypress_prospect_luminance(string $hex): ?float
-{
-    if (!preg_match('/^#([0-9a-f]{6})$/i', $hex, $m)) {
-        return null;
-    }
-    $channels = array_map(static function (string $pair): float {
-        $c = hexdec($pair) / 255;
-        return $c <= 0.03928 ? $c / 12.92 : (($c + 0.055) / 1.055) ** 2.4;
-    }, str_split($m[1], 2));
-    return 0.2126 * $channels[0] + 0.7152 * $channels[1] + 0.0722 * $channels[2];
-}
-
-/** Whether white text can sit on the colour (WCAG AA for normal text). */
-function anypress_prospect_takes_white(string $hex): bool
-{
-    $l = anypress_prospect_luminance($hex);
-    return $l !== null && 1.05 / ($l + 0.05) >= 4.5;
-}
-
-/** A soft tint of the colour, for backgrounds next to it. */
-function anypress_prospect_tint(string $hex, float $white = 0.88): string
-{
-    $out = '#';
-    foreach (str_split(substr($hex, 1), 2) as $pair) {
-        $out .= str_pad(dechex((int) round(hexdec($pair) + (255 - hexdec($pair)) * $white)), 2, '0', STR_PAD_LEFT);
-    }
-    return $out;
-}
+require_once __DIR__ . '/colours.php';
 
 /** The folder a visitor's own files (their logo) are written to in the demo. */
 const ANYPRESS_PROSPECT_UPLOADS = '/wordpress/anypress-prospect/';
@@ -59,6 +30,10 @@ const ANYPRESS_PROSPECT_UPLOADS = '/wordpress/anypress-prospect/';
 /** Copies an image (a web address, or a visitor's file in the demo) into the media library. Answers its id, or 0. */
 function anypress_prospect_media(?string $url, string $title): int
 {
+    static $copied = [];
+    if ($url && isset($copied[$url])) {
+        return $copied[$url];
+    }
     require_once ABSPATH . 'wp-admin/includes/file.php';
     require_once ABSPATH . 'wp-admin/includes/media.php';
     require_once ABSPATH . 'wp-admin/includes/image.php';
@@ -73,13 +48,53 @@ function anypress_prospect_media(?string $url, string $title): int
     if (is_wp_error($file)) {
         return 0;
     }
-    $id = media_handle_sideload(['name' => sanitize_title($title) . '-' . basename((string) wp_parse_url($url, PHP_URL_PATH)), 'tmp_name' => $file], 0, $title);
+    // An SVG logo (WordPress takes none): kept only when it is a plain drawing, with no script, links or embedded page.
+    $svg = (string) file_get_contents($file, false, null, 0, 512);
+    $isSvg = str_contains($svg, '<svg') || str_ends_with(strtolower((string) wp_parse_url($url, PHP_URL_PATH)), '.svg');
+    if ($isSvg && !anypress_prospect_plain_svg((string) file_get_contents($file))) {
+        @unlink($file);
+        return 0;
+    }
+    $allowSvg = static fn (array $mimes): array => $mimes + ['svg' => 'image/svg+xml'];
+    $checkSvg = static fn (array $data, $f, string $filename): array => str_ends_with(strtolower($filename), '.svg') ? ['ext' => 'svg', 'type' => 'image/svg+xml', 'proper_filename' => $data['proper_filename'] ?? false] : $data;
+    if ($isSvg) {
+        add_filter('upload_mimes', $allowSvg);
+        add_filter('wp_check_filetype_and_ext', $checkSvg, 10, 3);
+    }
+    $base = basename((string) wp_parse_url($url, PHP_URL_PATH));
+    $base = $isSvg && !str_ends_with(strtolower($base), '.svg') ? $base . '.svg' : $base;
+    $id = media_handle_sideload(['name' => sanitize_title($title) . '-' . $base, 'tmp_name' => $file], 0, $title);
+    if ($isSvg) {
+        remove_filter('upload_mimes', $allowSvg);
+        remove_filter('wp_check_filetype_and_ext', $checkSvg, 10);
+    }
     if (is_wp_error($id)) {
         @unlink($file);
         return 0;
     }
     update_post_meta($id, '_wp_attachment_image_alt', $title);
-    return (int) $id;
+    return $copied[$url] = (int) $id;
+}
+
+/**
+ * A printed price in cents: "$1,234.50" and "1.234,50 €" are both 123450; a comma or point before one or two last
+ * digits is the decimal mark, any other is a thousands separator.
+ */
+function anypress_prospect_cents(string $price): int
+{
+    if (!preg_match('/\d[\d.,\s]*/', $price, $m)) {
+        return 0;
+    }
+    $number = preg_replace('/\s+/', '', rtrim($m[0], '., '));
+    $cents = preg_match('/^(.*\d)[.,](\d{1,2})$/', $number, $d) ? str_pad($d[2], 2, '0') : '00';
+    $whole = preg_replace('/\D/', '', $d[1] ?? $number);
+    return (int) $whole * 100 + (int) $cents;
+}
+
+/** Whether an SVG is a plain drawing: no script, event handlers, links out, embedded pages or entities. */
+function anypress_prospect_plain_svg(string $svg): bool
+{
+    return str_contains($svg, '<svg') && !preg_match('#<\s*(?:[a-z][\w.-]*:)?(script|foreignObject|iframe|embed|object)\b|\bon[a-z]+\s*=|javascript:|@import|<!ENTITY|<!DOCTYPE|xlink:href\s*=\s*["\']\s*(?!\#)|\bhref\s*=\s*["\']\s*(?!\#)#i', $svg);
 }
 
 /** Whether a logo is light (white or pale on a see-through background), so it needs a dark place to sit. */
@@ -109,10 +124,38 @@ function anypress_prospect_light_logo(int $id): bool
     return $seen > 0 && $sum / $seen > 0.75;
 }
 
+/** A visitor's photos that read well on a page, widest first: none smaller than 600 pixels across, none tall and thin. */
+function anypress_prospect_photo_ids(array $urls, string $name): array
+{
+    $good = [];
+    foreach (array_slice(array_values($urls), 0, 8) as $n => $url) {
+        $id = anypress_prospect_media(is_string($url) ? $url : null, $name . ' photo ' . ($n + 1));
+        $meta = $id ? wp_get_attachment_metadata($id) : [];
+        $w = (int) ($meta['width'] ?? 0);
+        $h = (int) ($meta['height'] ?? 0);
+        if ($w >= 600 && $h > 0 && $w / $h >= 0.75 && $w / $h <= 2.6) {
+            $good[$id] = $w / $h;
+        }
+    }
+    arsort($good);
+    return array_keys($good);
+}
+
 // The kit the demo was planned in, then the business's own brand colour on top (only where white text stays readable
 // on it, as the theme's buttons need).
 $user = WP_Theme_JSON_Resolver::get_user_global_styles_post_id();
 $styles = json_decode((string) get_post_field('post_content', $user), true) ?: [];
+// Each answer starts from the palette the demo had before the first one, so an earlier answer's colours never stay.
+$before = get_option('anypress_prospect_palette');
+if ($before === false) {
+    $before = $styles['settings']['color']['palette'] ?? '';
+    update_option('anypress_prospect_palette', $before, false);
+}
+if ($before) {
+    $styles['settings']['color']['palette'] = $before;
+} else {
+    unset($styles['settings']['color']['palette']);
+}
 $kitFile = !empty($prospect['kit']) && preg_match('/^[a-z0-9-]+$/', (string) $prospect['kit']) ? get_theme_file_path('styles/kit-' . $prospect['kit'] . '.json') : '';
 if ($kitFile && is_file($kitFile)) {
     $kit = json_decode((string) file_get_contents($kitFile), true) ?: [];
@@ -120,27 +163,29 @@ if ($kitFile && is_file($kitFile)) {
     unset($styles['settings']['color']['palette']);
     $styles = array_replace_recursive($styles, array_intersect_key($kit, array_flip(['settings', 'styles'])));
 }
-$primary = '';
-foreach (['primary', 'accent', 'secondary', 'textPrimary'] as $role) {
-    $hex = strtolower((string) ($brand['colors'][$role] ?? ''));
-    if ($ownSite && anypress_prospect_takes_white($hex)) {
-        $primary = $hex;
-        break;
-    }
-}
-if ($primary) {
+$colours = $ownSite ? anypress_prospect_colours(is_array($brand['colors'] ?? null) ? $brand['colors'] : []) : ['primary' => '', 'alt' => '', 'own' => false];
+$primary = $colours['primary'];
+$alt = $colours['alt'];
+if ($primary || $alt) {
     $stored = $styles['settings']['color']['palette'] ?? null;
     $palette = is_array($stored['theme'] ?? null) ? $stored['theme'] : (is_array($stored) && array_is_list($stored) && $stored ? $stored : wp_get_global_settings(['color', 'palette', 'theme']));
-    $palette = array_map(static function (array $c) use ($primary): array {
-        if ($c['slug'] === 'primary') {
+    $palette = array_map(static function (array $c) use ($primary, $alt): array {
+        if ($primary && $c['slug'] === 'primary') {
             $c['color'] = $primary;
-        } elseif ($c['slug'] === 'primary-accent') {
+        } elseif ($primary && $c['slug'] === 'primary-accent') {
             $c['color'] = anypress_prospect_tint($primary);
+        } elseif ($alt && $c['slug'] === 'primary-alt') {
+            $c['color'] = $alt;
+        } elseif ($alt && $c['slug'] === 'primary-alt-accent') {
+            $c['color'] = anypress_prospect_shade($alt, 0.8);
         }
         return $c;
     }, $palette);
     $styles['settings']['color']['palette'] = $palette;
 }
+// Fluent Forms buttons (the sign-up, the contact form) in the brand colour too, not Fluent Forms' own blue.
+$formCss = '.fluentform .ff-btn-submit:not(.ff_btn_no_style){background-color:var(--wp--preset--color--primary)!important;color:var(--wp--preset--color--base)!important}';
+$styles['styles']['css'] = trim(str_replace($formCss, '', (string) ($styles['styles']['css'] ?? '')) . ($primary ? "\n" . $formCss : ''));
 // Their own fonts, where the website's are open-licence and the API copied them: headings in the first, text in the
 // second (or the first again).
 $faces = [];
@@ -213,10 +258,22 @@ if (defined('FLUENTCART_VERSION')) {
 // The logo in the header, unless it is pale (made for a dark header): then the header shows the name, and the logo
 // sits on the dark opening section of the home page.
 $logo = anypress_prospect_media($brand['logo'] ?? null, $name . ' logo');
+if ($logo) {
+    // Which file is their logo, for the visitor check.
+    update_post_meta($logo, '_anypress_prospect_logo', (string) $brand['logo']);
+}
 $lightLogo = $logo && anypress_prospect_light_logo($logo);
 if ($logo && !$lightLogo) {
     update_option('site_logo', $logo);
     set_theme_mod('custom_logo', $logo);
+}
+
+// A visitor on /try: every part of the site built from what their website gave, one part at a time (visitor.php).
+if ($route === 'visitor') {
+    require_once __DIR__ . '/visitor.php';
+    $items = array_values(array_filter($brand['items'] ?? [], static fn ($i) => is_array($i) && !empty($i['name'])));
+    anypress_visitor_build((int) get_option('page_on_front'), $name, $brand, $items, $lightLogo ? $logo : 0);
+    return;
 }
 
 $e = static fn (string $text): string => esc_html($text);
@@ -274,44 +331,18 @@ if ($reach) {
 
 $front = (int) get_option('page_on_front');
 // The sections this part adds, by name: answers given again replace them.
-$ours = static fn (array $b): bool => in_array($b['attrs']['metadata']['name'] ?? '', ['Your opening', 'Your offer', 'Your photos', 'Your contact'], true);
-// A visitor's name and tagline take the place of the sample's in its opening (the Hero), which keeps its design and
-// takes their colour. Done again with new answers, it replaces the ones before.
-$heroDone = false;
-if ($front && $route === 'visitor') {
-    $page = array_values(array_filter(parse_blocks((string) get_post_field('post_content', $front)), static fn (array $b): bool => !$ours($b)));
-    foreach ($page as $i => $block) {
-        if (($block['attrs']['metadata']['name'] ?? '') !== 'Hero') {
-            continue;
-        }
-        $html = serialize_block($block);
-        $swap = static fn (string $tag, string $text) => static fn (string $html): string => (string) preg_replace_callback('#(<' . $tag . '\b[^>]*>).*?(</' . $tag . '>)#s', static fn (array $m): string => $m[1] . esc_html($text) . $m[2], $html, 1);
-        $html = $swap('h1', $name)($html);
-        if (!empty($brand['tagline'])) {
-            $html = $swap('p', (string) $brand['tagline'])($html);
-        }
-        $page[$i] = parse_blocks($html)[0];
-        // What their website showed (what they offer, photos, how to reach them) comes right after it.
-        array_splice($page, $i + 1, 0, parse_blocks(implode("\n\n", array_slice($blocks, 1))));
-        $heroDone = true;
-        break;
-    }
-    if ($heroDone) {
-        wp_update_post(['ID' => $front, 'post_content' => wp_slash(serialize_blocks($page))]);
-    }
-}
-if ($front && !$heroDone) {
-    // A visitor can change their answers: the opening they had before makes way for the new one.
+$ours = static fn (array $b): bool => in_array($b['attrs']['metadata']['name'] ?? '', ['Your opening', 'Your offer', 'Your about', 'Your photos', 'Your contact'], true);
+if ($front) {
     $before = array_filter(parse_blocks((string) get_post_field('post_content', $front)), static fn (array $b): bool => !$ours($b));
     wp_update_post(['ID' => $front, 'post_content' => wp_slash(serialize_blocks(array_values($before)))]);
     wp_update_post(['ID' => $front, 'post_content' => wp_slash(implode("\n\n", $blocks) . "\n\n" . get_post_field('post_content', $front))]);
 }
 
-// Only what their own website has (a visitor picked their site type, so theirs keeps all of it): when we know what it has, the shop, booking, community and blog of the sample
+// Only what their own website has: when we know what it has, the shop, booking, community and blog of the sample
 // leave the home page and the menu if their site has none of it. The sample's own opening goes too: theirs replaces it.
-$site = $ownSite && $route !== 'visitor' && is_array($brand['site'] ?? null) ? $brand['site'] : null;
+$site = is_array($brand['site'] ?? null) ? $brand['site'] : null;
 $has = static fn (string $feature): bool => !$site || in_array($feature, (array) ($site['features'] ?? []), true);
-if (($site || ($route === 'visitor' && !$heroDone)) && $front) {
+if ($site && $front) {
     $drop = static function (array $block) use ($has): bool {
         $name = $block['attrs']['metadata']['name'] ?? '';
         $anchor = $block['attrs']['anchor'] ?? '';
@@ -345,7 +376,7 @@ if ($menu) {
 if ($ownSite && $has('shop') && defined('FLUENTCART_VERSION') && class_exists('\\FluentCart\\App\\Services\\BulkProductInsertService')) {
     $made = [];
     foreach ($items as $i => $item) {
-        $cents = preg_match('/(\d[\d,]*)(?:\.(\d{1,2}))?/', (string) ($item['price'] ?? ''), $m) ? (int) str_replace(',', '', $m[1]) * 100 + (int) str_pad($m[2] ?? '0', 2, '0') : 0;
+        $cents = anypress_prospect_cents((string) ($item['price'] ?? ''));
         if ($cents <= 0) {
             continue;
         }
@@ -364,6 +395,7 @@ if ($ownSite && $has('shop') && defined('FLUENTCART_VERSION') && class_exists('\
             set_post_thumbnail($id, $picture);
         }
         if ($id) {
+            update_post_meta($id, '_anypress_prospect', 1);
             $made[] = $id;
         }
     }

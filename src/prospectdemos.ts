@@ -21,9 +21,10 @@ import type { Provisioner } from './provisioner/provisioner.ts';
 import { parseCrmProspect, type CrmProspect } from './prospectcrm.ts';
 import { publicFetch, publicFetchUpTo } from './publicfetch.ts';
 import { ensureQueue, NOTIFY_POLL_SECONDS } from './queue.ts';
-import { designFromBranding } from './referencesite.ts';
+import { designFromBranding, readWebsite, type SiteFirecrawl } from './referencesite.ts';
 import { clientIp } from './requestlog.ts';
 import { Status } from './status.ts';
+import { extrasOf, partsOf, summaryOf, withProducts, type PartName, type PartStatus, type ReadSummary, type VisitorExtras } from './visitorparts.ts';
 import { analyze, type Report } from './websitecheck.ts';
 
 const QUEUE = 'prospect-demos';
@@ -67,6 +68,10 @@ interface ProspectBrand {
   photos: string[];
   /** What the business sells or offers. A price only when the website prints one, word for word. */
   items: { name: string; description: string | null; price: string | null; image: string | null }[];
+  /** A visitor's read (anypress.io/try): what the rest of their website added, each part found or missing, and how much was read. */
+  extras?: VisitorExtras;
+  parts?: Record<PartName, PartStatus>;
+  read?: ReadSummary;
 }
 
 const FIELDS = { company: 200, website: 2000, kit: 40, label: 100, city: 100, notes: 4000 } as const;
@@ -492,12 +497,13 @@ export function publicVisitorReadRoutes(deps: Pick<Deps, 'pool' | 'boss'>, limit
     );
     if (used.rows[0]!.day >= limits.readsPerDay) throw new HttpError(429, "You've used today's website reads. Fill in the form instead, or try again tomorrow.");
     if (used.rows[0]!.month >= limits.readsPerMonth) throw new HttpError(429, "Website reads are used up for this month. Fill in the form instead.");
+    // A failed read is read again as a new one; what the failed one spent still counts this month.
     if (known) await deps.pool.query('DELETE FROM prospect_demos WHERE id = $1', [known.id]);
     const inserted = await deps.pool.query<Row>(
-      `INSERT INTO prospect_demos (product_id, code, company, website, route, site_type, site_type_auto, status, visitor_ip)
-       VALUES (NULL, $1, $2, $3, $4, 'website', true, $5, $6)
+      `INSERT INTO prospect_demos (product_id, code, company, website, route, site_type, site_type_auto, status, visitor_ip, credits_used)
+       VALUES (NULL, $1, $2, $3, $4, 'website', true, $5, $6, $7)
        ON CONFLICT (product_id, lower(website)) WHERE website IS NOT NULL DO NOTHING RETURNING *`,
-      [`p_${randomBytes(12).toString('base64url')}`, new URL(website).hostname.replace(/^www\./, ''), website, VISITOR, Status.Pending, ip],
+      [`p_${randomBytes(12).toString('base64url')}`, new URL(website).hostname.replace(/^www\./, ''), website, VISITOR, Status.Pending, ip, known?.credits_used ?? 0],
     );
     const row = inserted.rows[0];
     // Another visitor asked for the same site a moment ago: theirs is the read.
@@ -521,7 +527,12 @@ export function publicVisitorReadRoutes(deps: Pick<Deps, 'pool' | 'boss'>, limit
 
 /** What the job calls out to; tests replace them. */
 export interface ProspectReaders {
-  firecrawl?: Pick<Firecrawl, 'scrape'>;
+  /** A visitor's read uses the whole-site reader's calls too; the Sales Kit's reads only scrape. */
+  firecrawl?: Pick<Firecrawl, 'scrape'> & Partial<SiteFirecrawl>;
+  /** The whole-site reader's own GET for a site's sitemap and platform data; publicFetch by default. */
+  site?: typeof fetch;
+  /** How often a crawl or batch is checked on; tests make it short. */
+  pollMs?: number;
   /** Downloads one image or font file; a GET that never reaches a private address. */
   download?: typeof fetch;
   /** Our own timed request for the page, for the website check's speed and https checks; same rule. */
@@ -727,19 +738,68 @@ export function siteTypeFor(features: readonly string[]): (typeof SITE_TYPES)[nu
   return 'website';
 }
 
-/** Reads the website once, checks it, and copies its images and fonts. */
-async function gather(website: string, readers: ProspectReaders) {
+/** Pages a visitor's website is read whole up to (the owner's rule, 2026-12-29); past it, its main pages only. */
+const VISITOR_WHOLE_UP_TO = 20;
+/** Credits one visitor's read may spend on the rest of their website: up to 20 pages, the map and the home page. */
+const VISITOR_READ_CREDITS = 25;
+
+/**
+ * A visitor's read: the rest of their website, by the whole-site reader, for the parts the home page doesn't hold (their
+ * About page's words, phone, products, more photos). Answers the credits it spent.
+ */
+async function readRest(brand: ProspectBrand, found: Extracted, readers: ProspectReaders, credits: number): Promise<number> {
+  const fc = readers.firecrawl;
+  // Under 2 credits left is less than the reader's own start (the home page and the map): home page only.
+  if (credits < 2 || !fc?.map || !fc.startBatchScrape || !fc.startCrawl) return 0;
+  const spend = { credits: 0 };
+  const bundle = await readWebsite(
+    brand.source,
+    { maxPages: VISITOR_WHOLE_UP_TO + 1, credits, wholeUpTo: VISITOR_WHOLE_UP_TO, phonePicture: false },
+    { firecrawl: fc as SiteFirecrawl, get: readers.site ?? publicFetch, pollMs: readers.pollMs },
+    spend,
+  ).catch(() => null);
+  if (!bundle) return spend.credits;
+  const extras = extrasOf(bundle);
+  brand.extras = extras;
+  brand.read = summaryOf(bundle);
+  if (extras.about) brand.about = extras.about.text;
+  brand.phone ??= extras.phones[0] ?? null;
+  found.items = withProducts(found.items ?? [], extras.products);
+  found.photos = [...(found.photos ?? []), ...extras.photos];
+  return spend.credits;
+}
+
+
+/**
+ * Reads the website once, checks it, and copies its images and fonts. `visitorCredits` is what visitors' reads have
+ * left this month: the rest of a visitor's website is read with what the home page left of it, up to 25 credits.
+ */
+async function gather(website: string, readers: ProspectReaders, visitorCredits?: number) {
   const doc = await scrape(website, readers);
   const meta = doc.metadata ?? {};
   const found = (doc.json ?? {}) as Extracted;
   const brand = brandOf(doc, typeof meta.sourceURL === 'string' ? meta.sourceURL : website, found);
+  let credits = meta.creditsUsed ?? 5;
+  const visitor = visitorCredits !== undefined;
+  if (visitor) credits += await readRest(brand, found, readers, Math.min(VISITOR_READ_CREDITS, visitorCredits - credits));
   const get = readers.download ?? publicFetchUpTo(MAX_FILE + 1);
   const [report, images, fonts] = await Promise.all([
     checkSite(doc, website, readers.page ?? publicFetch),
     copyImages(get, brand, found, [...(found.photos ?? []), meta.ogImage]),
     copyFonts(get, brand),
   ]);
-  return { brand, report, files: [...images, ...fonts], credits: meta.creditsUsed ?? 5 };
+  if (visitor) brand.parts = partsOf(brand);
+  return { brand, report, files: [...images, ...fonts], credits };
+}
+
+/** Credits visitors' reads spent this calendar month. */
+async function visitorCreditsUsed(pool: Pool, now = new Date()) {
+  const month = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  const { rows } = await pool.query<{ used: string | null }>(
+    'SELECT sum(credits_used) AS used FROM prospect_demos WHERE product_id IS NULL AND route = $1 AND date_created >= $2',
+    [VISITOR, month],
+  );
+  return Number(rows[0]?.used ?? 0);
 }
 
 /** Copies the logo, photos and item pictures, and puts their file names in the brand. */
@@ -802,7 +862,18 @@ export async function startProspectDemos(
   pool: Pool,
   provisioner: Provisioner,
   readers: ProspectReaders,
-  { pollingIntervalSeconds = 2, notifyPollingIntervalSeconds = NOTIFY_POLL_SECONDS, log = console }: { pollingIntervalSeconds?: number; notifyPollingIntervalSeconds?: number; log?: Pick<Console, 'error'> } = {},
+  {
+    pollingIntervalSeconds = 2,
+    notifyPollingIntervalSeconds = NOTIFY_POLL_SECONDS,
+    log = console,
+    visitorCredits = () => 0,
+  }: {
+    pollingIntervalSeconds?: number;
+    notifyPollingIntervalSeconds?: number;
+    log?: Pick<Console, 'error'>;
+    /** Firecrawl credits all visitors' reads may spend each month (VISITOR_CREDITS_PER_MONTH). */
+    visitorCredits?: () => number;
+  } = {},
 ) {
   await ensureQueue(boss, QUEUE, { retryLimit: 0, expireInSeconds: 600, deleteAfterSeconds: 7 * 24 * 3600 });
   await boss.work(QUEUE, { includeMetadata: true, pollingIntervalSeconds, notifyPollingIntervalSeconds, localConcurrency: 4 }, async ([job]: JobWithMetadata<{ id: string }>[]) => {
@@ -811,7 +882,11 @@ export async function startProspectDemos(
     const row = rows[0];
     if (!row?.website) return;
     try {
-      await saveRead(pool, provisioner, row, await gather(row.website, readers));
+      const visitor = row.route === VISITOR && !row.product_id;
+      const read = await gather(row.website, readers, visitor ? visitorCredits() - (await visitorCreditsUsed(pool)) : undefined);
+      // What the read spent counts at once, so a failure to save it doesn't hand the credits back.
+      await pool.query('UPDATE prospect_demos SET credits_used = credits_used + $2 WHERE id = $1', [row.id, read.credits]);
+      await saveRead(pool, provisioner, row, read);
     } catch (err) {
       await failRead(pool, row.id, err, log);
     }
@@ -820,14 +895,14 @@ export async function startProspectDemos(
 
 /** Keeps what one read found: the files under the prospect's code, then the brand, report and site type. */
 async function saveRead(pool: Pool, provisioner: Provisioner, row: Row & { files: string[] }, read: Awaited<ReturnType<typeof gather>>) {
-  const { brand, report, files, credits } = read;
+  const { brand, report, files } = read;
   for (const f of files) await provisioner.putProspectFile({ code: row.code, name: f.name, body: f.body, contentType: f.type });
   const names = files.map((f) => f.name);
   await provisioner.deleteProspectFiles({ code: row.code, names: row.files.filter((n) => !names.includes(n)) });
   const siteType = row.site_type_auto ? siteTypeFor(brand.site?.features ?? []) : row.site_type;
   await pool.query(
-    'UPDATE prospect_demos SET status = $2, brand = $3, report = $4, site_type = $5, files = $6, error = NULL, credits_used = credits_used + $7, date_gathered = now() WHERE id = $1',
-    [row.id, Status.Done, JSON.stringify(brand), report ? JSON.stringify(report) : null, siteType, names, credits],
+    'UPDATE prospect_demos SET status = $2, brand = $3, report = $4, site_type = $5, files = $6, error = NULL, date_gathered = now() WHERE id = $1',
+    [row.id, Status.Done, JSON.stringify(brand), report ? JSON.stringify(report) : null, siteType, names],
   );
 }
 

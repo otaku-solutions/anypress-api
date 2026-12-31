@@ -77,7 +77,7 @@ await startReferences(boss, pool, { firecrawl, figmaToken: config.references?.fi
 // The Sales Kit's prospects (docs/prospect-demos.md): their websites read with the same Firecrawl key. AnyPress's own
 // list, from before lists belonged to a storefront, becomes its shop's.
 await claimPlatformProspects(pool, config.storeTemplateProductId);
-await startProspectDemos(boss, pool, provisioner, { firecrawl });
+await startProspectDemos(boss, pool, provisioner, { firecrawl }, { visitorCredits: () => config.prospects?.visitorCreditsPerMonth ?? 0 });
 // Nightly, one store's latest backup restored into a throwaway copy and checked (docs/store-backups.md), unless RESTORE_TEST=off.
 // Phone and computer alerts for the bell's important notices (src/push.ts); off without VAPID keys.
 configurePush(loadPushConfig(process.env, config.auth?.url));

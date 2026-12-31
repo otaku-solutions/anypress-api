@@ -14,6 +14,11 @@ export interface ProspectConfig {
   visitorReadsPerMonth?: number;
   /** Reads one visitor's address may start in a day. */
   visitorReadsPerDay?: number;
+  /**
+   * Firecrawl credits all visitors' reads may spend each calendar month. Past it, a visitor's website is read from its
+   * home page only, so visitor reads never eat the credits the Sales Kit and site builder need.
+   */
+  visitorCreditsPerMonth?: number;
 }
 
 export interface ProspectUsage {
@@ -76,6 +81,7 @@ export function loadProspectConfig(env: NodeJS.ProcessEnv): ProspectConfig {
     readsPerMonth,
     visitorReadsPerMonth: whole('VISITOR_READS_PER_MONTH', 200),
     visitorReadsPerDay: whole('VISITOR_READS_PER_DAY', 3),
+    visitorCreditsPerMonth: whole('VISITOR_CREDITS_PER_MONTH', 600),
   };
 }
 

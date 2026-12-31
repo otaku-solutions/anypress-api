@@ -26,6 +26,7 @@ Plugins are listed in the order AnyPress shows them everywhere.
 | FluentSnippets | `easy-code-manager` | 10.60 |
 | Ninja Tables | `ninja-tables` | 5.5.4 |
 | Ninja Charts | `ninja-charts` | 3.6.0 |
+| AM LottiePlayer | `am-lottieplayer` | 4.2.10 |
 | WP Social Ninja | `wp-social-reviews` | 4.5.2 |
 | Rank Math SEO | `seo-by-rank-math` | 1.0.285 |
 | AutomatorWP | `automatorwp` | 6.1.9 |
@@ -208,12 +209,12 @@ owner sees it in WordPress on Dashboard > Your plan, and the AnyPress dashboard 
 
 | Role | Site type | Plugins on |
 |---|---|---|
-| `website` | Website | FluentAuth, FluentSMTP, FluentCRM, Fluent Forms, FluentPlayer, FluentComments (the comment form on posts, with spam protection and reply emails), FluentSnippets, Ninja Tables and Ninja Charts (tables and charts for pages), WP Social Ninja (Google reviews, social feeds and a chat button), Rank Math, AutomatorWP, WP Fusion Lite, FluentToolkit |
+| `website` | Website | FluentAuth, FluentSMTP, FluentCRM, Fluent Forms, FluentPlayer, FluentComments (the comment form on posts, with spam protection and reply emails), FluentSnippets, Ninja Tables and Ninja Charts (tables and charts for pages), AM LottiePlayer (Lottie animations on pages), WP Social Ninja (Google reviews, social feeds and a chat button), Rank Math, AutomatorWP, WP Fusion Lite, FluentToolkit |
 | `bookings` | Bookings | Website's, plus FluentBooking, FluentCart (to take payment for bookings, with no Shop or Cart page) with Customer Rights, and Fluent Support |
 | `online-store` | Online store | Website's, plus FluentCart with Customer Rights, Fluent Support and FluentAffiliate |
 | `community` | Community & courses | Website's, plus FluentCommunity, FluentEvent (events and RSVPs) and FluentCart with Customer Rights (to sell memberships and courses) |
 | `everything` | Everything | all of them |
-| `headless` | Headless, behind a website or app that isn't built on WordPress | Website's except FluentComments (the store has no public blog), plus Fluent Support, FluentCart and Headless FluentCart. The business's own site or app sells through Headless FluentCart's API, sends contacts to FluentCRM (its incoming webhooks or REST API) and opens tickets in Fluent Support (its REST API); the store holds the shop, the CRM, the emails and the support desk, and shows no public pages. Stores made before the rename keep `back-office` in their constant, which AnyPress Client reads as `headless` |
+| `headless` | Headless, behind a website or app that isn't built on WordPress | Website's except FluentComments and AM LottiePlayer (the store has no public pages), plus Fluent Support, FluentCart and Headless FluentCart. The business's own site or app sells through Headless FluentCart's API, sends contacts to FluentCRM (its incoming webhooks or REST API) and opens tickets in Fluent Support (its REST API); the store holds the shop, the CRM, the emails and the support desk, and shows no public pages. Stores made before the rename keep `back-office` in their constant, which AnyPress Client reads as `headless` |
 | `highlevel` | HighLevel site, for a HighLevel agency's sites | FluentAuth (login protection), FluentPlayer (video), FluentSnippets (code snippets and shortcodes), Rank Math, AutomatorWP, WP Fusion Lite, LeadConnector, FluentHub (FluentToolkit). HighLevel is the CRM, forms, calendars, payments and email, so no Fluent business plugin. Owners may add plugins of their own (`ownPlugins`) |
 | `store` | Everything, for stores bought before site types | all of them |
 

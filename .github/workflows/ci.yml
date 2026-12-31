@@ -78,6 +78,8 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run sdk:check
+      # The copy reader's tests (test/copyread.test.ts) drive a local Chromium, matched to playwright-core's version.
+      - run: npx playwright-core install --with-deps chromium
       - run: npm test
       # The website assistant (agent/) is its own package; its tests run it against the API above.
       - name: Website assistant

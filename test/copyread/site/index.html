@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Harbor Lane Studio | Home</title>
+<meta name="description" content="Design studio by the harbour.">
+<meta property="og:site_name" content="Harbor Lane Studio">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body class="site">
+<header class="top">
+  <a class="brand" href="/">Harbor Lane</a>
+  <nav class="menu" aria-label="Main">
+    <a href="/about.html">About</a>
+    <div class="drop"><button aria-controls="work-panel" aria-expanded="false">Work ▾</button>
+      <div id="work-panel" class="panel" hidden><a href="/about.html#print">Print</a><a href="/about.html#web">Web</a></div></div>
+  </nav>
+  <button class="burger" aria-label="Open menu"><span class="bar"></span></button>
+</header>
+<main>
+  <section class="hero">
+    <h1>We make <span class="word">brands</span> people remember</h1>
+    <img src="/hero.svg" alt="Harbour at dawn" width="400" height="200">
+    <p>Small studio, big ideas.</p>
+  </section>
+  <section class="services">
+    <h2>What we do</h2>
+    <div role="tablist"><button role="tab" aria-selected="true" class="tab-on">Print</button><button role="tab" aria-selected="false">Web</button></div>
+    <div class="tab-body"><p class="tab-text">Posters, books and packaging.</p></div>
+  </section>
+  <section class="faq">
+    <h2>Questions</h2>
+    <button aria-controls="a1" aria-expanded="false">How long does a project take?</button>
+    <div id="a1" class="answer" hidden><p>Most take six weeks.</p></div>
+  </section>
+  <section class="course">
+    <h2>Free course</h2>
+    <a class="open-course" href="/course/intro">Watch the first lesson</a>
+    <dialog class="course-window"><h3>Lesson one</h3><p>Welcome to the course.</p><form method="dialog"><button>Close</button></form></dialog>
+  </section>
+  <section class="contact">
+    <h2>Say hello</h2>
+    <form class="signup" action="/signup" method="post"><label for="em">Email</label><input id="em" name="email" type="email" required placeholder="you@example.com"><button type="submit">Join</button></form>
+  </section>
+</main>
+<footer class="foot"><p>© Harbor Lane Studio</p></footer>
+<script>
+  const words = ['brands', 'websites', 'stories'];
+  let n = 0;
+  setInterval(() => {
+    n = (n + 1) % words.length;
+    const old = document.querySelector('.word');
+    const s = document.createElement('span'); s.className = 'word'; s.textContent = words[n];
+    old.replaceWith(s);
+  }, 1500);
+  document.querySelector('[aria-controls=work-panel]').addEventListener('click', (e) => {
+    const p = document.getElementById('work-panel'); p.hidden = !p.hidden; e.currentTarget.setAttribute('aria-expanded', String(!p.hidden));
+  });
+  const tabs = [...document.querySelectorAll('[role=tab]')];
+  const texts = ['Posters, books and packaging.', 'Websites and online shops.'];
+  tabs.forEach((t, i) => t.addEventListener('click', () => {
+    tabs.forEach((x, j) => { x.setAttribute('aria-selected', String(i === j)); x.className = i === j ? 'tab-on' : ''; });
+    document.querySelector('.tab-text').textContent = texts[i];
+  }));
+  document.querySelector('[aria-controls=a1]').addEventListener('click', (e) => {
+    const a = document.getElementById('a1'); a.hidden = !a.hidden; e.currentTarget.setAttribute('aria-expanded', String(!a.hidden));
+  });
+  document.querySelector('.open-course').addEventListener('click', (e) => { e.preventDefault(); document.querySelector('.course-window').showModal(); });
+  document.querySelector('.burger').addEventListener('click', () => {
+    const d = document.createElement('div'); d.setAttribute('role', 'dialog'); d.setAttribute('aria-label', 'Menu'); d.className = 'phone-menu';
+    d.innerHTML = '<div class="row"><a href="/">Harbor Lane</a><button aria-label="Close menu">×</button></div><nav aria-label="Phone"><ul class="items"><li><a href="/about.html">About</a></li><li><a href="/#contact">Contact</a></li></ul></nav>';
+    document.body.append(d);
+  });
+</script>
+</body>
+</html>

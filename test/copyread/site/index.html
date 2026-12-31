@@ -45,6 +45,8 @@
 </main>
 <footer class="foot"><p>© Harbor Lane Studio</p></footer>
 <script>
+  // Like a Next.js link prefetch.
+  fetch('/about.html?_rsc=1x2y', { headers: { RSC: '1' } }).catch(() => {});
   const words = ['brands', 'websites', 'stories'];
   let n = 0;
   setInterval(() => {

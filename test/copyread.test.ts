@@ -16,9 +16,12 @@ let server: Server;
 let base = '';
 let chrome: Browser;
 let cdpUrl = '';
+/** Every request the stand-in website got. */
+const asked: string[] = [];
 
 beforeAll(async () => {
   server = createServer(async (req, res) => {
+    asked.push(req.url ?? '/');
     const path = new URL(req.url ?? '/', 'http://x').pathname;
     if (path === '/style.css') { res.writeHead(200, { 'content-type': 'text/css', 'cache-control': 'max-age=600' }).end(STYLE); return; }
     if (path === '/busy') { res.writeHead(429, { 'content-type': 'text/html' }).end('<title>Too many requests</title>'); return; }
@@ -82,6 +85,7 @@ describe('page keys and pacing', () => {
 describe('reading a website for a copy', () => {
   it('reads each page as blocks in one browser session and closes it', { timeout: 240_000 }, async () => {
     const { firecrawl, made, deleted } = fakeFirecrawl();
+    asked.length = 0;
     const read = await readForCopy(firecrawl, [`${base}/`, `${base}/about.html`], { paceMs: 50 });
 
     expect(read.failed).toEqual([]);
@@ -90,6 +94,10 @@ describe('reading a website for a copy', () => {
     expect(deleted).toEqual(['s1']);
     expect(read.credits).toBe(2);
     expect(read.requests).toBeGreaterThan(0);
+    // The page's link prefetches never reach the website, and its stylesheet comes from the browser's cache after the
+    // first load, though the reader loads each page many times and reads two pages.
+    expect(asked.filter((u) => u.includes('_rsc='))).toEqual([]);
+    expect(asked.filter((u) => u === '/style.css')).toHaveLength(1);
 
     const home = read.pages.home!;
     expect(home.title).toBe('Harbor Lane Studio | Home');
@@ -145,5 +153,12 @@ describe('reading a website for a copy', () => {
     expect(made).toEqual(['s1', 's2']);
     expect(deleted).toEqual(['s1', 's2']);
     expect(read.credits).toBe(4);
+  });
+
+  it('starts no page once the time the credits pay for is used', async () => {
+    const { firecrawl, made } = fakeFirecrawl();
+    const read = await readForCopy(firecrawl, [`${base}/`, `${base}/about.html`], { budgetSeconds: 0 });
+    expect(read.failed.map((f) => f.reason)).toEqual(['not read: out of time', 'not read: out of time']);
+    expect(made).toEqual([]);
   });
 });

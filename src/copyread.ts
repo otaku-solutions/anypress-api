@@ -4,7 +4,7 @@
 // Firecrawl bills each browser minute (2 credits a minute for code-only sessions); the credits come back on each
 // session's close and are counted on the read.
 import type { Firecrawl } from '@mendable/firecrawl-js';
-import { chromium, type Browser } from 'playwright-core';
+import { chromium, type Browser, type BrowserContext } from 'playwright-core';
 import { readPage, RefusedError, type PageTree } from './copyread/reader.mjs';
 
 export { RefusedError };
@@ -17,7 +17,7 @@ export interface CopyRead {
   pages: Record<string, PageTree>;
   /** Pages that could not be read, with the reason. */
   failed: { key: string; url: string; reason: string }[];
-  /** Requests the browser sent to the website (cached files not counted). */
+  /** Requests that went to the website (files given again from the read's own store not counted). */
   requests: number;
   /** Firecrawl credits the browser sessions cost. */
   credits: number;
@@ -28,6 +28,8 @@ export interface CopyReadOptions {
   paceMs?: number;
   /** Longest browser session, in seconds (Firecrawl allows 30 to 3600); a new session starts before it ends. */
   sessionSeconds?: number;
+  /** Browser time the read may take, in seconds: no page is started after it (the page under way finishes). */
+  budgetSeconds?: number;
   /** Connects to the session's browser; tests pass their own. */
   connect?: (cdpUrl: string) => Promise<Browser>;
 }
@@ -62,8 +64,9 @@ export async function readForCopy(firecrawl: CopyFirecrawl, urls: string[], opti
   const out: CopyRead = { url: urls[0] ?? '', pages: {}, failed: [], requests: 0, credits: 0 };
   const counter = { asked: 0 };
   const pace = pacer(paceMs);
+  const deadline = options.budgetSeconds === undefined ? Infinity : Date.now() + options.budgetSeconds * 1000;
   // In an object, so TypeScript follows the changes made inside the helpers.
-  const live: { session: { id: string; browser: Browser; ends: number } | null } = { session: null };
+  const live: { session: { id: string; browser: Browser; context: BrowserContext; ends: number } | null } = { session: null };
 
   const close = async () => {
     if (!live.session) return;
@@ -78,7 +81,8 @@ export async function readForCopy(firecrawl: CopyFirecrawl, urls: string[], opti
     if (!made.success || !made.id || !made.cdpUrl) throw new Error(`Firecrawl's browser did not start: ${made.error ?? 'no session'}`);
     const ends = made.expiresAt ? Date.parse(made.expiresAt) : Date.now() + sessionSeconds * 1000;
     try {
-      live.session = { id: made.id, browser: await connect(made.cdpUrl), ends };
+      const browser = await connect(made.cdpUrl);
+      live.session = { id: made.id, browser, context: await browser.newContext({ viewport: { width: 1440, height: 900 } }), ends };
     } catch (err) {
       await firecrawl.deleteBrowser(made.id).catch(() => null);
       throw err;
@@ -89,10 +93,14 @@ export async function readForCopy(firecrawl: CopyFirecrawl, urls: string[], opti
   try {
     for (const url of urls) {
       const key = pageKey(url);
+      if (Date.now() >= deadline) {
+        out.failed.push({ key, url, reason: 'not read: out of time' });
+        continue;
+      }
       if (live.session && live.session.ends - Date.now() < PAGE_ROOM_MS) await close();
-      const { browser } = live.session ?? (await open());
+      const { browser, context } = live.session ?? (await open());
       try {
-        out.pages[key] = await readPage(browser, url, { counter, pace });
+        out.pages[key] = await readPage(context, url, { counter, pace });
       } catch (err) {
         if (err instanceof RefusedError) throw err;
         out.failed.push({ key, url, reason: err instanceof Error ? err.message.split('\n')[0]! : String(err) });

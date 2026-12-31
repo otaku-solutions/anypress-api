@@ -10,20 +10,27 @@
 /** The website turned the read away (an error answer, a rate limit or a challenge page): nothing is copied from it. */
 export class RefusedError extends Error {}
 
-export async function readPage(real, URL_, { counter = { asked: 0 }, pace = () => Promise.resolve() } = {}) {
-  // Every page the reader opens is a tab in one browser profile, so the website's files (scripts, styles, pictures) are
-  // fetched once and every later load (each button, tab and lesson tried) takes them from the browser's cache. Loads
-  // are paced, so a whole read looks like one slow visitor. Requests are counted as they leave the browser.
-  const context = await real.newContext({ viewport: { width: 1440, height: 900 } });
+export async function readPage(context, URL_, { counter = { asked: 0 }, pace = () => Promise.resolve() } = {}) {
+  // Every page the reader opens is a tab in one browser profile (`context`, shared by every page of a read), so the
+  // website's files (scripts, styles, pictures) are fetched once and every later load (each button, tab and lesson
+  // tried, and the next page) takes them from the browser's cache. Loads are paced, so a whole read looks like one slow
+  // visitor. Requests are counted as they leave the browser.
+  const opened = [];
   const browser = {
-    newPage: async ({ viewport, reducedMotion = 'no-preference' } = {}) => {
+    newPage: async ({ viewport, reducedMotion = 'no-preference', blocked = [] } = {}) => {
       const page = await context.newPage();
+      opened.push(page);
       if (viewport) await page.setViewportSize(viewport);
       await page.emulateMedia({ reducedMotion });
       const cdp = await context.newCDPSession(page);
       await cdp.send('Network.enable');
-      cdp.on('Network.responseReceived', ({ response }) => {
-        if (!response.fromDiskCache && !response.fromServiceWorker && !response.fromPrefetchCache && /^https?:/.test(response.url)) counter.asked++;
+      // Blocked by the browser itself, not by routing (routing turns the cache off and sends every request through us).
+      await cdp.send('Network.setBlockedURLs', { urls: [...PREFETCHES, ...blocked] });
+      const cached = new Set();
+      cdp.on('Network.requestServedFromCache', ({ requestId }) => cached.add(requestId));
+      cdp.on('Network.responseReceived', ({ requestId, response }) => {
+        if (cached.has(requestId) || response.fromDiskCache || response.fromServiceWorker || response.fromPrefetchCache || !/^https?:/.test(response.url)) return;
+        counter.asked++;
       });
       return page;
     },
@@ -31,21 +38,22 @@ export async function readPage(real, URL_, { counter = { asked: 0 }, pace = () =
   try {
     return await makeReader(URL_, pace)(browser);
   } finally {
-    await context.close().catch(() => {});
+    await Promise.all(opened.map((page) => page.close().catch(() => {})));
   }
 }
+
+/**
+ * Pages a site fetches ahead in case the visitor clicks a link (Next.js asks for every link in view, `?_rsc=`, on each
+ * load): a read never follows them, and they were most of the requests a read sent.
+ */
+const PREFETCHES = ['*?_rsc=*', '*&_rsc=*'];
 
 /** The reader for one address: every helper below loads that address. */
 function makeReader(URL_, pace) {
   async function open(browser, block = [], reducedMotion = 'no-preference') {
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion });
+    // Loads that hold animations back block those files in the browser, so the cache stays on.
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion, blocked: block });
     const lotties = [];
-    // Only the loads that hold animations back route requests (routing turns the browser's cache off for that tab).
-    if (block.length) await page.route('**/*', async (route) => {
-      const u = route.request().url();
-      if (block.includes(u)) return route.abort();
-      return route.fallback();
-    });
     page.on('response', async (r) => {
       const u = r.url();
       if (!/json|lottie/.test(r.headers()['content-type'] || '') && !/\.(json|lottie)(\?|$)/.test(u)) return;

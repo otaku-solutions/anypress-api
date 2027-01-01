@@ -3744,7 +3744,7 @@ components:
         error: { type: string, nullable: true, description: "Why the website couldn't be copied" }
         pages: { type: integer, nullable: true, description: Pages copied so far }
         total: { type: integer, description: Pages the copy reads }
-        file: { type: string, nullable: true, description: "The copy (copy.json: the website's address and each page as blocks), once made" }
+        file: { type: string, nullable: true, description: "The copy (a JSON file: the website's address and each page as blocks), once made" }
     PublicProspectDemo:
       type: object
       required: [company, productId, route, siteType, kit, brand]

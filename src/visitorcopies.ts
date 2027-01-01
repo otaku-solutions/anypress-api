@@ -1,12 +1,14 @@
 // "A copy of my website" on anypress.io/try: after a visitor's website is read (src/prospectdemos.ts), they may ask for
 // a copy of it. A job reads the pages the first read found (up to 20, the home page first) in Firecrawl's browser
-// (src/copyread.ts) and keeps the result as copy.json with the demo's other files; the demo on WordPress Playground
+// (src/copyread.ts) and keeps the result as copy-<run>.json with the demo's other files, each copy under its own name
+// so a late run never changes a newer copy's files; the demo on WordPress Playground
 // gives it to AnyPress Client's copy import. A copy costs Firecrawl credits by the browser minute, so it counts toward
 // the visitors' monthly credits (VISITOR_CREDITS_PER_MONTH) like the read before it, and needs enough of them left.
 import { Hono, type Context } from 'hono';
 import type { JobWithMetadata, PgBoss } from 'pg-boss';
 import type { AppEnv } from './app.ts';
-import { copyFiles, type CopyFilesOptions } from './copyfiles.ts';
+import { createHash } from 'node:crypto';
+import { copyFiles, COPY_FILE_NAME, type CopyFilesOptions } from './copyfiles.ts';
 import { readForCopy, RefusedError, type CopyFirecrawl, type CopyRead, type CopyReadError, type CopyReadOptions } from './copyread.ts';
 import type { Pool } from './db.ts';
 import { HttpError } from './errors.ts';
@@ -14,7 +16,7 @@ import type { Provisioner } from './provisioner/provisioner.ts';
 import { publicFetchUpTo } from './publicfetch.ts';
 import { ensureQueue, NOTIFY_POLL_SECONDS } from './queue.ts';
 import { Status } from './status.ts';
-import { holdVisitorCredits, settleVisitorCredits, visitorCreditsUsed, type CreditHold } from './visitorcredits.ts';
+import { holdVisitorCredits, settleVisitorCredits, startVisitorCredits, visitorCreditsUsed, type CreditHold } from './visitorcredits.ts';
 
 const QUEUE = 'visitor-copies';
 const CODE = /^p_[A-Za-z0-9_-]{16}$/;
@@ -31,7 +33,8 @@ const JOB_SECONDS = 2 * 3600;
 const STALE_MS = JOB_SECONDS * 1000 + 15 * 60 * 1000;
 /** The largest file a copy keeps; the download may run one byte over so a bigger file is told apart and left out. */
 const MAX_FILE = 50 * 1024 ** 2;
-export const COPY_FILE = 'copy.json';
+/** One copy run's mark in its file names: from when the copy was asked for, which only that run carries. */
+const runOf = (requested: string) => createHash('sha256').update(requested).digest('hex').slice(0, 12);
 const HEADERS = { 'Access-Control-Allow-Origin': '*', 'X-Robots-Tag': 'noindex, nofollow', 'Cache-Control': 'no-store' };
 
 interface CopyRow {
@@ -39,12 +42,20 @@ interface CopyRow {
   code: string;
   website: string | null;
   status: number;
-  brand: { source?: string; read?: { pages?: string[] } } | null;
+  brand: { source?: string; read?: { read?: number; pages?: string[] } } | null;
   files: string[];
   copy_status: number | null;
   copy_error: string | null;
   copy_requested: Date | null;
   copy_pages: number | null;
+  /** The made copy's manifest (copy-<run>.json), set with the Done that made it. */
+  copy_file: string | null;
+}
+
+/** A read that went past the home page but kept no list of its pages (read before copies were offered): it is read again. */
+export function readBeforeCopies(brand: CopyRow['brand']): boolean {
+  const read = brand?.read;
+  return !!read && !read.pages && (read.read ?? 0) > 1;
 }
 
 /** The pages to copy: the home page, then the other pages the read found, up to COPY_MAX_PAGES. */
@@ -67,7 +78,7 @@ const answer = (c: Context<AppEnv>, r: CopyRow, publicUrl: string, status: 200 |
       error: r.copy_error,
       pages: r.copy_pages,
       total: pagesToCopy(r.brand, r.website ?? '').length,
-      file: r.copy_status === Status.Done ? `${publicUrl}/demos/prospects/${r.code}/files/${COPY_FILE}` : null,
+      file: r.copy_status === Status.Done && r.copy_file ? `${publicUrl}/demos/prospects/${r.code}/files/${r.copy_file}` : null,
     },
     status,
     HEADERS,
@@ -77,6 +88,7 @@ const answer = (c: Context<AppEnv>, r: CopyRow, publicUrl: string, status: 200 |
 function notReadable(row: CopyRow) {
   if (row.status === Status.Failed) return new HttpError(409, "The website couldn't be read, so it can't be copied. Read it again, then ask for the copy.");
   if (row.status !== Status.Done) return new HttpError(409, 'The website is still being read. Ask for the copy once it is read.');
+  if (readBeforeCopies(row.brand)) return new HttpError(409, 'This website was read before copies were offered. Read it again, then ask for the copy.');
   return null;
 }
 
@@ -161,20 +173,37 @@ interface CopyDeps {
   files: CopyFilesOptions;
 }
 
-/** Keeps a finished read: its files and copy.json with the demo's other files, and the copy marked made. */
+/** The pages' files, named for this run (copy-<run>-<hash>.<ext>). */
+async function runFiles(pages: CopyRead['pages'], options: CopyFilesOptions, run: string) {
+  const kept = await copyFiles(pages, options);
+  const named = (name: string) => name.replace(/^copy-/, `copy-${run}-`);
+  return { files: kept.files.map((f) => ({ ...f, name: named(f.name) })), map: Object.fromEntries(Object.entries(kept.map).map(([url, name]) => [url, named(name)])) };
+}
+
+/**
+ * Keeps a finished read: its files and manifest under this run's own names, then the copy marked made with its manifest
+ * in one guarded step, so only the run the copy was asked for is ever served. The files of the copy it replaces go,
+ * and a run that lost to a newer one takes its own files back out.
+ */
 async function keepCopy({ pool, provisioner, files }: CopyDeps, job: CopyJob, row: CopyRow, copy: CopyRead) {
   const pages = Object.keys(copy.pages).length;
   if (!pages) return void (await failCopy(pool, job, "The website's pages couldn't be read for a copy. Try again in an hour."));
+  const run = runOf(job.requested);
   // The pages' files go with the copy: a demo in the visitor's browser may not download them from the website.
-  const kept = await copyFiles(copy.pages, files);
+  const kept = await runFiles(copy.pages, files, run);
   for (const f of kept.files) await provisioner.putProspectFile({ code: row.code, name: f.name, body: f.body, contentType: f.type });
+  const manifest = `copy-${run}.json`;
   const body = new TextEncoder().encode(JSON.stringify({ url: copy.url, pages: copy.pages, files: { base: `${job.base}/demos/prospects/${row.code}/files/`, map: kept.map } }));
-  await provisioner.putProspectFile({ code: row.code, name: COPY_FILE, body, contentType: 'application/json' });
-  await pool.query(
-    `UPDATE prospect_demos SET copy_status = $2, copy_error = NULL, copy_pages = $3, files = array(SELECT DISTINCT unnest(files || $4::text[]))
-      WHERE id = $1 AND copy_requested = $5`,
-    [row.id, Status.Done, pages, [COPY_FILE, ...kept.files.map((f) => f.name)], job.requested],
+  await provisioner.putProspectFile({ code: row.code, name: manifest, body, contentType: 'application/json' });
+  const names = [manifest, ...kept.files.map((f) => f.name)];
+  const done = await pool.query(
+    `UPDATE prospect_demos SET copy_status = $2, copy_error = NULL, copy_pages = $3, copy_file = $4,
+            files = array(SELECT DISTINCT f FROM unnest(files || $5::text[]) f WHERE f NOT LIKE 'copy-%' OR f = ANY($5::text[]))
+      WHERE id = $1 AND copy_requested = $6`,
+    [row.id, Status.Done, pages, manifest, names, job.requested],
   );
+  const gone = done.rowCount ? row.files.filter((n) => COPY_FILE_NAME.test(n) && !names.includes(n)) : names;
+  if (gone.length) await provisioner.deleteProspectFiles({ code: row.code, names: gone });
 }
 
 /**
@@ -186,6 +215,8 @@ async function readWithin(deps: CopyDeps, firecrawl: CopyFirecrawl, job: CopyJob
   const onPage = (n: number) => deps.pool.query('UPDATE prospect_demos SET copy_pages = $2 WHERE id = $1 AND copy_requested = $3', [row.id, n, job.requested]);
   let spent = 0;
   try {
+    // A hold that expired before the job got here went back to the month: this run spends nothing.
+    if (!(await startVisitorCredits(deps.pool, hold))) throw new Error('the credits held for this copy expired before it started');
     const copy = await deps.read(firecrawl, pagesToCopy(row.brand, row.website), { ...deps.readOptions, budgetSeconds: hold.credits * 30, strictBudget: true, onPage });
     spent = copy.credits;
     return copy;
@@ -200,7 +231,8 @@ async function readWithin(deps: CopyDeps, firecrawl: CopyFirecrawl, job: CopyJob
 /** Makes one copy: holds the month's credits for it, reads the website and keeps what was read. */
 async function makeCopy(deps: CopyDeps, firecrawl: CopyFirecrawl | undefined, job: CopyJob, row: CopyRow & { website: string }, perMonth: number) {
   if (!firecrawl) throw new Error('Firecrawl is not set up (FIRECRAWL_API_KEY)');
-  const hold = await holdVisitorCredits(deps.pool, row.id, { most: COPY_MAX_CREDITS, least: COPY_MIN_CREDITS, perMonth });
+  const until = new Date(Date.parse(job.requested) + JOB_SECONDS * 1000);
+  const hold = await holdVisitorCredits(deps.pool, row.id, { most: COPY_MAX_CREDITS, least: COPY_MIN_CREDITS, perMonth, until });
   if (!hold) return void (await failCopy(deps.pool, job, 'Website copies are used up for this month.'));
   await keepCopy(deps, job, row, await readWithin(deps, firecrawl, job, row, hold));
 }

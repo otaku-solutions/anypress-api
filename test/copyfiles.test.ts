@@ -28,10 +28,17 @@ describe("a copied website's files", () => {
 
   it('finds quoted @import stylesheets, and reads a long run of url( in one pass', () => {
     const css = `@import "theme.css";@import url(print.css) print;a{background:url( "b.png" )}`;
-    expect(stylesheetFiles(css, 'https://s.example/css/site.css')).toEqual(['https://s.example/css/print.css', 'https://s.example/css/b.png', 'https://s.example/css/theme.css']);
+    expect(stylesheetFiles(css, 'https://s.example/css/site.css')).toEqual(['https://s.example/css/theme.css', 'https://s.example/css/print.css', 'https://s.example/css/b.png']);
     const started = performance.now();
-    stylesheetFiles('url('.repeat(50_000), 'https://s.example/');
+    stylesheetFiles('url('.repeat(200_000), 'https://s.example/');
+    stylesheetFiles('url("'.repeat(200_000), 'https://s.example/');
+    stylesheetFiles('@import '.repeat(200_000), 'https://s.example/');
     expect(performance.now() - started).toBeLessThan(500);
+  });
+
+  it('reads a quoted address with brackets in its name', () => {
+    const css = `a{background:url("image(1).png")}b{background:url('x(2.png')}c{background:URL(plain.png)}`;
+    expect(stylesheetFiles(css, 'https://s.example/css/')).toEqual(['https://s.example/css/image(1).png', 'https://s.example/css/x(2.png', 'https://s.example/css/plain.png']);
   });
 
   it("keeps the files a stylesheet's imported stylesheets point at", async () => {

@@ -8,7 +8,7 @@ import { parse } from 'yaml';
 import { createAjv } from '../src/openapi.ts';
 import { claimPlatformProspects, siteTypeFor, startProspectDemos, type ProspectReaders } from '../src/prospectdemos.ts';
 import { startVisitorCopies } from '../src/visitorcopies.ts';
-import { holdVisitorCredits, settleVisitorCredits, visitorCreditsUsed } from '../src/visitorcredits.ts';
+import { holdVisitorCredits, settleVisitorCredits, startVisitorCredits, visitorCreditsUsed } from '../src/visitorcredits.ts';
 import type { CopyFirecrawl, CopyReadOptions } from '../src/copyread.ts';
 import { setup, TEST_ADMIN_TOKEN, waitFor, type TestContext } from './helpers.ts';
 
@@ -21,6 +21,8 @@ const valid = (name: string, value: unknown) => {
 };
 
 let t: TestContext;
+/** What the read job calls out to; a test takes Firecrawl away to read on a server without it. */
+let readers: ProspectReaders;
 const ADMIN = `Bearer ${TEST_ADMIN_TOKEN}`;
 const scraped: Array<{ url: string; options: any }> = [];
 const downloads: string[] = [];
@@ -75,6 +77,8 @@ const siteFiles = (async (input: string | URL | Request) => {
 }) as typeof fetch;
 const copied: Array<{ urls: string[]; options: CopyReadOptions }> = [];
 let copyFails = false;
+/** While set, a copy's read waits for it: a test changes the request under a run that is under way. */
+let copyGate: Promise<void> | null = null;
 
 const firecrawl = {
   scrape: async (url: string, options: any) => {
@@ -138,8 +142,9 @@ const settled = (id: string) => waitFor(async () => ((await get(id)).statusCode 
 
 beforeAll(async () => {
   t = await setup();
+  readers = { firecrawl: firecrawl as unknown as NonNullable<ProspectReaders['firecrawl']>, download: fetchImage, page, site, pollMs: 1 };
   t.deps.config.prospects = { searchesPerMonth: 10, readsPerMonth: 4 };
-  await startProspectDemos(t.boss, t.pool, t.provisioner, { firecrawl: firecrawl as unknown as NonNullable<ProspectReaders['firecrawl']>, download: fetchImage, page, site, pollMs: 1 }, { pollingIntervalSeconds: 0.5, notifyPollingIntervalSeconds: 0.5, log: { error: () => {} }, visitorCredits: () => visitorCredits });
+  await startProspectDemos(t.boss, t.pool, t.provisioner, readers, { pollingIntervalSeconds: 0.5, notifyPollingIntervalSeconds: 0.5, log: { error: () => {} }, visitorCredits: () => visitorCredits });
   await startVisitorCopies(t.boss, t.pool, t.provisioner, {} as CopyFirecrawl, {
     pollingIntervalSeconds: 0.5,
     log: { error: () => {} },
@@ -147,6 +152,7 @@ beforeAll(async () => {
     files: { get: siteFiles, paceMs: 0 },
     read: async (_firecrawl, urls, options = {}) => {
       copied.push({ urls, options });
+      await copyGate;
       if (copyFails) throw Object.assign(new Error('browser gone'), { partial: { url: urls[0]!, pages: {}, failed: [], requests: 3, credits: 4 } });
       await options.onPage?.(1);
       return { url: urls[0]!, pages: { home: { url: urls[0]!, title: 'Loaves', css: ['https://loaves.example/style.css'], blocks: [{ name: 'core/heading', attrs: { level: 1, content: 'Loaves' } }], menus: {}, media: [{ url: 'https://loaves.example/_next/image?url=%2Fhero.png&w=1080', kind: 'image' }], left: [] } }, failed: [], requests: 40, credits: 12 };
@@ -402,6 +408,20 @@ describe("visitors' own websites on /try", () => {
     expect((await t.call('GET', '/demos/visitors/p_nope', { auth: null })).status).toBe(404);
   });
 
+  it('spends nothing from the month on a read that never reached Firecrawl', async () => {
+    const saved = readers.firecrawl;
+    readers.firecrawl = undefined;
+    try {
+      const { code } = (await (await visit('https://unset.example/', '192.0.2.30')).json()) as any;
+      expect(await done(code)).toMatchObject({ statusCode: 2 });
+      const { rows } = await t.pool.query('SELECT v.credits, v.settled, d.credits_used FROM visitor_credits v JOIN prospect_demos d ON d.id = v.demo_id WHERE d.code = $1', [code]);
+      expect(rows).toEqual([{ credits: 0, settled: true, credits_used: 0 }]);
+      await t.pool.query('DELETE FROM prospect_demos WHERE code = $1', [code]);
+    } finally {
+      readers.firecrawl = saved;
+    }
+  });
+
   it('caps reads per address a day and for everyone a month', async () => {
     // 203.0.113.7 read boba and gone today.
     const day = await visit('https://day.example/');
@@ -469,7 +489,7 @@ describe("a copy of a visitor's website", () => {
     const done: any = await made(code);
     valid('VisitorCopy', done);
     expect(done).toMatchObject({ code, statusCode: 1, error: null, pages: 1, total: LOAVES.length });
-    expect(done.file).toMatch(new RegExp(`/demos/prospects/${code}/files/copy\\.json$`));
+    expect(done.file).toMatch(new RegExp(`/demos/prospects/${code}/files/copy-[0-9a-f]{12}\\.json$`));
     // The home page first, then the other pages the read found; the browser time the credits left pay for.
     expect(copied[0]!.urls[0]).toBe('https://loaves.example/');
     expect([...copied[0]!.urls].sort()).toEqual(LOAVES.map((p) => `https://loaves.example${p}`).sort());
@@ -478,7 +498,7 @@ describe("a copy of a visitor's website", () => {
     expect(copied[0]!.options.strictBudget).toBe(true);
     const { rows } = await t.pool.query('SELECT credits_used FROM prospect_demos WHERE code = $1', [code]);
     expect(rows[0].credits_used).toBe(before[0].credits_used + 12);
-    const file = await t.call('GET', `/demos/prospects/${code}/files/copy.json`, { auth: null });
+    const file = await t.call('GET', new URL(done.file).pathname, { auth: null });
     expect(file.headers.get('content-type')).toBe('application/json');
     const copy = (await file.json()) as any;
     expect(copy.pages.home.title).toBe('Loaves');
@@ -517,8 +537,9 @@ describe("a copy of a visitor's website", () => {
     t.deps.config.prospects!.visitorCreditsPerMonth = 100_000;
     visitorCredits = 100_000;
     copyFails = true;
-    expect((await ask(boba.code)).status).toBe(202);
+    // Counted before the copy is asked for, so what it spends can't land before the count.
     const before = await t.pool.query('SELECT credits_used FROM prospect_demos WHERE code = $1', [boba.code]);
+    expect((await ask(boba.code)).status).toBe(202);
     expect(await made(boba.code)).toMatchObject({ statusCode: 2, error: "The website couldn't be copied. Try again in an hour.", file: null });
     // What the failed read spent before it stopped still counts.
     await waitFor(async () => (await t.pool.query('SELECT 1 FROM visitor_credits v JOIN prospect_demos d ON d.id = v.demo_id WHERE d.code = $1 AND v.settled AND v.credits = 4', [boba.code])).rows[0] ?? null);
@@ -532,6 +553,61 @@ describe("a copy of a visitor's website", () => {
     expect((await ask(boba.code)).status).toBe(202);
     expect(await made(boba.code)).toMatchObject({ statusCode: 1 });
     expect(copied.at(-1)!.urls).toEqual(['https://boba.example/']);
+    visitorCredits = 0;
+  });
+
+  it("keeps a late run's files out of a newer copy", async () => {
+    const boba = (await (await visit('https://boba.example/', '192.0.2.51')).json()) as any;
+    t.deps.config.prospects!.visitorCreditsPerMonth = 100_000;
+    visitorCredits = 100_000;
+    await t.pool.query("UPDATE prospect_demos SET copy_status = NULL, copy_requested = NULL, copy_file = NULL WHERE code = $1", [boba.code]);
+    const files = () => [...t.provisioner.prospectFiles.keys()].filter((k) => k.startsWith(`${boba.code}/copy-`)).sort();
+    const kept = files();
+    const listed = async () => (await t.pool.query('SELECT files FROM prospect_demos WHERE code = $1', [boba.code])).rows[0].files.sort();
+    const keptListed = await listed();
+    // Resolves with what the run takes back out, once it does.
+    const remove = t.provisioner.deleteProspectFiles.bind(t.provisioner);
+    const cleanedUp = new Promise<string[]>((ok) => {
+      t.provisioner.deleteProspectFiles = async (input) => {
+        await remove(input);
+        if (input.code === boba.code) ok(input.names);
+      };
+    });
+    let open!: () => void;
+    copyGate = new Promise((ok) => (open = ok));
+    const calls = copied.length;
+    expect((await ask(boba.code)).status).toBe(202);
+    await waitFor(async () => (copied.length > calls ? true : null));
+    // While the first run reads, the copy is asked for again (its job was lost): the first run is now the late one.
+    await t.pool.query("UPDATE prospect_demos SET copy_requested = copy_requested + interval '1 second' WHERE code = $1", [boba.code]);
+    open();
+    copyGate = null;
+    // It marks nothing made, and takes back out every file it wrote.
+    const removed = await cleanedUp;
+    expect(removed.some((n) => /^copy-[0-9a-f]{12}\.json$/.test(n))).toBe(true);
+    expect(files()).toEqual(kept);
+    expect((await copyOf(boba.code)).statusCode).toBe(0);
+    expect((await t.pool.query('SELECT copy_file FROM prospect_demos WHERE code = $1', [boba.code])).rows[0].copy_file).toBeNull();
+    expect(await listed()).toEqual(keptListed);
+    t.provisioner.deleteProspectFiles = remove;
+    visitorCredits = 0;
+  });
+
+  it('asks for a new read of a website read before copies were offered', async () => {
+    t.deps.config.prospects!.visitorCreditsPerMonth = 100_000;
+    t.deps.config.prospects!.visitorReadsPerDay = 50;
+    visitorCredits = 100_000;
+    const { code } = (await (await visit('https://chamber.example/', '192.0.2.60')).json()) as any;
+    await waitFor(async () => ((await t.call('GET', `/demos/visitors/${code}`, { auth: null }).then((r) => r.json() as Promise<any>)).statusCode === 1 ? true : null));
+    // A read that went past the home page, kept with no list of its pages.
+    await t.pool.query(`UPDATE prospect_demos SET brand = jsonb_set(brand, '{read}', '{"found":3,"read":3,"failed":0,"skipped":0,"creditsUsed":9,"mainPagesOnly":false}') WHERE code = $1`, [code]);
+    const refused = await ask(code);
+    expect(refused.status).toBe(409);
+    expect(((await refused.json()) as any).message).toContain('Read it again');
+    // Given again, the website is read again instead of handing back the old read.
+    const again = await visit('https://chamber.example/', '192.0.2.61');
+    expect(again.status).toBe(202);
+    expect(((await again.json()) as any).code).not.toBe(code);
     visitorCredits = 0;
   });
 
@@ -564,6 +640,35 @@ describe("visitors' monthly credits", () => {
     // Settled to what the jobs spent, the rest is free again.
     for (const h of holds) if (h) await settleVisitorCredits(t.pool, h, 3);
     expect(await visitorCreditsUsed(t.pool)).toBe(perMonth - 30 + 6);
+  });
+
+  it("lets go of a copy's hold that expired before its job started", async () => {
+    const { rows } = await t.pool.query("SELECT id FROM prospect_demos WHERE product_id IS NULL AND route = 'visitor' LIMIT 1");
+    const used = await visitorCreditsUsed(t.pool);
+    const lost = await holdVisitorCredits(t.pool, rows[0].id, { most: 120, least: 20, perMonth: used + 120, until: new Date(Date.now() - 1000) });
+    // Its worker stopped before the browser opened: the month gets the credits back, and a late start spends nothing.
+    expect(lost?.credits).toBe(120);
+    expect(await visitorCreditsUsed(t.pool)).toBe(used);
+    expect(await startVisitorCredits(t.pool, lost!)).toBe(false);
+    // One that started keeps counting whole after its end, since the browser may have billed it.
+    const live = (await holdVisitorCredits(t.pool, rows[0].id, { most: 20, least: 20, perMonth: used + 20, until: new Date(Date.now() + 60_000) }))!;
+    expect(await startVisitorCredits(t.pool, live)).toBe(true);
+    await t.pool.query("UPDATE visitor_credits SET held_until = now() - interval '1 second' WHERE id = $1", [live.id]);
+    expect(await visitorCreditsUsed(t.pool)).toBe(used + 20);
+    await settleVisitorCredits(t.pool, live, 0);
+    await settleVisitorCredits(t.pool, lost!, 0);
+  });
+
+  it('settles a hold and the demo total together, or neither', async () => {
+    const { rows } = await t.pool.query("SELECT id, credits_used FROM prospect_demos WHERE product_id IS NULL AND route = 'visitor' LIMIT 1");
+    const hold = (await holdVisitorCredits(t.pool, rows[0].id, { most: 5, least: 0, perMonth: (await visitorCreditsUsed(t.pool)) + 5 }))!;
+    // The demo's total can't take more: the hold stays unsettled, to be settled again.
+    await t.pool.query('UPDATE prospect_demos SET credits_used = 2147483647 WHERE id = $1', [rows[0].id]);
+    await expect(settleVisitorCredits(t.pool, hold, 1)).rejects.toThrow();
+    expect((await t.pool.query('SELECT settled FROM visitor_credits WHERE id = $1', [hold.id])).rows[0].settled).toBe(false);
+    await t.pool.query('UPDATE prospect_demos SET credits_used = $2 WHERE id = $1', [rows[0].id, rows[0].credits_used]);
+    await settleVisitorCredits(t.pool, hold, 1);
+    expect((await t.pool.query('SELECT credits_used FROM prospect_demos WHERE id = $1', [rows[0].id])).rows[0].credits_used).toBe(rows[0].credits_used + 1);
   });
 
   it('counts what a job spent in the month it ran', async () => {

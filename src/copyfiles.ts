@@ -37,8 +37,8 @@ export const COPY_FILE_TYPES: Record<string, string> = {
   'application/json': 'json',
 };
 
-/** The name a copied file is kept under: the same address always gets the same name. */
-export const COPY_FILE_NAME = /^copy-[0-9a-f]{16}\.(css|png|jpg|webp|gif|avif|svg|ico|woff2|woff|ttf|otf|mp4|webm|json)$/;
+/** A copy's file as the demo keeps it: copy-<run>-<hash of its address>.<ext>, and the run's manifest, copy-<run>.json. */
+export const COPY_FILE_NAME = /^copy-[0-9a-f]{12}(?:-[0-9a-f]{16}\.(?:css|png|jpg|webp|gif|avif|svg|ico|woff2|woff|ttf|otf|mp4|webm|json)|\.json)$/;
 
 const nameOf = (url: string, ext: string) => `copy-${createHash('sha256').update(url).digest('hex').slice(0, 16)}.${ext}`;
 
@@ -64,12 +64,54 @@ function absolute(ref: string, from: string): string | null {
   }
 }
 
+/** Where a run of spaces after `at` ends. */
+function skipSpace(css: string, at: number): number {
+  while (at < css.length && /\s/.test(css[at]!)) at++;
+  return at;
+}
+
+/** The address inside `url(` starting at `at` (quoted or bare), and where reading goes on; null when it never closes. */
+function readUrl(css: string, at: number): { ref: string; next: number } | null {
+  const start = skipSpace(css, at);
+  const quote = css[start];
+  if (quote === '"' || quote === "'") {
+    const end = css.indexOf(quote, start + 1);
+    const close = end < 0 ? -1 : css.indexOf(')', end + 1);
+    return close < 0 ? null : { ref: css.slice(start + 1, end), next: close + 1 };
+  }
+  const close = css.indexOf(')', start);
+  return close < 0 ? null : { ref: css.slice(start, close), next: close + 1 };
+}
+
+/** The quoted address after `@import` at `at`; null when it is written with url() (the scan finds that next). */
+function readImport(css: string, at: number): { ref: string; next: number } | null {
+  const start = skipSpace(css, at);
+  const quote = css[start];
+  if (quote !== '"' && quote !== "'") return null;
+  const end = css.indexOf(quote, start + 1);
+  return end < 0 ? null : { ref: css.slice(start + 1, end), next: end + 1 };
+}
+
+/** Every address a stylesheet writes, in one pass that never reads a character twice. */
+function* stylesheetRefs(css: string): Generator<string> {
+  const token = /url\(|@import/gi;
+  let m: RegExpExecArray | null;
+  while ((m = token.exec(css))) {
+    const isUrl = m[0].toLowerCase() === 'url(';
+    const found = isUrl ? readUrl(css, token.lastIndex) : readImport(css, token.lastIndex);
+    if (found) {
+      yield found.ref;
+      token.lastIndex = found.next;
+    } else if (isUrl) {
+      return; // an unclosed url( runs to the end of the sheet
+    }
+  }
+}
+
 /** Every address a stylesheet points at (fonts, pictures, the stylesheets it imports), made whole. */
 export function stylesheetFiles(css: string, from: string): string[] {
   const out = new Set<string>();
-  // One pass each, no nested repeats: url(...) in any form, and @import "..." without url().
-  const refs = [...css.matchAll(/url\(([^()]*)\)/g), ...css.matchAll(/@import\s+(["'][^"']*["'])/g)].map((m) => m[1] ?? '');
-  for (const ref of refs) {
+  for (const ref of stylesheetRefs(css)) {
     const url = absolute(ref, from);
     if (url) out.add(url);
   }

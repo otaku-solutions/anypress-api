@@ -42,10 +42,12 @@
   <section class="lesson">
     <h2>Lesson</h2>
     <a class="lesson-link" href="/edge/lesson">Open the lesson</a>
+    <a class="lesson-two" href="/edge/lesson-two">Open the Pro lesson</a>
     <a class="plain" href="/edge/plain">A plain page</a>
     <a class="far" href="/edge/far">Elsewhere</a>
     <button class="share" aria-haspopup="dialog">Share</button>
     <dialog class="lesson-window"><h3>Lesson one</h3><form method="dialog"><button>Close</button></form></dialog>
+    <dialog class="pro-window"><h3>Pro lesson</h3><form method="dialog"><button>Close</button></form></dialog>
   </section>
 </main>
 <script>
@@ -74,6 +76,11 @@ fetch('/edge/dropped').catch(() => {});
   document.querySelector('.lesson-link').addEventListener('click', (e) => {
     e.preventDefault();
     fetch('/edge/rsc.txt?_rsc=click').then((r) => { if (!r.ok) throw new Error('no'); document.querySelector('.lesson-window').showModal(); }).catch(() => { location.href = '/edge/lesson'; });
+  });
+  // A window that opens only under the Pro plan: tried again from that state of the page.
+  document.querySelector('.lesson-two').addEventListener('click', (e) => {
+    e.preventDefault();
+    if (plan[1].getAttribute('aria-selected') === 'true') document.querySelector('.pro-window').showModal();
   });
   document.querySelector('.share').addEventListener('click', () => window.open('/about.html?popup', '_blank'));
 </script>

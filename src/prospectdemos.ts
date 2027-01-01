@@ -26,7 +26,7 @@ import { clientIp } from './requestlog.ts';
 import { Status } from './status.ts';
 import { extrasOf, partsOf, summaryOf, withProducts, type PartName, type PartStatus, type ReadSummary, type VisitorExtras } from './visitorparts.ts';
 import { COPY_FILE_NAME, COPY_FILE_TYPES } from './copyfiles.ts';
-import { COPY_FILE, visitorCopyRoutes } from './visitorcopies.ts';
+import { readBeforeCopies, visitorCopyRoutes } from './visitorcopies.ts';
 import { holdVisitorCredits, settleVisitorCredits } from './visitorcredits.ts';
 import { analyze, type Report } from './websitecheck.ts';
 
@@ -37,7 +37,7 @@ const ROUTES = ['seller', 'reseller', 'affiliate', 'chamber', 'owner'] as const;
 const VISITOR = 'visitor';
 const KIT = /^[a-z][a-z0-9-]{0,39}$/;
 const CODE = /^p_[A-Za-z0-9_-]{16}$/;
-const FILE = /^((logo|photo-[1-4]|item-[1-8])\.(png|jpg|webp|gif|svg)|font-[12]-(400|700)\.woff2|copy\.json)$/;
+const FILE = /^((logo|photo-[1-4]|item-[1-8])\.(png|jpg|webp|gif|svg)|font-[12]-(400|700)\.woff2)$/;
 const MAX_IMPORT = 200;
 /** A business's own page on its demo site, for the board: what the finder or the list said about it. */
 type ProspectDetails = Omit<CrmProspect, 'id' | 'name'>;
@@ -475,6 +475,12 @@ export interface VisitorLimits {
 /** A failed read of the same website may be tried again after this long. */
 const RETRY_AFTER_MS = 60 * 60 * 1000;
 
+/** A visitor's read given back as it is: read or being read, or failed within the hour; a read from before copies is read again. */
+function reusable(known: Row) {
+  if (readBeforeCopies(known.brand)) return false;
+  return known.status !== Status.Failed || Date.now() - known.date_created.getTime() < RETRY_AFTER_MS;
+}
+
 /**
  * POST /demos/visitors and GET /demos/visitors/:code: a visitor on anypress.io/try gives their website, and their demo
  * opens with its name, logo, colours, fonts and photos. Public, so reads are capped: one read per website (a second
@@ -493,7 +499,7 @@ export function publicVisitorReadRoutes(deps: Pick<Deps, 'pool' | 'boss'>, base:
     const { rows } = await deps.pool.query<Row>('SELECT * FROM prospect_demos WHERE product_id IS NULL AND lower(website) = lower($1)', [website]);
     const known = rows[0];
     // Read already, or being read: the same answer, at no cost.
-    if (known && (known.status !== Status.Failed || Date.now() - known.date_created.getTime() < RETRY_AFTER_MS)) return answer(c, known, 200);
+    if (known && reusable(known)) return answer(c, known, 200);
     const limits = limitsOf();
     const ip = createHash('sha256').update(clientIp(c) ?? 'unknown').digest('hex');
     const used = await deps.pool.query<{ month: number; day: number }>(
@@ -666,8 +672,10 @@ async function copyImage(get: typeof fetch, link: string | null, stem: string): 
 
 class UnreadableSite extends Error {}
 
-async function scrape(website: string, readers: ProspectReaders): Promise<Document> {
+async function scrape(website: string, readers: ProspectReaders, spent: { credits: number }): Promise<Document> {
   if (!readers.firecrawl) throw new UnreadableSite("Reading websites isn't set up on this server yet.");
+  // Firecrawl bills the home page's scrape once it is asked for, even when it fails; a read that never asks spends nothing.
+  spent.credits = HOME_READ_CREDITS;
   try {
     return await readers.firecrawl.scrape(website, { formats: ['branding', 'links', 'rawHtml', { type: 'json', prompt: PROMPT, schema: SCHEMA }], onlyMainContent: false, proxy: 'auto', blockAds: true, timeout: 60_000 });
   } catch (err) {
@@ -779,18 +787,22 @@ async function readRest(brand: ProspectBrand, found: Extracted, readers: Prospec
 }
 
 
+/** Credits a read of the home page costs (Firecrawl's scrape with its JSON format), counted when a read fails. */
+const HOME_READ_CREDITS = 5;
+
 /**
  * Reads the website once, checks it, and copies its images and fonts. `visitorCredits` is what visitors' reads have
  * left this month: the rest of a visitor's website is read with what the home page left of it, up to 25 credits.
  */
-async function gather(website: string, readers: ProspectReaders, visitorCredits?: number) {
-  const doc = await scrape(website, readers);
+async function gather(website: string, readers: ProspectReaders, visitorCredits?: number, spent = { credits: 0 }) {
+  const doc = await scrape(website, readers, spent);
   const meta = doc.metadata ?? {};
   const found = (doc.json ?? {}) as Extracted;
   const brand = brandOf(doc, typeof meta.sourceURL === 'string' ? meta.sourceURL : website, found);
-  let credits = meta.creditsUsed ?? 5;
+  let credits = meta.creditsUsed ?? HOME_READ_CREDITS;
   const visitor = visitorCredits !== undefined;
   if (visitor) credits += await readRest(brand, found, readers, Math.min(VISITOR_READ_CREDITS, visitorCredits - credits));
+  spent.credits = credits;
   const get = readers.download ?? publicFetchUpTo(MAX_FILE + 1);
   const [report, images, fonts] = await Promise.all([
     checkSite(doc, website, readers.page ?? publicFetch),
@@ -892,22 +904,17 @@ export async function startProspectDemos(
   });
 }
 
-/** Credits a read of the home page costs (Firecrawl's scrape with its JSON format), counted when a read fails. */
-const HOME_READ_CREDITS = 5;
-
 /**
  * A visitor's read: the month's credits are held before it starts (the home page and up to 25 for the rest of the
  * website) and settled to what it spent, so reads and copies running at once never spend the month twice.
  */
 async function visitorRead(pool: Pool, id: string, website: string, readers: ProspectReaders, perMonth: number) {
   const hold = await holdVisitorCredits(pool, id, { most: HOME_READ_CREDITS + VISITOR_READ_CREDITS, least: 0, perMonth });
-  let spent = HOME_READ_CREDITS;
+  const spent = { credits: 0 };
   try {
-    const read = await gather(website, readers, hold?.credits ?? 0);
-    spent = read.credits;
-    return read;
+    return await gather(website, readers, hold?.credits ?? 0, spent);
   } finally {
-    if (hold) await settleVisitorCredits(pool, hold, spent);
+    if (hold) await settleVisitorCredits(pool, hold, spent.credits);
   }
 }
 
@@ -916,7 +923,7 @@ async function saveRead(pool: Pool, provisioner: Provisioner, row: Row & { files
   const { brand, report, files } = read;
   for (const f of files) await provisioner.putProspectFile({ code: row.code, name: f.name, body: f.body, contentType: f.type });
   const names = files.map((f) => f.name);
-  await provisioner.deleteProspectFiles({ code: row.code, names: row.files.filter((n) => !names.includes(n) && n !== COPY_FILE && !COPY_FILE_NAME.test(n)) });
+  await provisioner.deleteProspectFiles({ code: row.code, names: row.files.filter((n) => !names.includes(n) && !COPY_FILE_NAME.test(n)) });
   const siteType = row.site_type_auto ? siteTypeFor(brand.site?.features ?? []) : row.site_type;
   await pool.query(
     'UPDATE prospect_demos SET status = $2, brand = $3, report = $4, site_type = $5, files = $6, error = NULL, date_gathered = now() WHERE id = $1',

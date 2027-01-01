@@ -154,6 +154,27 @@ function dialogRoutes(switches) {
   return routes;
 }
 
+/**
+ * Which links to try for a window: a link that opened one is read once; one that opened none is tried again from
+ * another state of the page, since a window may open only under one tab (a Pro lesson under the Pro plan).
+ */
+function dialogProbes() {
+  const found = new Set();
+  const tried = new Set();
+  return {
+    wanted(before, c) {
+      if (!c.href) return true;
+      const key = `${JSON.stringify(before)} ${c.href}`;
+      if (found.has(c.href) || tried.has(key)) return false;
+      tried.add(key);
+      return true;
+    },
+    tried(c, dialog) {
+      if (dialog && c.href) found.add(c.href);
+    },
+  };
+}
+
 /** In the page: the list inside a window that picks what it shows (lessons), from the button marked as current. */
 function dialogList(dp) {
   const dlg = window.__at(dp);
@@ -564,14 +585,13 @@ function makeReader(URL_, pace) {
   // picks what it shows (lessons), every state of it, and the other buttons that move between them (Next, Back).
   async function readDialogs(browser, switches) {
     const out = [];
-    const seen = new Set();
+    const probes = dialogProbes();
     for (const before of dialogRoutes(switches)) {
       for (const c of await dialogOpeners(browser, before)) {
-        // A link is tried once, whether or not it opened a window.
-        if (c.href && seen.has(c.href)) continue;
-        if (c.href) seen.add(c.href);
+        if (!probes.wanted(before, c)) continue;
         const d = await readDialog(browser, before, c, out.length);
         if (d) out.push(d);
+        probes.tried(c, d);
       }
     }
     await dialogTwins(browser, out);

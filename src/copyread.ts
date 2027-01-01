@@ -97,49 +97,73 @@ export function pacer(ms: number): () => Promise<void> {
 const PAGE_ROOM_MS = 15 * 60 * 1000;
 /** What Firecrawl bills a browser minute, for a session whose bill could not be read back. */
 const CREDITS_PER_MINUTE = 2;
+/** Time a session may still bill after it is told to close: the longest close (three tries) and one check of the budget. */
+const CLOSE_RESERVE_MS = 32_000;
+
+/** Seconds Firecrawl bills a session for, in whole minutes; one not yet closed counts its close too. */
+const billedSeconds = (s: { started: number; ended: number | null }, now: number) =>
+  Math.ceil((s.ended === null ? now - s.started + CLOSE_RESERVE_MS : s.ended - s.started) / 60_000) * 60;
 
 const reason = (err: unknown) => (err instanceof Error ? err.message.split('\n')[0]! : String(err));
 
 /** The browser sessions of one read: opened, swapped near their end, and closed with their credits counted. */
 function sessionsFor(firecrawl: CopyFirecrawl, out: CopyRead, sessionSeconds: number, connect: (cdpUrl: string) => Promise<Browser>) {
   const sessions: Session[] = [];
-  const closed: { started: number; ended: number }[] = [];
+  // Sessions closing or closed: each bills until Firecrawl confirms it is gone (ended stays null until then).
+  const closed: { started: number; ended: number | null }[] = [];
   let opening: Promise<Session> | null = null;
+  let openingSince: number | null = null;
+  let shut = false;
   /** Closes Firecrawl's session, asking again if it fails; a bill never read back is counted by its minutes. */
-  const remove = async (id: string, started: number) => {
+  const remove = async (id: string, record: { started: number; ended: number | null }) => {
     for (let attempt = 0; attempt < 3; attempt++) {
       const done = await firecrawl.deleteBrowser(id).catch(() => null);
-      if (done) return void (out.credits += done.creditsBilled ?? 0);
+      if (done) {
+        record.ended = Date.now();
+        return void (out.credits += done.creditsBilled ?? 0);
+      }
       await new Promise((ok) => setTimeout(ok, 500 * (attempt + 1)));
     }
-    out.credits += Math.ceil((Date.now() - started) / 60_000) * CREDITS_PER_MINUTE;
+    record.ended = Date.now();
+    out.credits += Math.ceil((record.ended - record.started) / 60_000) * CREDITS_PER_MINUTE;
     out.failed.push({ key: 'session', url: id, reason: "Firecrawl's browser session could not be closed; its cost was counted by its minutes" });
+  };
+  const closing = (started: number) => {
+    const record = { started, ended: null };
+    closed.push(record);
+    return record;
   };
   // Closes under way, so the read waits for every bill however its session ended.
   const ending = new Set<Promise<void>>();
   const end = async (session: Session) => {
     if (!sessions.includes(session)) return;
     sessions.splice(sessions.indexOf(session), 1);
-    closed.push({ started: session.started, ended: Date.now() });
-    const done = session.browser.close().catch(() => {}).then(() => remove(session.id, session.started));
+    const record = closing(session.started);
+    const done = session.browser.close().catch(() => {}).then(() => remove(session.id, record));
     ending.add(done);
     await done;
   };
   const open = async (): Promise<Session> => {
     const started = Date.now();
+    openingSince = started;
     const made = await firecrawl.browser({ ttl: sessionSeconds, activityTtl: 600 });
     if (!made.success || !made.id || !made.cdpUrl) throw new Error(`Firecrawl's browser did not start: ${made.error ?? 'no session'}`);
     const ends = made.expiresAt ? Date.parse(made.expiresAt) : started + sessionSeconds * 1000;
+    let session: Session;
     try {
       const browser = await connect(made.cdpUrl);
-      const session = { id: made.id, browser, context: await browser.newContext({ viewport: { width: 1440, height: 900 } }), ends, started, busy: 0, retired: false };
-      sessions.push(session);
-      return session;
+      session = { id: made.id, browser, context: await browser.newContext({ viewport: { width: 1440, height: 900 } }), ends, started, busy: 0, retired: false };
     } catch (err) {
-      closed.push({ started, ended: Date.now() });
-      await remove(made.id, started);
+      await remove(made.id, closing(started));
       throw err;
     }
+    sessions.push(session);
+    // Shut while it opened: it closes at once and no page starts in it.
+    if (shut) {
+      await end(session);
+      throw new Error('not read: out of time');
+    }
+    return session;
   };
   return {
     end,
@@ -151,12 +175,23 @@ function sessionsFor(firecrawl: CopyFirecrawl, out: CopyRead, sessionSeconds: nu
         session.retired = true;
         if (!session.busy) await end(session);
       }
-      opening ??= open().finally(() => (opening = null));
+      if (shut) throw new Error('not read: out of time');
+      opening ??= open().finally(() => {
+        opening = null;
+        openingSince = null;
+      });
       return opening;
     },
-    /** Browser seconds used so far, over every session, open and closed. */
-    used: () => [...closed, ...sessions.map((s) => ({ started: s.started, ended: Date.now() }))].reduce((sum, s) => sum + (s.ended - s.started) / 1000, 0),
+    /** Browser seconds billed so far, in whole minutes per session: open, opening, closing and closed. */
+    used: () => {
+      const now = Date.now();
+      const live = [...closed, ...sessions.map((s) => ({ started: s.started, ended: null })), ...(openingSince === null ? [] : [{ started: openingSince, ended: null }])];
+      return live.reduce((sum, s) => sum + billedSeconds(s, now), 0);
+    },
+    /** Closes every session and opens no more. */
     endAll: async () => {
+      shut = true;
+      await opening?.catch(() => {});
       for (const session of [...sessions]) await end(session);
       await Promise.all(ending);
     },
@@ -212,7 +247,10 @@ export async function readForCopy(firecrawl: CopyFirecrawl, urls: string[], opti
   const readOne = async (url: string, key: string): Promise<Outcome> => {
     if (outOfTime()) return { key, url, reason: 'not read: out of time' };
     const session = await sessions.current().catch((err: unknown) => reason(err));
-    return typeof session === 'string' ? { key, url, reason: session } : readIn(session, url, key);
+    if (typeof session === 'string') return { key, url, reason: session };
+    // Opening a session takes time the budget pays for: look again before the page starts.
+    if (outOfTime()) return { key, url, reason: 'not read: out of time' };
+    return readIn(session, url, key);
   };
   const worker = async () => {
     while (stop === null && next < urls.length) {
@@ -220,7 +258,9 @@ export async function readForCopy(firecrawl: CopyFirecrawl, urls: string[], opti
       const key = keys[at];
       if (key === null || key === undefined) continue;
       outcomes[at] = await readOne(urls[at]!, key);
-      if ('tree' in outcomes[at]!) await Promise.resolve(options.onPage?.(outcomes.filter((r) => r && 'tree' in r).length)).catch(() => {});
+      const done = outcomes.filter((r) => r && 'tree' in r).length;
+      // A progress note that throws, at once or later, never stops the read.
+      if ('tree' in outcomes[at]!) await Promise.resolve().then(() => options.onPage?.(done)).catch(() => {});
     }
   };
 

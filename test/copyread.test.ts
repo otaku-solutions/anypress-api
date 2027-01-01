@@ -194,11 +194,13 @@ describe('reading a website for a copy', () => {
     // A faint decoration keeps its constant opacity.
     expect(find(blocks, (b) => b.attrs?.className === 'glow')[0].attrs.anypressAttrs.style).toBe('opacity:0.3');
     // The window a link opens through a `?_rsc=` request; the link's prefetch stays blocked.
-    expect(find(blocks, (b) => b.attrs?.anypressAttrs?.dialog)).toHaveLength(1);
+    // A window that opens only under the Pro plan is found from that state, once.
+    expect(find(blocks, (b) => b.attrs?.anypressAttrs?.dialog)).toHaveLength(2);
+    expect(JSON.stringify(blocks)).toContain('Pro lesson');
     expect(asked).toContain('/edge/rsc.txt?_rsc=click');
     expect(asked).not.toContain('/edge/rsc.txt?_rsc=prefetch');
     // Links tried for windows never load another page: not a plain link, not another website, not a full-load fallback.
-    expect(asked.filter((u) => ['/edge/plain', '/edge/far', '/edge/lesson'].includes(u))).toEqual([]);
+    expect(asked.filter((u) => ['/edge/plain', '/edge/far', '/edge/lesson', '/edge/lesson-two'].includes(u))).toEqual([]);
     // A menu button that opens no window: the page is read, the phone menu is noted as left out.
     expect((page.menus as any).phone).toBeUndefined();
     expect((page.left as any[]).map((l) => l.what)).toContain('Phone menu of a kind the copy can\'t read');
@@ -249,10 +251,33 @@ describe('reading a website for a copy', () => {
 
   it('closes the sessions when a strict budget runs out, pages under way included', { timeout: 120_000 }, async () => {
     const { firecrawl, deleted } = fakeFirecrawl();
+    const before = asked.length;
     const read = await readForCopy(firecrawl, [`${base}/`], { paceMs: 0, budgetSeconds: 1, strictBudget: true });
     expect(read.pages).toEqual({});
     expect(read.failed.map((f) => f.reason)).toEqual(['not read: out of time']);
     expect(deleted).toEqual(['s1']);
+    // The minute the session bills is counted as soon as it opens, so no page started in it.
+    expect(asked.length).toBe(before);
+  });
+
+  it('keeps a session that will not close inside the credits held for it', { timeout: 120_000 }, async () => {
+    const { firecrawl } = fakeFirecrawl();
+    firecrawl.deleteBrowser = async () => {
+      throw new Error('Firecrawl is down');
+    };
+    // 60 seconds is the 2 credits of one browser minute: its close must fit in them too.
+    const read = await readForCopy(firecrawl, [`${base}/`, `${base}/about.html`], { paceMs: 0, budgetSeconds: 60, strictBudget: true });
+    expect(read.credits).toBeLessThanOrEqual(2);
+    expect(read.failed.filter((f) => f.key !== 'session').map((f) => f.reason)).toEqual(['not read: out of time', 'not read: out of time']);
+  });
+
+  it('reads on when the progress note throws at once', { timeout: 120_000 }, async () => {
+    const { firecrawl } = fakeFirecrawl();
+    const onPage = () => {
+      throw new Error('database busy');
+    };
+    const read = await readForCopy(firecrawl, [`${base}/`, `${base}/about.html`], { paceMs: 0, onPage });
+    expect(Object.keys(read.pages)).toEqual(['home', 'about-html']);
   });
 
   it('starts no page once the time the credits pay for is used', async () => {

@@ -639,7 +639,7 @@ describe("a copy of a visitor's website", () => {
     visitorCredits = 0;
   });
 
-  it("takes a run's files back out when its manifest can't be kept, and keeps them when it was served", async () => {
+  it("takes a run's files back out when its manifest can't be kept, and keeps the copy made when it was served", async () => {
     const boba = (await (await visit('https://boba.example/', '192.0.2.51')).json()) as any;
     t.deps.config.prospects!.visitorCreditsPerMonth = 100_000;
     visitorCredits = 100_000;
@@ -659,24 +659,36 @@ describe("a copy of a visitor's website", () => {
     t.provisioner.putProspectFile = put;
     expect(files()).toEqual(kept);
     expect(await copyFile()).toBeNull();
-    // The copy is marked made, but its answer is lost: the served copy names this run, so its files stay.
+    // The copy is marked made, but its answer is lost: the served copy names this run, so it stays made with its files.
     await reset();
     const query = t.pool.query.bind(t.pool);
+    let lost = false;
     t.pool.query = (async (...args: Parameters<typeof query>) => {
       const result = await query(...args);
-      if (String(args[0]).includes('copy_pages = $3, copy_file = $4')) throw new Error('connection lost');
+      if (String(args[0]).includes('copy_pages = $3, copy_file = $4')) {
+        lost = true;
+        throw new Error('connection lost');
+      }
       return result;
     }) as typeof t.pool.query;
+    const working = async () =>
+      (await query("SELECT 1 FROM pgboss.job WHERE name = 'visitor-copies' AND data->>'id' = (SELECT id::text FROM prospect_demos WHERE code = $1) AND state IN ('created', 'retry', 'active')", [boba.code])).rowCount;
     try {
       expect((await ask(boba.code)).status).toBe(202);
-      await waitFor(async () => ((await copyOf(boba.code)).statusCode === 2 ? true : null));
+      await waitFor(async () => (lost && !(await working()) ? true : null));
     } finally {
       t.pool.query = query;
     }
     const served = await copyFile();
     expect(served).toMatch(/^copy-[0-9a-f]{12}\.json$/);
     expect(files()).toContain(`${boba.code}/${served}`);
-    expect(files().length).toBeGreaterThan(kept.length);
+    const answer = await copyOf(boba.code);
+    expect(answer).toMatchObject({ statusCode: 1 });
+    expect(new URL(answer.file).pathname).toBe(`/demos/prospects/${boba.code}/files/${served}`);
+    // Every file the served manifest names is kept; the copy it replaced is gone.
+    const manifest = (await (await t.call('GET', new URL(answer.file).pathname, { auth: null })).json()) as any;
+    for (const name of Object.values(manifest.files.map) as string[]) expect(files()).toContain(`${boba.code}/${name}`);
+    expect(files().filter((k) => kept.includes(k))).toEqual([]);
     visitorCredits = 0;
   });
 

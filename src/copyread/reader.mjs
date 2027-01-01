@@ -393,7 +393,7 @@ function pickOf(g, k, n) {
 function statePicks(g, k, m, div) {
   const picks = {};
   if (!g.outside) g.buttons.forEach((b, n) => { picks[b] = { pick: pickOf(g, k, n) * div }; });
-  if (g.more && !m) picks[g.more.buttons[0]] = { pick: k * div + 1 };
+  if (g.more && !m) for (const b of g.more.buttons) picks[b] = { pick: k * div + 1 };
   return picks;
 }
 
@@ -465,18 +465,19 @@ function buttonLook(x) {
 /**
  * Switches that change the same part (a plan switch and a period switch over one price) become one with a state for
  * every combination of their choices (Pro and yearly too), each button picking the combination with its own choice in
- * place. Up to COMBOS combinations: more than that, buttons outside the part (one set of buttons can't know the other
- * switch's choice), or a "show more" on one of them, and they become one switch with a state per button, each from a
- * fresh load with the other switches as the page loads them. Either way the part is read once, not once per switch.
+ * place. Up to COMBOS combinations: more than that, or buttons outside the part (one set of buttons can't know the other
+ * switch's choice), and they become one switch with a state per button, each from a fresh load with the other switches
+ * as the page loads them. Their "show more" buttons go with the one switch: its long state has every list shown. Either
+ * way the part is read once, not once per switch.
  */
 const COMBOS = 8;
 function mergeShared(found) {
   const out = [];
   for (const g of found) {
-    const host = out.find((x) => x.region === g.region && x.kind !== 'more' && g.kind !== 'more' && !(x.more && g.more));
+    const host = out.find((x) => x.region === g.region && x.kind !== 'more' && g.kind !== 'more');
     if (!host) { out.push(g); continue; }
     const both = { buttons: [...host.buttons, ...g.buttons], on: [...host.on, ...g.on], off: [...host.off, ...g.off] };
-    Object.assign(host, both, combinable(host, g) ? combined(host, g) : summed(host, g));
+    Object.assign(host, both, combinable(host, g) ? combined(host, g) : summed(host, g), { more: joinMore(host.more, g.more) });
   }
   return out;
 }
@@ -487,13 +488,16 @@ const flat = (x) => (x.dims ? { states: x.buttons.length, first: x.dims[0].from 
 /** Two switches as one with a state per button (in button order), and the "show more" either had. */
 function summed(host, g) {
   const a = flat(host);
-  return { states: a.states + flat(g).states, first: a.first, outside: host.outside || g.outside, more: host.more || g.more, summed: true, dims: undefined };
+  return { states: a.states + flat(g).states, first: a.first, outside: host.outside || g.outside, summed: true, dims: undefined };
 }
 
 /** A switch's choices: one run of buttons per switch merged into it, each with the one chosen as the page loads. */
 const dimsOf = (g) => g.dims || [{ from: 0, n: g.buttons.length, first: g.first }];
 
-const combinable = (a, b) => !a.outside && !b.outside && !a.summed && !a.more && !b.more && a.states * b.states <= COMBOS;
+/** Two switches' "show more" buttons as one: the long state clicks each that shows. */
+const joinMore = (a, b) => (a && b ? { ...a, buttons: [...a.buttons, ...b.buttons] } : a || b);
+
+const combinable = (a, b) => !a.outside && !b.outside && !a.summed && a.states * b.states <= COMBOS;
 
 function combined(host, g) {
   const dims = [...dimsOf(host), { from: host.buttons.length, n: g.buttons.length, first: g.first }];
@@ -837,11 +841,15 @@ function makeReader(URL_, pace) {
     addMedia(tree.media, phone.images.map((u) => ({ url: u, kind: 'image' })));
   }
 
-  // The long state of a part with a "show more" inside: its button clicked, when it shows in this state.
+  // The long state of a part with a "show more" inside: each of its buttons clicked that shows in this state.
   async function showMore(p, g) {
-    const there = await p.evaluate((b) => !!window.__at(b) && window.__at(b).getBoundingClientRect().height > 0, g.more.buttons[0]);
-    if (there) await click(p, g.more.buttons[0]);
-    return there;
+    let any = false;
+    for (const b of g.more.buttons) {
+      const there = await p.evaluate((x) => !!window.__at(x) && window.__at(x).getBoundingClientRect().height > 0, b);
+      if (there) await click(p, b);
+      any ||= there;
+    }
+    return any;
   }
 
   // Other buttons in a lesson that move to another lesson (Next, Back to the overview): the lesson they name, or the one

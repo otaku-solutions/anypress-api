@@ -188,13 +188,24 @@ async function putRun(provisioner: Provisioner, code: string, files: { name: str
   }
 }
 
-/** Whether the copy served now is this run's manifest; true when it can't be told, so nothing served is taken out. */
-async function serving(pool: Pool, id: string, manifest: string) {
+/** Whether the copy served now is this run's manifest; null when it can't be told. */
+async function serving(pool: Pool, id: string, manifest: string): Promise<boolean | null> {
   try {
     return (await pool.query('SELECT 1 FROM prospect_demos WHERE id = $1 AND copy_file = $2', [id, manifest])).rowCount === 1;
   } catch {
-    return true;
+    return null;
   }
+}
+
+/**
+ * After a failed keep: a run whose manifest is served was kept (only its answer was lost), so it counts as made.
+ * Otherwise the files sent so far would be left with nothing naming them, so they go, unless it can't be told.
+ */
+async function reconcile({ pool, provisioner }: CopyDeps, row: CopyRow, manifest: string, staged: string[], err: unknown) {
+  const served = staged.length ? await serving(pool, row.id, manifest) : false;
+  if (served) return { rowCount: 1 };
+  if (served === false && staged.length) await provisioner.deleteProspectFiles({ code: row.code, names: staged }).catch(() => {});
+  throw err;
 }
 
 /**
@@ -202,7 +213,8 @@ async function serving(pool: Pool, id: string, manifest: string) {
  * in one guarded step, so only the run the copy was asked for is ever served. The files of the copy it replaces go,
  * and a run that lost to a newer one, or stopped before it was served, takes its own files back out.
  */
-async function keepCopy({ pool, provisioner, files }: CopyDeps, job: CopyJob, row: CopyRow, copy: CopyRead) {
+async function keepCopy(deps: CopyDeps, job: CopyJob, row: CopyRow, copy: CopyRead) {
+  const { pool, provisioner, files } = deps;
   const pages = Object.keys(copy.pages).length;
   if (!pages) return void (await failCopy(pool, job, "The website's pages couldn't be read for a copy. Try again in an hour."));
   const run = runOf(job.requested);
@@ -221,9 +233,7 @@ async function keepCopy({ pool, provisioner, files }: CopyDeps, job: CopyJob, ro
       [row.id, Status.Done, pages, manifest, staged, job.requested],
     );
   } catch (err) {
-    // Not served (or it can't be told that it was): the files sent so far would be left with nothing naming them.
-    if (staged.length && !(await serving(pool, row.id, manifest))) await provisioner.deleteProspectFiles({ code: row.code, names: staged }).catch(() => {});
-    throw err;
+    done = await reconcile(deps, row, manifest, staged, err);
   }
   const gone = done.rowCount ? row.files.filter((n) => COPY_FILE_NAME.test(n) && !staged.includes(n)) : staged;
   if (gone.length) await provisioner.deleteProspectFiles({ code: row.code, names: gone });

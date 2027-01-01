@@ -21,6 +21,16 @@
     <ul class="extra" style="display:none"><li>More work</li></ul>
     <button type="button" class="show-all">Show all</button>
   </section>
+  <section class="team">
+    <h2>Team</h2>
+    <div role="tablist"><button role="tab" aria-selected="true">Staff</button><button role="tab" aria-selected="false">Guests</button></div>
+    <div class="sort"><button aria-pressed="true">A to Z</button><button aria-pressed="false">Z to A</button></div>
+    <p class="people">Staff, A to Z</p>
+    <ul class="staff-extra" style="display:none"><li>More staff</li></ul>
+    <button type="button" class="all-staff">Show all staff</button>
+    <ul class="guest-extra" style="display:none"><li>More guests</li></ul>
+    <button type="button" class="all-guests">Show all guests</button>
+  </section>
 </main>
 <script>
   const pick = (buttons, attr, i) => buttons.forEach((x, j) => x.setAttribute(attr, String(i === j)));
@@ -40,6 +50,14 @@
   filter.forEach((t, i) => t.addEventListener('click', () => { pick(filter, 'aria-selected', i); list(); }));
   order.forEach((t, i) => t.addEventListener('click', () => { pick(order, 'aria-pressed', i); list(); }));
   document.querySelector('.show-all').addEventListener('click', () => { document.querySelector('.extra').style.display = 'block'; });
+  // Two switches over one list, each with its own "show more".
+  const who = [...document.querySelectorAll('.team [role=tab]')];
+  const sort = [...document.querySelectorAll('.sort button')];
+  const people = () => { document.querySelector('.people').textContent = `${chosen(who, 'aria-selected')}, ${chosen(sort, 'aria-pressed')}`; };
+  who.forEach((t, i) => t.addEventListener('click', () => { pick(who, 'aria-selected', i); people(); }));
+  sort.forEach((t, i) => t.addEventListener('click', () => { pick(sort, 'aria-pressed', i); people(); }));
+  document.querySelector('.all-staff').addEventListener('click', () => { document.querySelector('.staff-extra').style.display = 'block'; });
+  document.querySelector('.all-guests').addEventListener('click', () => { document.querySelector('.guest-extra').style.display = 'block'; });
 </script>
 </body>
 </html>

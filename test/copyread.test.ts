@@ -222,7 +222,7 @@ describe('reading a website for a copy', () => {
     expect(targets.filter((t) => t.url.includes('popup'))).toEqual([]);
   });
 
-  it('reads three switches over one part, and two switches with a "show more", each part once', { timeout: 300_000 }, async () => {
+  it('reads three switches over one part, and two switches with a "show more" or two, each part once', { timeout: 300_000 }, async () => {
     const { firecrawl } = fakeFirecrawl();
     const read = await readForCopy(firecrawl, [`${base}/switches.html`], { paceMs: 0 });
     expect(read.failed).toEqual([]);
@@ -236,12 +236,33 @@ describe('reading a website for a copy', () => {
     expect(states(shirt[0])).toEqual([0, 1, 2, 3, 4, 5, 6]);
     const prices = find(blocks, (b) => b.attrs?.anypressAttrs?.state?.group === shirt[0].id).map((b) => JSON.stringify(b).match(/(Red|Blue), (small|medium|large), (monthly|yearly)/)?.[0]);
     expect(new Set(prices)).toEqual(new Set(['Red, small, monthly', 'Blue, small, monthly', 'Red, medium, monthly', 'Red, large, monthly', 'Red, small, yearly']));
-    // A filter, an order and a "show more" over one list: one part, a state per button, each short and long.
-    const work = switches.filter((s) => s.more && s.states === 4);
-    expect(work).toHaveLength(1);
-    expect(states(work[0])).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
-    const lists = find(blocks, (b) => b.attrs?.anypressAttrs?.state?.group === work[0].id).map((b) => JSON.stringify(b).match(/(All|New), (oldest|newest) first/)?.[0]);
-    expect(new Set(lists)).toEqual(new Set(['All, oldest first', 'New, oldest first', 'All, newest first']));
+    // A filter, an order and a "show more" over one list: one part, a state per combination, each short and long.
+    const stateBlocks = (g: any) => find(blocks, (b) => b.attrs?.anypressAttrs?.state?.group === g.id);
+    const [work, team] = switches.filter((s) => s.more && s.states === 4);
+    expect(switches.filter((s) => s.more && s.states === 4)).toHaveLength(2);
+    expect(states(work)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+    const lists = stateBlocks(work).map((b) => JSON.stringify(b).match(/(All|New), (oldest|newest) first/)?.[0]);
+    expect(new Set(lists)).toEqual(new Set(['All, oldest first', 'New, oldest first', 'All, newest first', 'New, newest first']));
+    // Each button keeps the other switch's pick: New, then Newest first, is "New, newest first".
+    const listAt = Object.fromEntries(stateBlocks(work).map((b) => [b.attrs.anypressAttrs.state.k, JSON.stringify(b).match(/(All|New), (oldest|newest) first/)?.[0]]));
+    const pickIn = (b: any, words: string) => find(b.inner || [], (x) => x.attrs?.anypressAttrs?.pick && JSON.stringify(x).includes(words))[0]?.attrs.anypressAttrs.pick.pick;
+    const newOldest = stateBlocks(work).find((b) => b.attrs.anypressAttrs.state.k % 2 === 0 && listAt[b.attrs.anypressAttrs.state.k] === 'New, oldest first');
+    expect(listAt[pickIn(newOldest, 'Newest first')]).toBe('New, newest first');
+    expect(listAt[pickIn(newOldest, 'All')]).toBe('All, oldest first');
+    // Two switches, each with its own "show more", over one list: one part (neither read over the other), and the long
+    // state shows both lists.
+    expect(switches.filter((s) => s.region === team.region)).toHaveLength(1);
+    expect(states(team)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+    const people = stateBlocks(team).map((b) => JSON.stringify(b).match(/(Staff|Guests), (A to Z|Z to A)/)?.[0]);
+    expect(new Set(people)).toEqual(new Set(['Staff, A to Z', 'Guests, A to Z', 'Staff, Z to A', 'Guests, Z to A']));
+    const shown = (b: any, list: string) => find([b], (x) => x.attrs?.className === list)[0]?.attrs.anypressAttrs?.style !== 'display:none';
+    for (const b of stateBlocks(team)) {
+      const long = b.attrs.anypressAttrs.state.k % 2 === 1;
+      expect([shown(b, 'staff-extra'), shown(b, 'guest-extra')]).toEqual([long, long]);
+    }
+    const short = stateBlocks(team).find((b) => b.attrs.anypressAttrs.state.k === 0);
+    expect(pickIn(short, 'Show all staff')).toBe(1);
+    expect(pickIn(short, 'Show all guests')).toBe(1);
   });
 
   it('counts each redirect on the way to an answer', { timeout: 120_000 }, async () => {

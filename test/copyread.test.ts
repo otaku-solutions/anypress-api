@@ -259,20 +259,25 @@ describe('reading a website for a copy', () => {
     const newOldest = stateBlocks(work).find((b) => b.attrs.anypressAttrs.state.k % 2 === 0 && listAt[b.attrs.anypressAttrs.state.k] === 'New, oldest first');
     expect(listAt[pickIn(newOldest, 'Newest first')]).toBe('New, newest first');
     expect(listAt[pickIn(newOldest, 'All')]).toBe('All, oldest first');
-    // Two switches, each with its own "show more", over one list: one part (neither read over the other), and the long
-    // state shows both lists.
+    // Two switches, each with its own "show more", over one list: one part (neither read over the other), and each
+    // "show more" opens only its own list, as on the live page: per state, short, staff, guests, then both.
     expect(switches.filter((s) => s.region === team.region)).toHaveLength(1);
-    expect(states(team)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+    expect(states(team)).toEqual([...Array(16).keys()]);
     const people = stateBlocks(team).map((b) => JSON.stringify(b).match(/(Staff|Guests), (A to Z|Z to A)/)?.[0]);
     expect(new Set(people)).toEqual(new Set(['Staff, A to Z', 'Guests, A to Z', 'Staff, Z to A', 'Guests, Z to A']));
     const shown = (b: any, list: string) => find([b], (x) => x.attrs?.className === list)[0]?.attrs.anypressAttrs?.style !== 'display:none';
     for (const b of stateBlocks(team)) {
-      const long = b.attrs.anypressAttrs.state.k % 2 === 1;
-      expect([shown(b, 'staff-extra'), shown(b, 'guest-extra')]).toEqual([long, long]);
+      const open = b.attrs.anypressAttrs.state.k % 4;
+      expect([shown(b, 'staff-extra'), shown(b, 'guest-extra')]).toEqual([(open & 1) > 0, (open & 2) > 0]);
     }
-    const short = stateBlocks(team).find((b) => b.attrs.anypressAttrs.state.k === 0);
-    expect(pickIn(short, 'Show all staff')).toBe(1);
-    expect(pickIn(short, 'Show all guests')).toBe(1);
+    const teamAt = (k: number) => stateBlocks(team).find((b) => b.attrs.anypressAttrs.state.k === k);
+    // Each "show more" clicked on its own shows its list only; the other, clicked after it, shows both.
+    expect(pickIn(teamAt(0), 'Show all staff')).toBe(1);
+    expect(pickIn(teamAt(0), 'Show all guests')).toBe(2);
+    expect([shown(teamAt(1), 'staff-extra'), shown(teamAt(1), 'guest-extra')]).toEqual([true, false]);
+    expect([shown(teamAt(2), 'staff-extra'), shown(teamAt(2), 'guest-extra')]).toEqual([false, true]);
+    expect(pickIn(teamAt(1), 'Show all guests')).toBe(3);
+    expect(pickIn(teamAt(2), 'Show all staff')).toBe(3);
   });
 
   it('counts each redirect on the way to an answer', { timeout: 120_000 }, async () => {

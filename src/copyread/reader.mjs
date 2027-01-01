@@ -389,11 +389,19 @@ function pickOf(g, k, n) {
   return comboState(g.dims, idx);
 }
 
-/** What each of a part's buttons picks in the copy, for one state. */
+/**
+ * A part's "show more" buttons, each with its own bit: a state's long part m has a bit set for each button clicked, so
+ * every button opens only its own list. Past the third button they share the third bit (at most 8 long parts).
+ */
+const MORE_BITS = 3;
+const moreBit = (i) => 1 << Math.min(i, MORE_BITS - 1);
+const moreDiv = (g) => (g.more ? 1 << Math.min(g.more.buttons.length, MORE_BITS) : 1);
+
+/** What each of a part's buttons picks in the copy, for one state: a "show more" not yet open adds its own list. */
 function statePicks(g, k, m, div) {
   const picks = {};
   if (!g.outside) g.buttons.forEach((b, n) => { picks[b] = { pick: pickOf(g, k, n) * div }; });
-  if (g.more && !m) for (const b of g.more.buttons) picks[b] = { pick: k * div + 1 };
+  if (g.more) g.more.buttons.forEach((b, i) => { if (!(m & moreBit(i))) picks[b] = { pick: k * div + (m | moreBit(i)) }; });
   return picks;
 }
 
@@ -402,7 +410,7 @@ function outerPicks(switches) {
   const picks = {};
   const attrs = { tab: 'aria-selected', pressed: 'aria-pressed' };
   for (const g of switches.filter((x) => x.outside)) {
-    const div = g.more ? 2 : 1;
+    const div = moreDiv(g);
     const attr = attrs[g.kind] || '';
     g.buttons.forEach((b, n) => { picks[b] = { pick: n * div, look: { group: g.id, first: g.first * div, div, on: g.on[n], off: g.off[n], attr } }; });
   }
@@ -467,7 +475,7 @@ function buttonLook(x) {
  * every combination of their choices (Pro and yearly too), each button picking the combination with its own choice in
  * place. Up to COMBOS combinations: more than that, or buttons outside the part (one set of buttons can't know the other
  * switch's choice), and they become one switch with a state per button, each from a fresh load with the other switches
- * as the page loads them. Their "show more" buttons go with the one switch: its long state has every list shown. Either
+ * as the page loads them. Their "show more" buttons go with the one switch, each with its own long states. Either
  * way the part is read once, not once per switch.
  */
 const COMBOS = 8;
@@ -494,7 +502,7 @@ function summed(host, g) {
 /** A switch's choices: one run of buttons per switch merged into it, each with the one chosen as the page loads. */
 const dimsOf = (g) => g.dims || [{ from: 0, n: g.buttons.length, first: g.first }];
 
-/** Two switches' "show more" buttons as one: the long state clicks each that shows. */
+/** Two switches' "show more" buttons as one part's, each still opening only its own list. */
 const joinMore = (a, b) => (a && b ? { ...a, buttons: [...a.buttons, ...b.buttons] } : a || b);
 
 const combinable = (a, b) => !a.outside && !b.outside && !a.summed && a.states * b.states <= COMBOS;
@@ -841,10 +849,20 @@ function makeReader(URL_, pace) {
     addMedia(tree.media, phone.images.map((u) => ({ url: u, kind: 'image' })));
   }
 
-  // The long state of a part with a "show more" inside: each of its buttons clicked that shows in this state.
-  async function showMore(p, g) {
+  // Long part m of a state with "show more" buttons inside: the buttons whose bits m holds, clicked where they show. A
+  // bit none of whose buttons shows in this state makes no state.
+  async function showMore(p, g, m) {
+    for (let bit = 1; bit <= m; bit <<= 1) {
+      if ((m & bit) && !(await clickBit(p, g, bit))) return false;
+    }
+    return true;
+  }
+
+  // Clicks each of a part's "show more" buttons with this bit that shows: whether any did.
+  async function clickBit(p, g, bit) {
     let any = false;
-    for (const b of g.more.buttons) {
+    for (const [i, b] of g.more.buttons.entries()) {
+      if (moreBit(i) !== bit) continue;
       const there = await p.evaluate((x) => !!window.__at(x) && window.__at(x).getBoundingClientRect().height > 0, b);
       if (there) await click(p, b);
       any ||= there;
@@ -1245,8 +1263,8 @@ function makeReader(URL_, pace) {
     const capture = async (g, before) => {
       const out = [];
       const innerAll = innerParts(switches, g);
-      // With a "show more" inside, each state comes twice (short, then long): state number = k * 2 + long.
-      const div = g.more ? 2 : 1;
+      // With "show more" buttons inside, each state comes once per set of them open: state number = k * div + open set.
+      const div = moreDiv(g);
       for (let k = 0; k < g.states; k++) {
         for (let m = 0; m < div; m++) out.push(...await captureState(g, before, innerAll, { div, k, m }));
       }
@@ -1260,7 +1278,7 @@ function makeReader(URL_, pace) {
       const filled = {};
       for (const x of inner) filled[x.region] = await capture(x, clicks);
       const p = await stateAt(browser, clicks);
-      if (m && !(await showMore(p, g))) { await p.close(); return []; }
+      if (m && !(await showMore(p, g, m))) { await p.close(); return []; }
       const picks = statePicks(g, k, m, div);
       if (g.kind === 'lesson') await lessonPicks(browser, p, g, clicks, div, picks);
       const regions = Object.fromEntries(inner.map((x) => [x.region, true]));

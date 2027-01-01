@@ -260,20 +260,46 @@ describe('reading a website for a copy', () => {
     expect(read.failed).toEqual([]);
   });
 
-  it('counts a session it could not close by its minutes', { timeout: 120_000 }, async () => {
+  it('counts a session it could not close until Firecrawl would end it by itself', { timeout: 120_000 }, async () => {
     const { firecrawl } = fakeFirecrawl();
     firecrawl.deleteBrowser = async () => {
       throw new Error('Firecrawl is down');
     };
     const read = await readForCopy(firecrawl, [`${base}/about.html`], { paceMs: 0 });
-    expect(read.credits).toBe(2);
+    // Left open, it bills until it has been idle for 10 minutes: 11 minutes at least, 2 credits each.
+    expect(read.credits).toBeGreaterThanOrEqual(22);
     expect(read.failed.map((f) => f.key)).toEqual(['session']);
+  });
+
+  it('opens no session when the budget has no whole minute left for it', { timeout: 120_000 }, async () => {
+    const { firecrawl, made } = fakeFirecrawl();
+    // Each page gets its own session (10-minute sessions); the first bills a minute, and 90 seconds leave no second minute.
+    const read = await readForCopy(firecrawl, [`${base}/about.html`, `${base}/`], { paceMs: 0, sessionSeconds: 600, pagesAtOnce: 1, budgetSeconds: 90 });
+    expect(made).toEqual(['s1']);
+    expect(Object.keys(read.pages)).toEqual(['about-html']);
+    expect(read.failed.map((f) => f.reason)).toEqual(['not read: out of time']);
+    expect(read.credits).toBe(2);
+  });
+
+  it('keeps a session whose close is never answered in the budget, and opens none beside it', { timeout: 120_000 }, async () => {
+    const { firecrawl, made } = fakeFirecrawl();
+    // Firecrawl never answers: each try gives up after its deadline, and the session counts until its own end (10 minutes).
+    firecrawl.deleteBrowser = () => new Promise(() => {});
+    const began = Date.now();
+    const read = await readForCopy(firecrawl, [`${base}/about.html`, `${base}/`], { paceMs: 0, sessionSeconds: 600, pagesAtOnce: 1, budgetSeconds: 650 });
+    expect(made).toEqual(['s1']);
+    // Its 10 minutes, and the minute begun by the few ms between asking for it and its start.
+    expect(read.credits).toBeGreaterThanOrEqual(20);
+    expect(read.credits).toBeLessThanOrEqual(22);
+    expect(read.failed.map((f) => f.reason)).toContain('not read: out of time');
+    // The close gave up within the time the budget keeps for it.
+    expect(Date.now() - began).toBeLessThan(120_000);
   });
 
   it('closes the sessions when a strict budget runs out, pages under way included', { timeout: 120_000 }, async () => {
     const { firecrawl, deleted } = fakeFirecrawl();
     const before = asked.length;
-    const read = await readForCopy(firecrawl, [`${base}/`], { paceMs: 0, budgetSeconds: 1, strictBudget: true });
+    const read = await readForCopy(firecrawl, [`${base}/`], { paceMs: 0, budgetSeconds: 60, strictBudget: true });
     expect(read.pages).toEqual({});
     expect(read.failed.map((f) => f.reason)).toEqual(['not read: out of time']);
     expect(deleted).toEqual(['s1']);
@@ -281,15 +307,47 @@ describe('reading a website for a copy', () => {
     expect(asked.length).toBe(before);
   });
 
-  it('keeps a session that will not close inside the credits held for it', { timeout: 120_000 }, async () => {
+  it('closes a session whose browser is still connecting when a strict budget runs out', { timeout: 120_000 }, async () => {
+    const { firecrawl, deleted } = fakeFirecrawl();
+    const remove = firecrawl.deleteBrowser;
+    let deletedAt = 0;
+    firecrawl.deleteBrowser = async (id) => ((deletedAt = Date.now()), remove(id));
+    let connectedAt = 0;
+    const connect = async (url: string) => {
+      await new Promise((ok) => setTimeout(ok, 5000));
+      connectedAt = Date.now();
+      return chromium.connectOverCDP(url);
+    };
+    const read = await readForCopy(firecrawl, [`${base}/`], { paceMs: 0, budgetSeconds: 60, strictBudget: true, connect });
+    expect(read.pages).toEqual({});
+    // Closed once, at Firecrawl, before its browser finished connecting.
+    expect(deleted).toEqual(['s1']);
+    expect(deletedAt).toBeLessThan(connectedAt);
+  });
+
+  it('counts a session it could not close inside the credits of its idle end', { timeout: 120_000 }, async () => {
     const { firecrawl } = fakeFirecrawl();
     firecrawl.deleteBrowser = async () => {
       throw new Error('Firecrawl is down');
     };
-    // 60 seconds is the 2 credits of one browser minute: its close must fit in them too.
     const read = await readForCopy(firecrawl, [`${base}/`, `${base}/about.html`], { paceMs: 0, budgetSeconds: 60, strictBudget: true });
-    expect(read.credits).toBeLessThanOrEqual(2);
+    // No page starts; the session counts until Firecrawl ends it, idle for 10 minutes after its close.
+    expect(read.credits).toBe(22);
     expect(read.failed.filter((f) => f.key !== 'session').map((f) => f.reason)).toEqual(['not read: out of time', 'not read: out of time']);
+  });
+
+  it('asks Firecrawl for nothing when the copy may not start', { timeout: 60_000 }, async () => {
+    const { firecrawl, made } = fakeFirecrawl();
+    let asks = 0;
+    const beforeSession = async () => {
+      asks++;
+      throw new Error('the credits held for this copy expired before it started');
+    };
+    const read = await readForCopy(firecrawl, [`${base}/`, `${base}/about.html`], { paceMs: 0, beforeSession });
+    expect(made).toEqual([]);
+    expect(asks).toBe(1);
+    expect(read.credits).toBe(0);
+    expect(read.failed.map((f) => f.reason)).toEqual(['the credits held for this copy expired before it started', 'the credits held for this copy expired before it started']);
   });
 
   it('reads on when the progress note throws at once', { timeout: 120_000 }, async () => {

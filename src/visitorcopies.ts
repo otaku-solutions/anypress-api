@@ -215,9 +215,12 @@ async function readWithin(deps: CopyDeps, firecrawl: CopyFirecrawl, job: CopyJob
   const onPage = (n: number) => deps.pool.query('UPDATE prospect_demos SET copy_pages = $2 WHERE id = $1 AND copy_requested = $3', [row.id, n, job.requested]);
   let spent = 0;
   try {
-    // A hold that expired before the job got here went back to the month: this run spends nothing.
-    if (!(await startVisitorCredits(deps.pool, hold))) throw new Error('the credits held for this copy expired before it started');
-    const copy = await deps.read(firecrawl, pagesToCopy(row.brand, row.website), { ...deps.readOptions, budgetSeconds: hold.credits * 30, strictBudget: true, onPage });
+    // The hold is marked spending just before Firecrawl is first asked for a browser, so a job that stops before then
+    // leaves it unstarted (it goes back to the month when it expires). One that expired first spends nothing.
+    const beforeSession = async () => {
+      if (!(await startVisitorCredits(deps.pool, hold))) throw new Error('the credits held for this copy expired before it started');
+    };
+    const copy = await deps.read(firecrawl, pagesToCopy(row.brand, row.website), { ...deps.readOptions, budgetSeconds: hold.credits * 30, strictBudget: true, onPage, beforeSession });
     spent = copy.credits;
     return copy;
   } catch (err) {

@@ -153,6 +153,8 @@ beforeAll(async () => {
     read: async (_firecrawl, urls, options = {}) => {
       copied.push({ urls, options });
       await copyGate;
+      // As the reader does before it asks Firecrawl for a browser.
+      await options.beforeSession?.();
       if (copyFails) throw Object.assign(new Error('browser gone'), { partial: { url: urls[0]!, pages: {}, failed: [], requests: 3, credits: 4 } });
       await options.onPage?.(1);
       return { url: urls[0]!, pages: { home: { url: urls[0]!, title: 'Loaves', css: ['https://loaves.example/style.css'], blocks: [{ name: 'core/heading', attrs: { level: 1, content: 'Loaves' } }], menus: {}, media: [{ url: 'https://loaves.example/_next/image?url=%2Fhero.png&w=1080', kind: 'image' }], left: [] } }, failed: [], requests: 40, credits: 12 };
@@ -589,6 +591,50 @@ describe("a copy of a visitor's website", () => {
     expect((await copyOf(boba.code)).statusCode).toBe(0);
     expect((await t.pool.query('SELECT copy_file FROM prospect_demos WHERE code = $1', [boba.code])).rows[0].copy_file).toBeNull();
     expect(await listed()).toEqual(keptListed);
+    t.provisioner.deleteProspectFiles = remove;
+    visitorCredits = 0;
+  });
+
+  it('keeps a newer copy whole when a late run finishes after it', async () => {
+    const boba = (await (await visit('https://boba.example/', '192.0.2.51')).json()) as any;
+    t.deps.config.prospects!.visitorCreditsPerMonth = 100_000;
+    visitorCredits = 100_000;
+    await t.pool.query("UPDATE prospect_demos SET copy_status = NULL, copy_requested = NULL, copy_file = NULL WHERE code = $1", [boba.code]);
+    const files = () => [...t.provisioner.prospectFiles.keys()].filter((k) => k.startsWith(`${boba.code}/copy-`)).sort();
+    const bodies = () => Object.fromEntries(files().map((k) => [k, Buffer.from(t.provisioner.prospectFiles.get(k)!).toString('base64')]));
+    const remove = t.provisioner.deleteProspectFiles.bind(t.provisioner);
+    const removed: string[][] = [];
+    t.provisioner.deleteProspectFiles = async (input) => {
+      await remove(input);
+      if (input.code === boba.code) removed.push(input.names);
+    };
+    // The first run reads slowly; its job is lost meanwhile (asked long ago), so the copy is asked for again.
+    let open!: () => void;
+    copyGate = new Promise((ok) => (open = ok));
+    const calls = copied.length;
+    expect((await ask(boba.code)).status).toBe(202);
+    await waitFor(async () => (copied.length > calls ? true : null));
+    copyGate = null;
+    await t.pool.query("UPDATE prospect_demos SET copy_requested = copy_requested - interval '3 hours' WHERE code = $1", [boba.code]);
+    expect((await ask(boba.code)).status).toBe(202);
+    // The newer run finishes first and is served.
+    const newer = await made(boba.code);
+    expect(newer).toMatchObject({ statusCode: 1 });
+    const served = async () => (await t.pool.query('SELECT copy_file, files FROM prospect_demos WHERE code = $1', [boba.code])).rows[0];
+    const before = await served();
+    const kept = bodies();
+    // Then the late run finishes: the newer manifest and every file it names stay as they were, and the late run's go.
+    const cleaned = removed.length;
+    open();
+    await waitFor(async () => (removed.length > cleaned ? true : null));
+    const late = removed.at(-1)!;
+    expect(late.some((n) => /^copy-[0-9a-f]{12}\.json$/.test(n) && n !== before.copy_file)).toBe(true);
+    expect(late).not.toContain(before.copy_file);
+    expect(await served()).toEqual(before);
+    expect(bodies()).toEqual(kept);
+    expect(await copyOf(boba.code)).toMatchObject({ statusCode: 1, file: newer.file });
+    const manifest = (await (await t.call('GET', new URL(newer.file).pathname, { auth: null })).json()) as any;
+    for (const name of Object.values(manifest.files.map) as string[]) expect(files()).toContain(`${boba.code}/${name}`);
     t.provisioner.deleteProspectFiles = remove;
     visitorCredits = 0;
   });

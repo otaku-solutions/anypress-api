@@ -291,15 +291,17 @@ describe('reading a website for a copy', () => {
       throw new Error('Firecrawl is down');
     };
     const read = await readForCopy(firecrawl, [`${base}/about.html`], { paceMs: 0 });
-    // Left open, it bills until it has been idle for 10 minutes: 11 minutes at least, 2 credits each.
-    expect(read.credits).toBeGreaterThanOrEqual(22);
+    // Left open, it bills until its close and 2 idle minutes pass: 3 minutes at least, 2 credits each.
+    expect(read.credits).toBeGreaterThanOrEqual(6);
+    expect(read.credits).toBeLessThanOrEqual(8);
     expect(read.failed.map((f) => f.key)).toEqual(['session']);
   });
 
-  it('opens no session when the budget has no whole minute left for it', { timeout: 120_000 }, async () => {
+  it('opens no session when the budget has no room left for its idle end', { timeout: 120_000 }, async () => {
     const { firecrawl, made } = fakeFirecrawl();
-    // Each page gets its own session (10-minute sessions); the first bills a minute, and 90 seconds leave no second minute.
-    const read = await readForCopy(firecrawl, [`${base}/about.html`, `${base}/`], { paceMs: 0, sessionSeconds: 600, pagesAtOnce: 1, budgetSeconds: 90 });
+    // Each page gets its own session (10-minute sessions); the first bills a minute, and a new one needs 3 (its minute,
+    // or its idle end if its close failed): 200 seconds leave no room for it.
+    const read = await readForCopy(firecrawl, [`${base}/about.html`, `${base}/`], { paceMs: 0, sessionSeconds: 600, pagesAtOnce: 1, budgetSeconds: 200 });
     expect(made).toEqual(['s1']);
     expect(Object.keys(read.pages)).toEqual(['about-html']);
     expect(read.failed.map((f) => f.reason)).toEqual(['not read: out of time']);
@@ -308,14 +310,13 @@ describe('reading a website for a copy', () => {
 
   it('keeps a session whose close is never answered in the budget, and opens none beside it', { timeout: 120_000 }, async () => {
     const { firecrawl, made } = fakeFirecrawl();
-    // Firecrawl never answers: each try gives up after its deadline, and the session counts until its own end (10 minutes).
+    // Firecrawl never answers: each try gives up after its deadline, and the session counts until its idle end, 2
+    // minutes after its close began: 3 minutes in all, which leave no room for a second in 5.
     firecrawl.deleteBrowser = () => new Promise(() => {});
     const began = Date.now();
-    const read = await readForCopy(firecrawl, [`${base}/about.html`, `${base}/`], { paceMs: 0, sessionSeconds: 600, pagesAtOnce: 1, budgetSeconds: 650 });
+    const read = await readForCopy(firecrawl, [`${base}/about.html`, `${base}/`], { paceMs: 0, sessionSeconds: 600, pagesAtOnce: 1, budgetSeconds: 300 });
     expect(made).toEqual(['s1']);
-    // Its 10 minutes, and the minute begun by the few ms between asking for it and its start.
-    expect(read.credits).toBeGreaterThanOrEqual(20);
-    expect(read.credits).toBeLessThanOrEqual(22);
+    expect(read.credits).toBe(6);
     expect(read.failed.map((f) => f.reason)).toContain('not read: out of time');
     // The close gave up within the time the budget keeps for it.
     expect(Date.now() - began).toBeLessThan(120_000);
@@ -324,7 +325,7 @@ describe('reading a website for a copy', () => {
   it('closes the sessions when a strict budget runs out, pages under way included', { timeout: 120_000 }, async () => {
     const { firecrawl, deleted } = fakeFirecrawl();
     const before = asked.length;
-    const read = await readForCopy(firecrawl, [`${base}/`], { paceMs: 0, budgetSeconds: 60, strictBudget: true });
+    const read = await readForCopy(firecrawl, [`${base}/`], { paceMs: 0, budgetSeconds: 180, strictBudget: true });
     expect(read.pages).toEqual({});
     expect(read.failed.map((f) => f.reason)).toEqual(['not read: out of time']);
     expect(deleted).toEqual(['s1']);
@@ -343,7 +344,7 @@ describe('reading a website for a copy', () => {
       connectedAt = Date.now();
       return chromium.connectOverCDP(url);
     };
-    const read = await readForCopy(firecrawl, [`${base}/`], { paceMs: 0, budgetSeconds: 60, strictBudget: true, connect });
+    const read = await readForCopy(firecrawl, [`${base}/`], { paceMs: 0, budgetSeconds: 180, strictBudget: true, connect });
     expect(read.pages).toEqual({});
     // Closed once, at Firecrawl, before its browser finished connecting.
     expect(deleted).toEqual(['s1']);
@@ -363,7 +364,7 @@ describe('reading a website for a copy', () => {
       };
       return browser;
     };
-    const read = await readForCopy(firecrawl, [`${base}/`], { paceMs: 0, budgetSeconds: 60, strictBudget: true, connect });
+    const read = await readForCopy(firecrawl, [`${base}/`], { paceMs: 0, budgetSeconds: 180, strictBudget: true, connect });
     expect(contextAt).toBeGreaterThan(0);
     expect(read.pages).toEqual({});
     // One close and one bill for the one session.
@@ -376,10 +377,51 @@ describe('reading a website for a copy', () => {
     firecrawl.deleteBrowser = async () => {
       throw new Error('Firecrawl is down');
     };
-    const read = await readForCopy(firecrawl, [`${base}/`, `${base}/about.html`], { paceMs: 0, budgetSeconds: 60, strictBudget: true });
-    // No page starts; the session counts until Firecrawl ends it, idle for 10 minutes after its close.
-    expect(read.credits).toBe(22);
+    const read = await readForCopy(firecrawl, [`${base}/`, `${base}/about.html`], { paceMs: 0, budgetSeconds: 180, strictBudget: true });
+    // No page starts; the session counts until Firecrawl ends it, idle for 2 minutes after its close.
+    expect(read.credits).toBe(6);
     expect(read.failed.filter((f) => f.key !== 'session').map((f) => f.reason)).toEqual(['not read: out of time', 'not read: out of time']);
+  });
+
+  it('opens no session beside one whose close is unanswered, with pages read at once', { timeout: 120_000 }, async () => {
+    const { firecrawl, made } = fakeFirecrawl();
+    firecrawl.deleteBrowser = async () => {
+      throw new Error('Firecrawl is down');
+    };
+    // 10-minute sessions: each page wants a fresh one. The first, closing unconfirmed, may bill 3 minutes, so a second
+    // would pass 5 minutes; neither worker opens it.
+    const urls = [`${base}/`, `${base}/about.html`, `${base}/switches.html`, `${base}/moved.html`];
+    const read = await readForCopy(firecrawl, urls, { paceMs: 0, sessionSeconds: 600, pagesAtOnce: 2, budgetSeconds: 300 });
+    expect(made).toEqual(['s1']);
+    expect(read.credits).toBeLessThanOrEqual(10);
+    expect(read.failed.map((f) => f.reason)).toContain('not read: out of time');
+  });
+
+  it('stays inside the held credits when a strict budget runs out and the close fails', { timeout: 120_000 }, async () => {
+    const { firecrawl, made } = fakeFirecrawl();
+    firecrawl.deleteBrowser = async () => {
+      throw new Error('Firecrawl is down');
+    };
+    // A copy's least hold, 20 credits: 600 browser seconds. The session is closed while its idle end still fits.
+    const read = await readForCopy(firecrawl, [`${base}/`, `${base}/about.html`], { paceMs: 0, budgetSeconds: 600, strictBudget: true });
+    expect(made).toEqual(['s1']);
+    expect(read.credits).toBeGreaterThan(0);
+    expect(read.credits).toBeLessThanOrEqual(20);
+  });
+
+  it('counts a session whose create answer was lost, never as free', { timeout: 60_000 }, async () => {
+    const { firecrawl } = fakeFirecrawl();
+    let asks = 0;
+    firecrawl.browser = async () => {
+      asks++;
+      throw new Error('socket hang up');
+    };
+    const read = await readForCopy(firecrawl, [`${base}/`], { paceMs: 0, budgetSeconds: 600, strictBudget: true });
+    expect(asks).toBe(1);
+    // Firecrawl may have started it: it counts until its idle end, 3 minutes, 2 credits each.
+    expect(read.credits).toBe(6);
+    expect(read.failed.map((f) => f.key).sort()).toEqual(['home', 'session']);
+    expect(read.pages).toEqual({});
   });
 
   it('asks Firecrawl for nothing when the copy may not start', { timeout: 60_000 }, async () => {

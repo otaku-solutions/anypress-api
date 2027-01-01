@@ -102,8 +102,8 @@ export function pacer(ms: number): () => Promise<void> {
 const PAGE_ROOM_MS = 15 * 60 * 1000;
 /** What Firecrawl bills a browser minute, for a session whose bill could not be read back. */
 const CREDITS_PER_MINUTE = 2;
-/** Seconds of no use after which Firecrawl ends a session by itself (activityTtl): the longest a session left open bills. */
-const IDLE_SECONDS = 600;
+/** Seconds of no use after which Firecrawl ends a session by itself (activityTtl): how long a session left open bills. */
+const IDLE_SECONDS = 120;
 /** Longest wait for the browser to close, and for each of Firecrawl's three answers to a close. */
 const BROWSER_CLOSE_MS = 3_000;
 const DELETE_TRY_MS = 8_000;
@@ -111,18 +111,30 @@ const DELETE_TRY_MS = 8_000;
 const CLOSE_RESERVE_MS = 32_000;
 /** The least Firecrawl bills a session: one whole minute. */
 const MIN_SESSION_SECONDS = 60;
+/** How long a session may bill after its close starts if Firecrawl never confirms it: the close, then its idle end. */
+const UNCLOSED_MS = CLOSE_RESERVE_MS + IDLE_SECONDS * 1000;
+/** Browser seconds a new session may bill however soon it closes: its first minute, or its idle end if its close fails. */
+const NEW_SESSION_SECONDS = Math.max(MIN_SESSION_SECONDS, Math.ceil(UNCLOSED_MS / 60_000) * 60);
 
 /** A session's bill: from when it was asked for until Firecrawl ended it (null while it may still be billing). */
 interface Billing {
   started: number;
   /** When the session ends by itself at the latest (its ttl). */
   ends: number;
+  /** Set when its close starts: when it ends at the latest if Firecrawl never confirms the close. */
+  closeBy: number | null;
   ended: number | null;
 }
 
-/** Seconds Firecrawl bills a session for, in whole minutes; one not yet closed counts its close too. */
-const billedSeconds = (s: { started: number; ended: number | null }, now: number) =>
-  Math.ceil((s.ended === null ? now - s.started + CLOSE_RESERVE_MS : s.ended - s.started) / 60_000) * 60;
+/** When a session told to close at `from` ends at the latest: idle after its close, or at its own end. */
+const fallbackEnd = (s: { ends: number }, from: number) => Math.min(s.ends, from + UNCLOSED_MS);
+
+/**
+ * Seconds Firecrawl may bill a session for, in whole minutes: until it ended; one closing until its fallback end; one
+ * open as if its close began now and failed, so a close never answered stays inside the budget.
+ */
+const billedSeconds = (s: Billing, now: number) =>
+  Math.ceil(((s.ended ?? s.closeBy ?? fallbackEnd(s, now)) - s.started) / 60_000) * 60;
 
 const reason = (err: unknown) => (err instanceof Error ? err.message.split('\n')[0]! : String(err));
 
@@ -169,18 +181,18 @@ function sessionsFor(firecrawl: CopyFirecrawl, out: CopyRead, { sessionSeconds, 
       }
       await new Promise((ok) => setTimeout(ok, 500 * (attempt + 1)));
     }
-    record.ended = Math.max(Date.now(), Math.min(record.ends, Date.now() + IDLE_SECONDS * 1000));
+    record.ended = Math.max(Date.now(), record.closeBy ?? fallbackEnd(record, Date.now()));
     out.credits += Math.ceil((record.ended - record.started) / 60_000) * CREDITS_PER_MINUTE;
     out.failed.push({ key: 'session', url: id, reason: "Firecrawl's browser session could not be closed; its cost was counted until Firecrawl ends it by itself" });
   };
-  /** Counts a session from when it is told to close until Firecrawl confirms it. */
-  const closing = (record: Billing) => (closed.push(record), record);
+  /** Counts a session from when it is told to close until Firecrawl confirms it, up to its fallback end meanwhile. */
+  const closing = (record: Billing) => ((record.closeBy = fallbackEnd(record, Date.now())), closed.push(record), record);
   // Closes under way, so the read waits for every bill however its session ended.
   const ending = new Set<Promise<void>>();
   const end = async (session: Session) => {
     if (!sessions.includes(session)) return;
     sessions.splice(sessions.indexOf(session), 1);
-    const record = closing({ started: session.started, ends: session.ends, ended: null });
+    const record = closing({ started: session.started, ends: session.ends, closeBy: null, ended: null });
     const done = within(session.browser.close().catch(() => {}), BROWSER_CLOSE_MS).then(() => remove(session.id, record));
     ending.add(done);
     await done;
@@ -216,13 +228,28 @@ function sessionsFor(firecrawl: CopyFirecrawl, out: CopyRead, { sessionSeconds, 
       pending = null;
     }
   };
+  /**
+   * Asks Firecrawl for a session. One whose answer was lost may have started with no id to close it by: it is counted
+   * until its idle end, never as free.
+   */
+  const askForSession = async (started: number) => {
+    try {
+      return await firecrawl.browser({ ttl: sessionSeconds, activityTtl: IDLE_SECONDS });
+    } catch (err) {
+      const ended = Math.max(Date.now(), fallbackEnd({ ends: started + sessionSeconds * 1000 }, Date.now()));
+      closed.push({ started, ends: ended, closeBy: ended, ended });
+      out.credits += Math.ceil((ended - started) / 60_000) * CREDITS_PER_MINUTE;
+      out.failed.push({ key: 'session', url: '', reason: "Firecrawl's answer to a new browser session was lost; its cost was counted until Firecrawl would end it by itself" });
+      throw err;
+    }
+  };
   const open = async (): Promise<Session> => {
     const started = Date.now();
     openingSince = started;
     await (allowed ??= Promise.resolve().then(() => beforeSession?.()));
-    const made = await firecrawl.browser({ ttl: sessionSeconds, activityTtl: IDLE_SECONDS });
+    const made = await askForSession(started);
     if (!made.success || !made.id || !made.cdpUrl) throw new Error(`Firecrawl's browser did not start: ${made.error ?? 'no session'}`);
-    const record: Billing = { started, ends: made.expiresAt ? Date.parse(made.expiresAt) : started + sessionSeconds * 1000, ended: null };
+    const record: Billing = { started, ends: made.expiresAt ? Date.parse(made.expiresAt) : started + sessionSeconds * 1000, closeBy: null, ended: null };
     if (shut) {
       await remove(made.id, closing(record));
       throw new Error('not read: out of time');
@@ -239,11 +266,12 @@ function sessionsFor(firecrawl: CopyFirecrawl, out: CopyRead, { sessionSeconds, 
   /** Browser seconds billed so far, in whole minutes per session: open, opening, closing and closed. */
   const used = () => {
     const now = Date.now();
-    const live = [...closed, ...sessions.map((s) => ({ started: s.started, ended: null })), ...(openingSince === null ? [] : [{ started: openingSince, ended: null }])];
+    const asOpen = (started: number, ends: number): Billing => ({ started, ends, closeBy: null, ended: null });
+    const live = [...closed, ...sessions.map((s) => asOpen(s.started, s.ends)), ...(openingSince === null ? [] : [asOpen(openingSince, openingSince + sessionSeconds * 1000)])];
     return live.reduce((sum, s) => sum + billedSeconds(s, now), 0);
   };
-  // A new session bills a whole minute however soon it closes: none opens without that left, or once the read shut.
-  const mayOpen = () => !shut && (opening !== null || used() + MIN_SESSION_SECONDS <= budget);
+  // A new session may bill until its idle end however soon it closes: none opens without that left, or once the read shut.
+  const mayOpen = () => !shut && (opening !== null || used() + NEW_SESSION_SECONDS <= budget);
   return {
     end,
     used,

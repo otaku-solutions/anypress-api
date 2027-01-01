@@ -92,17 +92,33 @@ function readImport(css: string, at: number): { ref: string; next: number } | nu
   return end < 0 ? null : { ref: css.slice(start + 1, end), next: end + 1 };
 }
 
-/** Every address a stylesheet writes, in one pass that never reads a character twice. */
+/** Where a comment or a string that starts at `at` ends (just past it); -1 when it never closes. */
+function skipOver(css: string, open: string, at: number): number {
+  const close = open === '/*' ? '*/' : open;
+  const end = css.indexOf(close, at);
+  return end < 0 ? -1 : end + close.length;
+}
+
+/**
+ * Every address a stylesheet writes, in one pass that never reads a character twice. Comments and strings are stepped
+ * over whole, so a `url(` written inside them is not an address.
+ */
 function* stylesheetRefs(css: string): Generator<string> {
-  const token = /url\(|@import/gi;
+  const token = /url\(|@import|\/\*|["']/gi;
   let m: RegExpExecArray | null;
   while ((m = token.exec(css))) {
-    const isUrl = m[0].toLowerCase() === 'url(';
-    const found = isUrl ? readUrl(css, token.lastIndex) : readImport(css, token.lastIndex);
+    const tok = m[0].toLowerCase();
+    if (tok !== 'url(' && tok !== '@import') {
+      const next = skipOver(css, tok, token.lastIndex);
+      if (next < 0) return; // an unclosed comment or string runs to the end of the sheet
+      token.lastIndex = next;
+      continue;
+    }
+    const found = tok === 'url(' ? readUrl(css, token.lastIndex) : readImport(css, token.lastIndex);
     if (found) {
       yield found.ref;
       token.lastIndex = found.next;
-    } else if (isUrl) {
+    } else if (tok === 'url(') {
       return; // an unclosed url( runs to the end of the sheet
     }
   }

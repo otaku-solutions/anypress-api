@@ -12,7 +12,7 @@ const monthOf = (now: Date) => new Date(Date.UTC(now.getUTCFullYear(), now.getUT
 /** Credits visitors' reads and copies spent this calendar month, reservations of jobs under way included. */
 export async function visitorCreditsUsed(pool: Pick<Pool, 'query'>, now = new Date()) {
   const { rows } = await pool.query<{ used: string | null }>(
-    'SELECT sum(credits) AS used FROM visitor_credits WHERE spent_at >= $1 AND (settled OR started OR held_until IS NULL OR held_until > now())',
+    'SELECT sum(credits) AS used FROM visitor_credits WHERE spent_at >= $1 AND (settled OR started OR held_until IS NULL OR held_until > clock_timestamp())',
     [monthOf(now)],
   );
   return Number(rows[0]?.used ?? 0);
@@ -47,10 +47,20 @@ export function holdVisitorCredits(
   });
 }
 
-/** Marks a hold as spending; false when it expired first (its credits went back to the month), so the job must not spend. */
-export async function startVisitorCredits(pool: Pick<Pool, 'query'>, hold: CreditHold) {
-  const { rowCount } = await pool.query('UPDATE visitor_credits SET started = true WHERE id = $1 AND NOT settled AND (held_until IS NULL OR held_until > now())', [hold.id]);
-  return rowCount === 1;
+/**
+ * Marks a hold as spending; false when it expired first (its credits went back to the month), so the job must not spend.
+ * Taken under the reservations' lock and read at the clock, so a reservation that counted the hold as expired never
+ * sees it start afterwards.
+ */
+export function startVisitorCredits(pool: Pool, hold: CreditHold) {
+  return withTransaction(pool, async (client) => {
+    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [LOCK]);
+    const { rowCount } = await client.query(
+      'UPDATE visitor_credits SET started = true WHERE id = $1 AND NOT settled AND (held_until IS NULL OR held_until > clock_timestamp())',
+      [hold.id],
+    );
+    return rowCount === 1;
+  });
 }
 
 /** Ends a hold at what the job really spent, and adds it to the demo's own total, both or neither. */

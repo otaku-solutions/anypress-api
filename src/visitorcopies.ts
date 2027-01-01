@@ -180,29 +180,52 @@ async function runFiles(pages: CopyRead['pages'], options: CopyFilesOptions, run
   return { files: kept.files.map((f) => ({ ...f, name: named(f.name) })), map: Object.fromEntries(Object.entries(kept.map).map(([url, name]) => [url, named(name)])) };
 }
 
+/** The run's files, put under its own names; `staged` lists each one as it is sent, so a failed run can take them out. */
+async function putRun(provisioner: Provisioner, code: string, files: { name: string; body: Uint8Array; type: string }[], staged: string[]) {
+  for (const f of files) {
+    staged.push(f.name);
+    await provisioner.putProspectFile({ code, name: f.name, body: f.body, contentType: f.type });
+  }
+}
+
+/** Whether the copy served now is this run's manifest; true when it can't be told, so nothing served is taken out. */
+async function serving(pool: Pool, id: string, manifest: string) {
+  try {
+    return (await pool.query('SELECT 1 FROM prospect_demos WHERE id = $1 AND copy_file = $2', [id, manifest])).rowCount === 1;
+  } catch {
+    return true;
+  }
+}
+
 /**
  * Keeps a finished read: its files and manifest under this run's own names, then the copy marked made with its manifest
  * in one guarded step, so only the run the copy was asked for is ever served. The files of the copy it replaces go,
- * and a run that lost to a newer one takes its own files back out.
+ * and a run that lost to a newer one, or stopped before it was served, takes its own files back out.
  */
 async function keepCopy({ pool, provisioner, files }: CopyDeps, job: CopyJob, row: CopyRow, copy: CopyRead) {
   const pages = Object.keys(copy.pages).length;
   if (!pages) return void (await failCopy(pool, job, "The website's pages couldn't be read for a copy. Try again in an hour."));
   const run = runOf(job.requested);
-  // The pages' files go with the copy: a demo in the visitor's browser may not download them from the website.
-  const kept = await runFiles(copy.pages, files, run);
-  for (const f of kept.files) await provisioner.putProspectFile({ code: row.code, name: f.name, body: f.body, contentType: f.type });
   const manifest = `copy-${run}.json`;
-  const body = new TextEncoder().encode(JSON.stringify({ url: copy.url, pages: copy.pages, files: { base: `${job.base}/demos/prospects/${row.code}/files/`, map: kept.map } }));
-  await provisioner.putProspectFile({ code: row.code, name: manifest, body, contentType: 'application/json' });
-  const names = [manifest, ...kept.files.map((f) => f.name)];
-  const done = await pool.query(
-    `UPDATE prospect_demos SET copy_status = $2, copy_error = NULL, copy_pages = $3, copy_file = $4,
-            files = array(SELECT DISTINCT f FROM unnest(files || $5::text[]) f WHERE f NOT LIKE 'copy-%' OR f = ANY($5::text[]))
-      WHERE id = $1 AND copy_requested = $6`,
-    [row.id, Status.Done, pages, manifest, names, job.requested],
-  );
-  const gone = done.rowCount ? row.files.filter((n) => COPY_FILE_NAME.test(n) && !names.includes(n)) : names;
+  const staged: string[] = [];
+  let done;
+  try {
+    // The pages' files go with the copy: a demo in the visitor's browser may not download them from the website.
+    const kept = await runFiles(copy.pages, files, run);
+    const body = new TextEncoder().encode(JSON.stringify({ url: copy.url, pages: copy.pages, files: { base: `${job.base}/demos/prospects/${row.code}/files/`, map: kept.map } }));
+    await putRun(provisioner, row.code, [...kept.files, { name: manifest, body, type: 'application/json' }], staged);
+    done = await pool.query(
+      `UPDATE prospect_demos SET copy_status = $2, copy_error = NULL, copy_pages = $3, copy_file = $4,
+              files = array(SELECT DISTINCT f FROM unnest(files || $5::text[]) f WHERE f NOT LIKE 'copy-%' OR f = ANY($5::text[]))
+        WHERE id = $1 AND copy_requested = $6`,
+      [row.id, Status.Done, pages, manifest, staged, job.requested],
+    );
+  } catch (err) {
+    // Not served (or it can't be told that it was): the files sent so far would be left with nothing naming them.
+    if (staged.length && !(await serving(pool, row.id, manifest))) await provisioner.deleteProspectFiles({ code: row.code, names: staged }).catch(() => {});
+    throw err;
+  }
+  const gone = done.rowCount ? row.files.filter((n) => COPY_FILE_NAME.test(n) && !staged.includes(n)) : staged;
   if (gone.length) await provisioner.deleteProspectFiles({ code: row.code, names: gone });
 }
 

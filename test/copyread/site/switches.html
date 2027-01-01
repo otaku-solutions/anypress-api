@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Switches | Harbor Lane</title>
+</head>
+<body>
+<main>
+  <section class="shirt">
+    <h2>Shirt</h2>
+    <div role="tablist"><button role="tab" aria-selected="true">Red</button><button role="tab" aria-selected="false">Blue</button></div>
+    <div class="size"><button aria-pressed="true">Small</button><button aria-pressed="false">Medium</button><button aria-pressed="false">Large</button></div>
+    <div class="period"><button aria-pressed="true">Monthly</button><button aria-pressed="false">Yearly</button></div>
+    <p class="price">Red, small, monthly</p>
+  </section>
+  <section class="work">
+    <h2>Work</h2>
+    <div role="tablist"><button role="tab" aria-selected="true">All</button><button role="tab" aria-selected="false">New</button></div>
+    <div class="order"><button aria-pressed="true">Oldest first</button><button aria-pressed="false">Newest first</button></div>
+    <p class="list">All, oldest first</p>
+    <ul class="extra" style="display:none"><li>More work</li></ul>
+    <button type="button" class="show-all">Show all</button>
+  </section>
+</main>
+<script>
+  const pick = (buttons, attr, i) => buttons.forEach((x, j) => x.setAttribute(attr, String(i === j)));
+  const chosen = (buttons, attr) => buttons.find((x) => x.getAttribute(attr) === 'true').textContent;
+  // Three switches over one price.
+  const colour = [...document.querySelectorAll('.shirt [role=tab]')];
+  const size = [...document.querySelectorAll('.size button')];
+  const period = [...document.querySelectorAll('.period button')];
+  const price = () => { document.querySelector('.price').textContent = `${chosen(colour, 'aria-selected')}, ${chosen(size, 'aria-pressed').toLowerCase()}, ${chosen(period, 'aria-pressed').toLowerCase()}`; };
+  colour.forEach((t, i) => t.addEventListener('click', () => { pick(colour, 'aria-selected', i); price(); }));
+  size.forEach((t, i) => t.addEventListener('click', () => { pick(size, 'aria-pressed', i); price(); }));
+  period.forEach((t, i) => t.addEventListener('click', () => { pick(period, 'aria-pressed', i); price(); }));
+  // Two switches and a "show more" over one list.
+  const filter = [...document.querySelectorAll('.work [role=tab]')];
+  const order = [...document.querySelectorAll('.order button')];
+  const list = () => { document.querySelector('.list').textContent = `${chosen(filter, 'aria-selected')}, ${chosen(order, 'aria-pressed').toLowerCase()}`; };
+  filter.forEach((t, i) => t.addEventListener('click', () => { pick(filter, 'aria-selected', i); list(); }));
+  order.forEach((t, i) => t.addEventListener('click', () => { pick(order, 'aria-pressed', i); list(); }));
+  document.querySelector('.show-all').addEventListener('click', () => { document.querySelector('.extra').style.display = 'block'; });
+</script>
+</body>
+</html>

@@ -207,8 +207,11 @@ describe('reading a website for a copy', () => {
     expect(JSON.stringify(blocks)).toContain('Pro lesson');
     expect(asked).toContain('/edge/rsc.txt?_rsc=click');
     expect(asked).not.toContain('/edge/rsc.txt?_rsc=prefetch');
-    // Another link's prefetch fired while the click's own request goes through stays blocked.
+    // Prefetches fired while the click's own request goes through stay blocked: another link's, the clicked link's own,
+    // and one for a link the page added during the click.
     expect(asked).not.toContain('/edge/plain?_rsc=late');
+    expect(asked).not.toContain('/edge/lesson?_rsc=own');
+    expect(asked).not.toContain('/edge/added?_rsc=new');
     // Links tried for windows never load another page: not a plain link, not another website, not a full-load fallback.
     expect(asked.filter((u) => ['/edge/plain', '/edge/far', '/edge/lesson', '/edge/lesson-two'].includes(u))).toEqual([]);
     // A menu button that opens no window: the page is read, the phone menu is noted as left out.
@@ -217,6 +220,28 @@ describe('reading a website for a copy', () => {
     // The window the Share button opened is closed.
     const targets = (await (await fetch(`${cdpUrl}/json/list`)).json()) as { url: string }[];
     expect(targets.filter((t) => t.url.includes('popup'))).toEqual([]);
+  });
+
+  it('reads three switches over one part, and two switches with a "show more", each part once', { timeout: 300_000 }, async () => {
+    const { firecrawl } = fakeFirecrawl();
+    const read = await readForCopy(firecrawl, [`${base}/switches.html`], { paceMs: 0 });
+    expect(read.failed).toEqual([]);
+    const page = read.pages["switches-html"]!;
+    const blocks = page.blocks as any[];
+    const switches = page.switches as any[];
+    const states = (g: any) => find(blocks, (b) => b.attrs?.anypressAttrs?.state?.group === g.id).map((b) => b.attrs.anypressAttrs.state.k);
+    // 2 x 3 x 2 is more combinations than kept: one state per button (7), each a valid click.
+    const shirt = switches.filter((s) => s.states === 7);
+    expect(shirt).toHaveLength(1);
+    expect(states(shirt[0])).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    const prices = find(blocks, (b) => b.attrs?.anypressAttrs?.state?.group === shirt[0].id).map((b) => JSON.stringify(b).match(/(Red|Blue), (small|medium|large), (monthly|yearly)/)?.[0]);
+    expect(new Set(prices)).toEqual(new Set(['Red, small, monthly', 'Blue, small, monthly', 'Red, medium, monthly', 'Red, large, monthly', 'Red, small, yearly']));
+    // A filter, an order and a "show more" over one list: one part, a state per button, each short and long.
+    const work = switches.filter((s) => s.more && s.states === 4);
+    expect(work).toHaveLength(1);
+    expect(states(work[0])).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+    const lists = find(blocks, (b) => b.attrs?.anypressAttrs?.state?.group === work[0].id).map((b) => JSON.stringify(b).match(/(All|New), (oldest|newest) first/)?.[0]);
+    expect(new Set(lists)).toEqual(new Set(['All, oldest first', 'New, oldest first', 'All, newest first']));
   });
 
   it('counts each redirect on the way to an answer', { timeout: 120_000 }, async () => {
@@ -323,6 +348,27 @@ describe('reading a website for a copy', () => {
     // Closed once, at Firecrawl, before its browser finished connecting.
     expect(deleted).toEqual(['s1']);
     expect(deletedAt).toBeLessThan(connectedAt);
+  });
+
+  it('closes a session once when a strict budget runs out while its browser context is made', { timeout: 120_000 }, async () => {
+    const { firecrawl, deleted } = fakeFirecrawl();
+    let contextAt = 0;
+    const connect = async (url: string) => {
+      const browser = await chromium.connectOverCDP(url);
+      const newContext = browser.newContext.bind(browser);
+      browser.newContext = async (options) => {
+        await new Promise((ok) => setTimeout(ok, 5000));
+        contextAt = Date.now();
+        return newContext(options);
+      };
+      return browser;
+    };
+    const read = await readForCopy(firecrawl, [`${base}/`], { paceMs: 0, budgetSeconds: 60, strictBudget: true, connect });
+    expect(contextAt).toBeGreaterThan(0);
+    expect(read.pages).toEqual({});
+    // One close and one bill for the one session.
+    expect(deleted).toEqual(['s1']);
+    expect(read.credits).toBe(2);
   });
 
   it('counts a session it could not close inside the credits of its idle end', { timeout: 120_000 }, async () => {

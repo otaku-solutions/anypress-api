@@ -192,17 +192,23 @@ function sessionsFor(firecrawl: CopyFirecrawl, out: CopyRead, { sessionSeconds, 
     ending.add(pending.removal);
     openingSince = null;
   };
+  /** Stops connecting a session whose close has begun: its browser goes, and no page starts in it. */
+  const dropIfRemoved = async (mine: Pending, browser: Browser) => {
+    if (!mine.removal) return;
+    await within(browser.close().catch(() => {}), BROWSER_CLOSE_MS);
+    throw new Error('not read: out of time');
+  };
   /** Connects to the session Firecrawl made; a read that shut meanwhile has closed it already, and gets no page. */
   const connectTo = async (made: { id: string; cdpUrl: string }, record: Billing): Promise<Session> => {
     const mine: Pending = { id: made.id, record, removal: null };
     pending = mine;
     try {
       const browser = await connect(made.cdpUrl);
-      if (mine.removal) {
-        await within(browser.close().catch(() => {}), BROWSER_CLOSE_MS);
-        throw new Error('not read: out of time');
-      }
-      return { id: made.id, browser, context: await browser.newContext({ viewport: { width: 1440, height: 900 } }), ends: record.ends, started: record.started, busy: 0, retired: false };
+      await dropIfRemoved(mine, browser);
+      const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      // Shut while the context was made: the session is closed already, so it is not handed on to be closed again.
+      await dropIfRemoved(mine, browser);
+      return { id: made.id, browser, context, ends: record.ends, started: record.started, busy: 0, retired: false };
     } catch (err) {
       if (!mine.removal) await remove(made.id, closing(record));
       throw err;

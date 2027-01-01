@@ -639,6 +639,47 @@ describe("a copy of a visitor's website", () => {
     visitorCredits = 0;
   });
 
+  it("takes a run's files back out when its manifest can't be kept, and keeps them when it was served", async () => {
+    const boba = (await (await visit('https://boba.example/', '192.0.2.51')).json()) as any;
+    t.deps.config.prospects!.visitorCreditsPerMonth = 100_000;
+    visitorCredits = 100_000;
+    const reset = () => t.pool.query("UPDATE prospect_demos SET copy_status = NULL, copy_requested = NULL, copy_file = NULL WHERE code = $1", [boba.code]);
+    const files = () => [...t.provisioner.prospectFiles.keys()].filter((k) => k.startsWith(`${boba.code}/copy-`)).sort();
+    const copyFile = async () => (await t.pool.query('SELECT copy_file FROM prospect_demos WHERE code = $1', [boba.code])).rows[0].copy_file;
+    const put = t.provisioner.putProspectFile.bind(t.provisioner);
+    await reset();
+    const kept = files();
+    // The pictures and stylesheet are sent, then the manifest upload fails: nothing names them, so they go.
+    t.provisioner.putProspectFile = async (input) => {
+      if (input.code === boba.code && input.name.endsWith('.json')) throw new Error('storage gone');
+      await put(input);
+    };
+    expect((await ask(boba.code)).status).toBe(202);
+    expect(await made(boba.code)).toMatchObject({ statusCode: 2 });
+    t.provisioner.putProspectFile = put;
+    expect(files()).toEqual(kept);
+    expect(await copyFile()).toBeNull();
+    // The copy is marked made, but its answer is lost: the served copy names this run, so its files stay.
+    await reset();
+    const query = t.pool.query.bind(t.pool);
+    t.pool.query = (async (...args: Parameters<typeof query>) => {
+      const result = await query(...args);
+      if (String(args[0]).includes('copy_pages = $3, copy_file = $4')) throw new Error('connection lost');
+      return result;
+    }) as typeof t.pool.query;
+    try {
+      expect((await ask(boba.code)).status).toBe(202);
+      await waitFor(async () => ((await copyOf(boba.code)).statusCode === 2 ? true : null));
+    } finally {
+      t.pool.query = query;
+    }
+    const served = await copyFile();
+    expect(served).toMatch(/^copy-[0-9a-f]{12}\.json$/);
+    expect(files()).toContain(`${boba.code}/${served}`);
+    expect(files().length).toBeGreaterThan(kept.length);
+    visitorCredits = 0;
+  });
+
   it('asks for a new read of a website read before copies were offered', async () => {
     t.deps.config.prospects!.visitorCreditsPerMonth = 100_000;
     t.deps.config.prospects!.visitorReadsPerDay = 50;
@@ -703,6 +744,26 @@ describe("visitors' monthly credits", () => {
     expect(await visitorCreditsUsed(t.pool)).toBe(used + 20);
     await settleVisitorCredits(t.pool, live, 0);
     await settleVisitorCredits(t.pool, lost!, 0);
+  });
+
+  it('starts a hold only under the reservations\' lock, at the time it really starts', async () => {
+    const { rows } = await t.pool.query("SELECT id FROM prospect_demos WHERE product_id IS NULL AND route = 'visitor' LIMIT 1");
+    const used = await visitorCreditsUsed(t.pool);
+    const hold = (await holdVisitorCredits(t.pool, rows[0].id, { most: 20, least: 20, perMonth: used + 20, until: new Date(Date.now() + 300) }))!;
+    // A reservation holds the lock while the hold's end passes: the start waits for it, then finds the hold expired.
+    const reserving = await t.pool.connect();
+    try {
+      await reserving.query('BEGIN');
+      await reserving.query("SELECT pg_advisory_xact_lock(hashtext('visitor_credits'))");
+      const started = startVisitorCredits(t.pool, hold);
+      await new Promise((r) => setTimeout(r, 600));
+      await reserving.query('COMMIT');
+      expect(await started).toBe(false);
+    } finally {
+      reserving.release();
+    }
+    expect(await visitorCreditsUsed(t.pool)).toBe(used);
+    await settleVisitorCredits(t.pool, hold, 0);
   });
 
   it('settles a hold and the demo total together, or neither', async () => {

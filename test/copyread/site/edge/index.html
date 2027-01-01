@@ -81,8 +81,12 @@ fetch('/edge/dropped').catch(() => {});
   // A window opened by a link, as Next.js opens one: the page's data comes with `?_rsc=`, and a full load when it can't.
   document.querySelector('.lesson-link').addEventListener('click', (e) => {
     e.preventDefault();
-    // A prefetch of another link while the click's own request is under way.
-    setTimeout(() => fetch('/edge/plain?_rsc=late').catch(() => {}), 50);
+    // Prefetches while the click's own request is under way, marked as Next.js marks them: another link's, the clicked
+    // link's own, and one for a link added during the click.
+    const prefetch = (url) => fetch(url, { headers: { 'Next-Router-Prefetch': '1' } }).catch(() => {});
+    setTimeout(() => prefetch('/edge/plain?_rsc=late'), 50);
+    setTimeout(() => prefetch('/edge/lesson?_rsc=own'), 80);
+    setTimeout(() => { const a = document.createElement('a'); a.href = '/edge/added'; a.hidden = true; document.body.append(a); prefetch('/edge/added?_rsc=new'); }, 110);
     fetch('/edge/rsc.txt?_rsc=click').then((r) => { if (!r.ok) throw new Error('no'); document.querySelector('.lesson-window').showModal(); }).catch(() => { location.href = '/edge/lesson'; });
   });
   // A window that opens only under the Pro plan: tried again from that state of the page.

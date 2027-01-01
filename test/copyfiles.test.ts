@@ -41,6 +41,15 @@ describe("a copied website's files", () => {
     expect(stylesheetFiles(css, 'https://s.example/css/')).toEqual(['https://s.example/css/image(1).png', 'https://s.example/css/x(2.png', 'https://s.example/css/plain.png']);
   });
 
+  it('steps over comments and strings that write url( or @import', () => {
+    const css = `/* url( */ a{background:url(hero.png)} b{content:"url(fake.png)"} /* @import "no.css"; */ c{background:url(two.png)}`;
+    expect(stylesheetFiles(css, 'https://s.example/css/')).toEqual(['https://s.example/css/hero.png', 'https://s.example/css/two.png']);
+    const started = performance.now();
+    stylesheetFiles('/*'.repeat(200_000), 'https://s.example/');
+    stylesheetFiles('"'.repeat(200_000), 'https://s.example/');
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
   it("keeps the files a stylesheet's imported stylesheets point at", async () => {
     const { get } = site({
       'https://s.example/a.css': ['text/css', '@import "b.css";'],

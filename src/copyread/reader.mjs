@@ -58,8 +58,9 @@ function countRequests(cdp, counter) {
     answered.add(requestId);
     if (!cached.has(requestId) && fromWebsite(response)) counter.asked++;
   });
-  cdp.on('Network.loadingFailed', ({ requestId, blockedReason }) => {
-    if (web.has(requestId) && !answered.has(requestId) && !cached.has(requestId) && !blockedReason) counter.asked++;
+  cdp.on('Network.loadingFailed', ({ requestId, blockedReason, errorText }) => {
+    const turnedAway = blockedReason || errorText === 'net::ERR_BLOCKED_BY_CLIENT';
+    if (web.has(requestId) && !answered.has(requestId) && !cached.has(requestId) && !turnedAway) counter.asked++;
   });
 }
 
@@ -321,17 +322,29 @@ function addMotion(motion, r, at) {
   }
 }
 
+/** In the page: whether a click at a path is on a link. */
+const onLink = (p) => !p.startsWith('showModal:') && !!window.__at(p)?.closest('a[href]');
+
 /**
- * In the page: for a click on a link, block patterns for the `?_rsc=` prefetches of the website's other links, so only
- * the clicked link's own request gets through; null when the click is not on a link.
+ * While a link is clicked: the page's own `?_rsc=` requests (Next.js asks for the next page that way) go through, and
+ * a prefetch stays blocked whatever link it is for, one added during the click too. Next.js marks its prefetches with a
+ * header (`Next-Router-Prefetch`, or `Next-Router-Segment-Prefetch`), so only `?_rsc=` requests are held to read it:
+ * nothing else is intercepted, and the browser's cache stays on. Gives back the step that blocks them all again.
  */
-function otherLinkPrefetches(p) {
-  const a = !p.startsWith('showModal:') && window.__at(p)?.closest('a[href]');
-  if (!a) return null;
-  const bare = (h) => { const u = new URL(h, location.href); u.hash = ''; return u; };
-  const own = bare(a.href).href;
-  const hrefs = new Set([...document.querySelectorAll('a[href]')].map((x) => bare(x.href)).filter((u) => u.origin === location.origin && u.href !== own).map((u) => u.href));
-  return [...hrefs].map((h) => `${h}${h.includes('?') ? '&' : '?'}_rsc=*`);
+async function letNavigationsThrough({ cdp, urls, rest }) {
+  const paused = ({ requestId, request }) => {
+    const prefetch = Object.keys(request.headers).some((h) => /^next-router-(segment-)?prefetch$/i.test(h));
+    const answer = prefetch ? cdp.send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }) : cdp.send('Fetch.continueRequest', { requestId });
+    answer.catch(() => {});
+  };
+  cdp.on('Fetch.requestPaused', paused);
+  await cdp.send('Fetch.enable', { patterns: PREFETCHES.map((urlPattern) => ({ urlPattern, requestStage: 'Request' })) });
+  await cdp.send('Network.setBlockedURLs', { urls: rest });
+  return async () => {
+    await cdp.send('Network.setBlockedURLs', { urls });
+    await cdp.send('Fetch.disable');
+    cdp.off('Fetch.requestPaused', paused);
+  };
 }
 
 /** Whether a path lies inside another (and isn't it). */
@@ -452,26 +465,35 @@ function buttonLook(x) {
 /**
  * Switches that change the same part (a plan switch and a period switch over one price) become one with a state for
  * every combination of their choices (Pro and yearly too), each button picking the combination with its own choice in
- * place. Up to COMBOS combinations: more than that, or buttons outside the part (one set of buttons can't know the other
- * switch's choice), and each button picks the state it shows from a fresh load, with the other switch as the page loads it.
+ * place. Up to COMBOS combinations: more than that, buttons outside the part (one set of buttons can't know the other
+ * switch's choice), or a "show more" on one of them, and they become one switch with a state per button, each from a
+ * fresh load with the other switches as the page loads them. Either way the part is read once, not once per switch.
  */
 const COMBOS = 8;
 function mergeShared(found) {
   const out = [];
   for (const g of found) {
-    const host = out.find((x) => x.region === g.region && x.kind !== 'more' && g.kind !== 'more' && !x.more && !g.more);
+    const host = out.find((x) => x.region === g.region && x.kind !== 'more' && g.kind !== 'more' && !(x.more && g.more));
     if (!host) { out.push(g); continue; }
     const both = { buttons: [...host.buttons, ...g.buttons], on: [...host.on, ...g.on], off: [...host.off, ...g.off] };
-    if (combinable(host, g)) Object.assign(host, both, combined(host, g));
-    else Object.assign(host, both, { states: host.states + g.states, outside: host.outside || g.outside, summed: true, dims: undefined });
+    Object.assign(host, both, combinable(host, g) ? combined(host, g) : summed(host, g));
   }
   return out;
+}
+
+/** A switch as one state per button: a combined one gives up its combinations, as the page loads it. */
+const flat = (x) => (x.dims ? { states: x.buttons.length, first: x.dims[0].from + x.dims[0].first } : { states: x.states, first: x.first });
+
+/** Two switches as one with a state per button (in button order), and the "show more" either had. */
+function summed(host, g) {
+  const a = flat(host);
+  return { states: a.states + flat(g).states, first: a.first, outside: host.outside || g.outside, more: host.more || g.more, summed: true, dims: undefined };
 }
 
 /** A switch's choices: one run of buttons per switch merged into it, each with the one chosen as the page loads. */
 const dimsOf = (g) => g.dims || [{ from: 0, n: g.buttons.length, first: g.first }];
 
-const combinable = (a, b) => !a.outside && !b.outside && !a.summed && a.states * b.states <= COMBOS;
+const combinable = (a, b) => !a.outside && !b.outside && !a.summed && !a.more && !b.more && a.states * b.states <= COMBOS;
 
 function combined(host, g) {
   const dims = [...dimsOf(host), { from: host.buttons.length, n: g.buttons.length, first: g.first }];
@@ -545,15 +567,14 @@ function makeReader(URL_, pace) {
   const lca = (paths) => { const parts = paths.map((p) => p.split('.')); let i = 0; while (parts.every((x) => x.length > i && x[i] === parts[0][i])) i++; return parts[0].slice(0, i).join('.'); };
   // A step: click the element at a path, or open the window at a path ("showModal:<path>") as its own link does at another width.
   // A click on a link lets the page's own request for it through (Next.js asks for the next page with `?_rsc=` too, and
-  // a window opened by a link to a page under this one needs it); prefetches of the page's other links stay blocked
-  // during the click, and every prefetch before and after.
+  // a window opened by a link to a page under this one needs it); prefetches stay blocked during the click, and before
+  // and after it.
   const click = async (page, path) => {
-    const others = await page.evaluate(otherLinkPrefetches, path);
-    const b = others ? blocking.get(page) : null;
-    if (b) await b.cdp.send('Network.setBlockedURLs', { urls: [...others, ...b.rest] });
+    const b = (await page.evaluate(onLink, path)) ? blocking.get(page) : null;
+    const reblock = b ? await letNavigationsThrough(b) : null;
     await page.evaluate((p) => { if (p.startsWith('showModal:')) window.__at(p.slice(10))?.showModal(); else window.__at(p)?.click(); }, path);
     await page.waitForTimeout(500);
-    if (b) await b.cdp.send('Network.setBlockedURLs', { urls: b.urls });
+    if (reblock) await reblock();
   };
   // A fresh load of the page at computer width, with the clicks that lead to one of its states done.
   async function stateAt(browser, clicks, wait = 0) {

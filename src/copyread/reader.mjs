@@ -48,17 +48,23 @@ function countRequests(cdp, counter) {
   const cached = new Set();
   const answered = new Set();
   const web = new Set();
-  cdp.on('Network.requestWillBeSent', ({ requestId, request }) => { if (/^https?:/.test(request.url)) web.add(requestId); });
+  cdp.on('Network.requestWillBeSent', ({ requestId, request, redirectResponse }) => {
+    if (/^https?:/.test(request.url)) web.add(requestId);
+    // A redirect keeps the request's id and never gets responseReceived: each hop that went to the website counts here.
+    if (redirectResponse && fromWebsite(redirectResponse)) counter.asked++;
+  });
   cdp.on('Network.requestServedFromCache', ({ requestId }) => cached.add(requestId));
   cdp.on('Network.responseReceived', ({ requestId, response }) => {
     answered.add(requestId);
-    if (cached.has(requestId) || response.fromDiskCache || response.fromServiceWorker || response.fromPrefetchCache || !/^https?:/.test(response.url)) return;
-    counter.asked++;
+    if (!cached.has(requestId) && fromWebsite(response)) counter.asked++;
   });
   cdp.on('Network.loadingFailed', ({ requestId, blockedReason }) => {
     if (web.has(requestId) && !answered.has(requestId) && !cached.has(requestId) && !blockedReason) counter.asked++;
   });
 }
+
+/** Whether an answer came from the website, not the browser's cache or a service worker. */
+const fromWebsite = (r) => !r.fromDiskCache && !r.fromServiceWorker && !r.fromPrefetchCache && /^https?:/.test(r.url);
 
 /**
  * Pages a site fetches ahead in case the visitor clicks a link (Next.js asks for every link in view, `?_rsc=`, on each
@@ -150,7 +156,7 @@ async function readScene(page, looks, p, lag) {
 /** The states of the page a window may be opened from: as it loads, and each other state of its tabs and switches. */
 function dialogRoutes(switches) {
   const routes = [[]];
-  for (const g of switches.filter((x) => x.kind !== 'more')) g.buttons.forEach((b, k) => { if (k !== g.first) routes.push([b]); });
+  for (const g of switches.filter((x) => x.kind !== 'more')) g.buttons.forEach((b, k) => { if (!loadsChosen(g, k)) routes.push([b]); });
   return routes;
 }
 
@@ -315,6 +321,19 @@ function addMotion(motion, r, at) {
   }
 }
 
+/**
+ * In the page: for a click on a link, block patterns for the `?_rsc=` prefetches of the website's other links, so only
+ * the clicked link's own request gets through; null when the click is not on a link.
+ */
+function otherLinkPrefetches(p) {
+  const a = !p.startsWith('showModal:') && window.__at(p)?.closest('a[href]');
+  if (!a) return null;
+  const bare = (h) => { const u = new URL(h, location.href); u.hash = ''; return u; };
+  const own = bare(a.href).href;
+  const hrefs = new Set([...document.querySelectorAll('a[href]')].map((x) => bare(x.href)).filter((u) => u.origin === location.origin && u.href !== own).map((u) => u.href));
+  return [...hrefs].map((h) => `${h}${h.includes('?') ? '&' : '?'}_rsc=*`);
+}
+
 /** Whether a path lies inside another (and isn't it). */
 const inside = (p, outer) => p !== outer && p.startsWith(outer + '.');
 
@@ -336,14 +355,31 @@ const innerParts = (switches, g) => switches.filter((x) => x !== g && inside(x.r
 
 /** The clicks that lead to state k of a part. */
 function stateClicks(g, before, k) {
-  const own = g.kind === 'more' ? (k ? [g.buttons[0]] : []) : [g.buttons[k]];
-  return [...before, ...(g.pre || []), ...own];
+  return [...before, ...(g.pre || []), ...ownClicks(g, k)];
+}
+
+/** A part's own clicks to state k: one button, or for combinations each switch's button that isn't chosen as it loads. */
+function ownClicks(g, k) {
+  if (g.kind === 'more') return k ? [g.buttons[0]] : [];
+  if (!g.dims) return [g.buttons[k]];
+  const idx = comboAt(g.dims, k);
+  return g.dims.flatMap((d, i) => (idx[i] === d.first ? [] : [g.buttons[d.from + idx[i]]]));
+}
+
+/** The state button n picks from state k: for combinations, state k with that button's switch set to it. */
+function pickOf(g, k, n) {
+  if (g.kind === 'more') return 1;
+  if (!g.dims) return n;
+  const idx = comboAt(g.dims, k);
+  const d = g.dims.findIndex((x) => n >= x.from && n < x.from + x.n);
+  idx[d] = n - g.dims[d].from;
+  return comboState(g.dims, idx);
 }
 
 /** What each of a part's buttons picks in the copy, for one state. */
 function statePicks(g, k, m, div) {
   const picks = {};
-  if (!g.outside) g.buttons.forEach((b, n) => { picks[b] = { pick: (g.kind === 'more' ? 1 : n) * div }; });
+  if (!g.outside) g.buttons.forEach((b, n) => { picks[b] = { pick: pickOf(g, k, n) * div }; });
   if (g.more && !m) picks[g.more.buttons[0]] = { pick: k * div + 1 };
   return picks;
 }
@@ -413,17 +449,45 @@ function buttonLook(x) {
   return { open: b?.getAttribute('aria-expanded') === 'true', srcs: b ? [...b.querySelectorAll('img')].map((i) => i.src) : [] };
 }
 
-/** Two switches that change the same part (a plan switch and a period switch over one price) become one: each button
- * picks the state it shows from a fresh load, with the other switch as the page loads it. */
+/**
+ * Switches that change the same part (a plan switch and a period switch over one price) become one with a state for
+ * every combination of their choices (Pro and yearly too), each button picking the combination with its own choice in
+ * place. Up to COMBOS combinations: more than that, or buttons outside the part (one set of buttons can't know the other
+ * switch's choice), and each button picks the state it shows from a fresh load, with the other switch as the page loads it.
+ */
+const COMBOS = 8;
 function mergeShared(found) {
   const out = [];
   for (const g of found) {
     const host = out.find((x) => x.region === g.region && x.kind !== 'more' && g.kind !== 'more' && !x.more && !g.more);
     if (!host) { out.push(g); continue; }
-    Object.assign(host, { buttons: [...host.buttons, ...g.buttons], on: [...host.on, ...g.on], off: [...host.off, ...g.off], states: host.states + g.states, outside: host.outside || g.outside });
+    const both = { buttons: [...host.buttons, ...g.buttons], on: [...host.on, ...g.on], off: [...host.off, ...g.off] };
+    if (combinable(host, g)) Object.assign(host, both, combined(host, g));
+    else Object.assign(host, both, { states: host.states + g.states, outside: host.outside || g.outside, summed: true, dims: undefined });
   }
   return out;
 }
+
+/** A switch's choices: one run of buttons per switch merged into it, each with the one chosen as the page loads. */
+const dimsOf = (g) => g.dims || [{ from: 0, n: g.buttons.length, first: g.first }];
+
+const combinable = (a, b) => !a.outside && !b.outside && !a.summed && a.states * b.states <= COMBOS;
+
+function combined(host, g) {
+  const dims = [...dimsOf(host), { from: host.buttons.length, n: g.buttons.length, first: g.first }];
+  return { dims, states: host.states * g.states, first: comboState(dims, dims.map((d) => d.first)) };
+}
+
+/** The state number of one choice per switch, and back. */
+const comboState = (dims, idx) => idx.reduce((k, i, d) => k * dims[d].n + i, 0);
+function comboAt(dims, k) {
+  const idx = [];
+  for (let d = dims.length - 1; d >= 0; d--) { idx[d] = k % dims[d].n; k = Math.floor(k / dims[d].n); }
+  return idx;
+}
+
+/** Whether button n is chosen as the page loads. */
+const loadsChosen = (g, n) => (g.dims ? g.dims.some((d) => n === d.from + d.first) : n === g.first);
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -462,8 +526,9 @@ function makeReader(URL_, pace) {
     const muted = (p) => skip.some((x) => p === x || p.startsWith(x + '.'));
     const attr = (c, a) => c.getAttribute(a) || '';
     const own = (c) => [...c.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').trim();
-    // Shown or not counts however it is done (the hidden attribute, a class, or an inline display:none).
-    const look = (c) => [c.tagName, attr(c, 'class'), own(c), attr(c, 'src'), attr(c, 'aria-pressed'), attr(c, 'aria-selected'), c.hidden || getComputedStyle(c).display === 'none' ? 1 : 0].join('|');
+    // Shown or not counts however it is done (the hidden attribute, a class, or an inline display:none or visibility:hidden).
+    const gone = (c) => { const st = getComputedStyle(c); return c.hidden || st.display === 'none' || st.visibility === 'hidden'; };
+    const look = (c) => [c.tagName, attr(c, 'class'), own(c), attr(c, 'src'), attr(c, 'aria-pressed'), attr(c, 'aria-selected'), gone(c) ? 1 : 0].join('|');
     const walk = (el) => {
       for (const c of el.children) {
         if (unseen(c)) continue;
@@ -480,11 +545,12 @@ function makeReader(URL_, pace) {
   const lca = (paths) => { const parts = paths.map((p) => p.split('.')); let i = 0; while (parts.every((x) => x.length > i && x[i] === parts[0][i])) i++; return parts[0].slice(0, i).join('.'); };
   // A step: click the element at a path, or open the window at a path ("showModal:<path>") as its own link does at another width.
   // A click on a link lets the page's own request for it through (Next.js asks for the next page with `?_rsc=` too, and
-  // a window opened by a link to a page under this one needs it); link prefetches stay blocked before and after.
+  // a window opened by a link to a page under this one needs it); prefetches of the page's other links stay blocked
+  // during the click, and every prefetch before and after.
   const click = async (page, path) => {
-    const link = await page.evaluate((p) => !p.startsWith('showModal:') && !!window.__at(p)?.closest('a[href]'), path);
-    const b = link ? blocking.get(page) : null;
-    if (b) await b.cdp.send('Network.setBlockedURLs', { urls: b.rest });
+    const others = await page.evaluate(otherLinkPrefetches, path);
+    const b = others ? blocking.get(page) : null;
+    if (b) await b.cdp.send('Network.setBlockedURLs', { urls: [...others, ...b.rest] });
     await page.evaluate((p) => { if (p.startsWith('showModal:')) window.__at(p.slice(10))?.showModal(); else window.__at(p)?.click(); }, path);
     await page.waitForTimeout(500);
     if (b) await b.cdp.send('Network.setBlockedURLs', { urls: b.urls });
@@ -1161,7 +1227,7 @@ function makeReader(URL_, pace) {
     const captureState = async (g, before, innerAll, { div, k, m }) => {
       const clicks = stateClicks(g, before, k);
       // A part that only exists in one state (a window opened from one tab) is read in that state only.
-      const inner = innerAll.filter((x) => !x.inState || x.inState === g.buttons[k]);
+      const inner = innerAll.filter((x) => !x.inState || clicks.includes(x.inState));
       const filled = {};
       for (const x of inner) filled[x.region] = await capture(x, clicks);
       const p = await stateAt(browser, clicks);

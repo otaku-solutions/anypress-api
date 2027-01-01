@@ -25,6 +25,9 @@ beforeAll(async () => {
     const reload = /max-age=0/.test(String(req.headers['cache-control'] ?? ''));
     // An address that never answers: the connection is dropped.
     if (path === '/edge/dropped') { res.destroy(); return; }
+    // An address that has moved: a redirect, then the answer, neither kept by the browser.
+    if (path === '/moved') { res.writeHead(302, { location: '/moved-to', 'cache-control': 'no-store' }).end(); return; }
+    if (path === '/moved-to') { res.writeHead(200, { 'content-type': 'text/plain', 'cache-control': 'no-store' }).end('here'); return; }
     if (path === '/busy' || (path === '/strict.html' && reload)) { res.writeHead(429, { 'content-type': 'text/html' }).end('<title>Too many requests</title>'); return; }
     const file = path.endsWith('/') ? `${path.slice(1)}index.html` : path.slice(1);
     try {
@@ -184,9 +187,14 @@ describe('reading a website for a copy', () => {
     const switches = page.switches as any[];
     expect(switches.map((s) => s.kind)).toContain('more');
     // A plan switch and a period switch over one price: one part, every state of both kept.
+    // A plan switch and a period switch over one price: one part with a state for every combination of both.
+    const [plans] = switches.filter((s) => s.states === 4);
     expect(switches.filter((s) => s.states === 4)).toHaveLength(1);
-    expect(JSON.stringify(blocks)).toContain('Pro, monthly');
-    expect(JSON.stringify(blocks)).toContain('Basic, yearly');
+    const combos = find(blocks, (b) => b.attrs?.anypressAttrs?.state?.group === plans.id);
+    expect(combos.map((b) => b.attrs.anypressAttrs.state.k)).toEqual([0, 1, 2, 3]);
+    expect(combos.map((b) => ['Basic, monthly', 'Basic, yearly', 'Pro, monthly', 'Pro, yearly'].find((t) => JSON.stringify(b).includes(t)))).toEqual(['Basic, monthly', 'Basic, yearly', 'Pro, monthly', 'Pro, yearly']);
+    // A part shown by visibility alone is a "show more" too, beside the one shown by display.
+    expect(switches.filter((s) => s.kind === 'more')).toHaveLength(2);
     // A drawing in each tab: two drawings, each named by its own content.
     const svgs = (page.media as any[]).filter((m) => m.kind === 'svg');
     expect(new Set(svgs.map((m) => m.url)).size).toBe(2);
@@ -199,6 +207,8 @@ describe('reading a website for a copy', () => {
     expect(JSON.stringify(blocks)).toContain('Pro lesson');
     expect(asked).toContain('/edge/rsc.txt?_rsc=click');
     expect(asked).not.toContain('/edge/rsc.txt?_rsc=prefetch');
+    // Another link's prefetch fired while the click's own request goes through stays blocked.
+    expect(asked).not.toContain('/edge/plain?_rsc=late');
     // Links tried for windows never load another page: not a plain link, not another website, not a full-load fallback.
     expect(asked.filter((u) => ['/edge/plain', '/edge/far', '/edge/lesson', '/edge/lesson-two'].includes(u))).toEqual([]);
     // A menu button that opens no window: the page is read, the phone menu is noted as left out.
@@ -207,6 +217,17 @@ describe('reading a website for a copy', () => {
     // The window the Share button opened is closed.
     const targets = (await (await fetch(`${cdpUrl}/json/list`)).json()) as { url: string }[];
     expect(targets.filter((t) => t.url.includes('popup'))).toEqual([]);
+  });
+
+  it('counts each redirect on the way to an answer', { timeout: 120_000 }, async () => {
+    const { firecrawl } = fakeFirecrawl();
+    const before = asked.length;
+    const read = await readForCopy(firecrawl, [`${base}/moved.html`], { paceMs: 0 });
+    const hits = asked.slice(before).filter((u) => u !== '/favicon.ico');
+    expect(hits).toContain('/moved');
+    expect(hits.filter((u) => u === '/moved')).toHaveLength(hits.filter((u) => u === '/moved-to').length);
+    // Every request the website got is counted: the redirect and the answer it led to are two.
+    expect(read.requests).toBe(hits.length);
   });
 
   it('lists a page that fails and reads on', { timeout: 120_000 }, async () => {

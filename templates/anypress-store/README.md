@@ -18,10 +18,10 @@ Plugins are listed in the order AnyPress shows them everywhere.
 | Fluent Forms | `fluentform` | 7.0.1 |
 | FluentBooking | `fluent-booking` | 2.7.0 |
 | FluentCart | `fluent-cart` | 2.3.5 |
-| FluentCommunity | `fluent-community` | 2.19.0 |
+| FluentCommunity | `fluent-community` | 2.20.0 |
 | FluentPlayer | `fluent-player` | 1.5.0 |
 | FluentAffiliate | `fluent-affiliate` | 1.8.0 |
-| Fluent Support | `fluent-support` | 2.5.2 |
+| Fluent Support | `fluent-support` | 2.5.3 |
 | FluentComments | `fluent-comments` | 2.1.1 |
 | FluentSnippets | `easy-code-manager` | 10.60 |
 | Ninja Tables | `ninja-tables` | 5.5.4 |

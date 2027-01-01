@@ -102,7 +102,7 @@
 			"step": "installPlugin",
 			"pluginData": {
 				"resource": "url",
-				"url": "https://downloads.wordpress.org/plugin/fluent-community.2.19.0.zip",
+				"url": "https://downloads.wordpress.org/plugin/fluent-community.2.20.0.zip",
 				"caption": "Installing fluent-community"
 			},
 			"options": {
@@ -135,7 +135,7 @@
 			"step": "installPlugin",
 			"pluginData": {
 				"resource": "url",
-				"url": "https://downloads.wordpress.org/plugin/fluent-support.2.5.2.zip",
+				"url": "https://downloads.wordpress.org/plugin/fluent-support.2.5.3.zip",
 				"caption": "Installing fluent-support"
 			},
 			"options": {

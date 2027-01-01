@@ -23,6 +23,8 @@ beforeAll(async () => {
     const path = new URL(req.url ?? '/', 'http://x').pathname;
     // A website that turns the read away: always, or (strict.html) only on a reload of the page.
     const reload = /max-age=0/.test(String(req.headers['cache-control'] ?? ''));
+    // An address that never answers: the connection is dropped.
+    if (path === '/edge/dropped') { res.destroy(); return; }
     if (path === '/busy' || (path === '/strict.html' && reload)) { res.writeHead(429, { 'content-type': 'text/html' }).end('<title>Too many requests</title>'); return; }
     const file = path.endsWith('/') ? `${path.slice(1)}index.html` : path.slice(1);
     try {
@@ -163,7 +165,14 @@ describe('reading a website for a copy', () => {
   it('reads controls that share a part, start open, hide by style or open windows', { timeout: 300_000 }, async () => {
     const { firecrawl } = fakeFirecrawl();
     asked.length = 0;
+    const before = asked.length;
     const read = await readForCopy(firecrawl, [`${base}/edge/`], { paceMs: 0 });
+    // A request that got no answer counts too (Chrome tries a dropped one again on its own, unseen, so the website may
+    // get more than are counted); the popup's own loads are not the read's.
+    const hits = asked.slice(before);
+    const answered = hits.filter((u) => u !== '/edge/dropped' && u !== '/about.html?popup' && u !== '/style.css').length;
+    expect(hits).toContain('/edge/dropped');
+    expect(read.requests).toBeGreaterThan(answered);
     expect(read.failed).toEqual([]);
     const page = read.pages.edge!;
     const blocks = page.blocks as any[];

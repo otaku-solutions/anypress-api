@@ -29,12 +29,7 @@ export async function readPage(context, URL_, { counter = { asked: 0 }, pace = (
       blocking.set(page, { cdp, urls: [...PREFETCHES, ...blocked], rest: blocked });
       // A window the site opens (window.open) is closed at once: the read never reads it, and its loads would go unpaced.
       page.on('popup', (pop) => { opened.push(pop); pop.close().catch(() => {}); });
-      const cached = new Set();
-      cdp.on('Network.requestServedFromCache', ({ requestId }) => cached.add(requestId));
-      cdp.on('Network.responseReceived', ({ requestId, response }) => {
-        if (cached.has(requestId) || response.fromDiskCache || response.fromServiceWorker || response.fromPrefetchCache || !/^https?:/.test(response.url)) return;
-        counter.asked++;
-      });
+      countRequests(cdp, counter);
       return page;
     },
   };
@@ -43,6 +38,26 @@ export async function readPage(context, URL_, { counter = { asked: 0 }, pace = (
   } finally {
     await Promise.all(opened.map((page) => page.close().catch(() => {})));
   }
+}
+
+/**
+ * Counts the requests that went to the website: every answer that didn't come from the browser's own cache, and every
+ * request sent that got no answer (timed out or dropped), but not one the browser blocked before it left.
+ */
+function countRequests(cdp, counter) {
+  const cached = new Set();
+  const answered = new Set();
+  const web = new Set();
+  cdp.on('Network.requestWillBeSent', ({ requestId, request }) => { if (/^https?:/.test(request.url)) web.add(requestId); });
+  cdp.on('Network.requestServedFromCache', ({ requestId }) => cached.add(requestId));
+  cdp.on('Network.responseReceived', ({ requestId, response }) => {
+    answered.add(requestId);
+    if (cached.has(requestId) || response.fromDiskCache || response.fromServiceWorker || response.fromPrefetchCache || !/^https?:/.test(response.url)) return;
+    counter.asked++;
+  });
+  cdp.on('Network.loadingFailed', ({ requestId, blockedReason }) => {
+    if (web.has(requestId) && !answered.has(requestId) && !cached.has(requestId) && !blockedReason) counter.asked++;
+  });
 }
 
 /**

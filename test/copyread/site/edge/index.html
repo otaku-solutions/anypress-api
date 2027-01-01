@@ -49,6 +49,8 @@
   </section>
 </main>
 <script>
+fetch('/edge/dropped').catch(() => {});
+
   // Like a Next.js link prefetch.
   fetch('/edge/rsc.txt?_rsc=prefetch').catch(() => {});
   // A link to another website.

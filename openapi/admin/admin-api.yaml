@@ -2874,9 +2874,10 @@ paths:
       description: >-
         "A copy of my website" on anypress.io/try: the pages the read found (up to 20, the home page first) are read
         in Firecrawl's browser as blocks for AnyPress Client's copy import. Asking again answers the same copy at no
-        cost; a failed one may be asked for again after an hour. A copy is paid by the browser minute from the
-        visitors' monthly credits (VISITOR_CREDITS_PER_MONTH) and needs 20 of them left: 429 otherwise. Once
-        statusCode is 1, `file` is the copy to import.
+        cost; a failed one may be asked for again after an hour, and one whose job was lost (still being made over
+        two hours later) is made again. A copy is paid by the browser minute from the visitors' monthly credits
+        (VISITOR_CREDITS_PER_MONTH), needs 20 of them left (429 otherwise) and stops when the credits held for it
+        (at most 120) are spent. Once statusCode is 1, `file` is the copy to import.
       security: []
       responses:
         '200':
@@ -2891,7 +2892,9 @@ paths:
               schema: { $ref: '#/components/schemas/VisitorCopy' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: The website is still being read
+          description: >-
+            The website is still being read, or its read failed (read it again with POST /demos/visitors before
+            asking for the copy); the message says which
           content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
         '429':
           description: This month's credits for visitors' copies are used

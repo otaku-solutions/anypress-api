@@ -26,7 +26,8 @@ import { clientIp } from './requestlog.ts';
 import { Status } from './status.ts';
 import { extrasOf, partsOf, summaryOf, withProducts, type PartName, type PartStatus, type ReadSummary, type VisitorExtras } from './visitorparts.ts';
 import { COPY_FILE_NAME, COPY_FILE_TYPES } from './copyfiles.ts';
-import { COPY_FILE, visitorCopyRoutes, visitorCreditsUsed } from './visitorcopies.ts';
+import { COPY_FILE, visitorCopyRoutes } from './visitorcopies.ts';
+import { holdVisitorCredits, settleVisitorCredits } from './visitorcredits.ts';
 import { analyze, type Report } from './websitecheck.ts';
 
 const QUEUE = 'prospect-demos';
@@ -881,14 +882,33 @@ export async function startProspectDemos(
     if (!row?.website) return;
     try {
       const visitor = row.route === VISITOR && !row.product_id;
-      const read = await gather(row.website, readers, visitor ? visitorCredits() - (await visitorCreditsUsed(pool)) : undefined);
-      // What the read spent counts at once, so a failure to save it doesn't hand the credits back.
-      await pool.query('UPDATE prospect_demos SET credits_used = credits_used + $2 WHERE id = $1', [row.id, read.credits]);
+      const read = visitor ? await visitorRead(pool, row.id, row.website, readers, visitorCredits()) : await gather(row.website, readers);
+      // What a storefront's read spent counts at once, so a failure to save it doesn't hand the credits back.
+      if (!visitor) await pool.query('UPDATE prospect_demos SET credits_used = credits_used + $2 WHERE id = $1', [row.id, read.credits]);
       await saveRead(pool, provisioner, row, read);
     } catch (err) {
       await failRead(pool, row.id, err, log);
     }
   });
+}
+
+/** Credits a read of the home page costs (Firecrawl's scrape with its JSON format), counted when a read fails. */
+const HOME_READ_CREDITS = 5;
+
+/**
+ * A visitor's read: the month's credits are held before it starts (the home page and up to 25 for the rest of the
+ * website) and settled to what it spent, so reads and copies running at once never spend the month twice.
+ */
+async function visitorRead(pool: Pool, id: string, website: string, readers: ProspectReaders, perMonth: number) {
+  const hold = await holdVisitorCredits(pool, id, { most: HOME_READ_CREDITS + VISITOR_READ_CREDITS, least: 0, perMonth });
+  let spent = HOME_READ_CREDITS;
+  try {
+    const read = await gather(website, readers, hold?.credits ?? 0);
+    spent = read.credits;
+    return read;
+  } finally {
+    if (hold) await settleVisitorCredits(pool, hold, spent);
+  }
 }
 
 /** Keeps what one read found: the files under the prospect's code, then the brand, report and site type. */

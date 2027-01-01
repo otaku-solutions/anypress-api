@@ -26,6 +26,34 @@ describe("a copied website's files", () => {
     expect(stylesheetFiles(css, 'https://s.example/css/site.css')).toEqual(['https://s.example/img/a.png', 'https://cdn.example/f.woff2']);
   });
 
+  it('finds quoted @import stylesheets, and reads a long run of url( in one pass', () => {
+    const css = `@import "theme.css";@import url(print.css) print;a{background:url( "b.png" )}`;
+    expect(stylesheetFiles(css, 'https://s.example/css/site.css')).toEqual(['https://s.example/css/print.css', 'https://s.example/css/b.png', 'https://s.example/css/theme.css']);
+    const started = performance.now();
+    stylesheetFiles('url('.repeat(50_000), 'https://s.example/');
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
+  it("keeps the files a stylesheet's imported stylesheets point at", async () => {
+    const { get } = site({
+      'https://s.example/a.css': ['text/css', '@import "b.css";'],
+      'https://s.example/b.css': ['text/css', '@import url(c.css);'],
+      'https://s.example/c.css': ['text/css', 'x{src:url(f.woff2)}'],
+      'https://s.example/f.woff2': ['font/woff2', 'wOF2'],
+    });
+    const { map } = await copyFiles({ home: page(['https://s.example/a.css'], []) }, { get, paceMs: 0 });
+    expect(Object.keys(map).sort()).toEqual(['https://s.example/a.css', 'https://s.example/b.css', 'https://s.example/c.css', 'https://s.example/f.woff2']);
+  });
+
+  it('stops reading a file as soon as it is bigger than a file may be', async () => {
+    let sent = 0;
+    const endless = new ReadableStream<Uint8Array>({ pull: (c) => { sent += 1024; c.enqueue(new Uint8Array(1024)); } });
+    const get = (async () => new Response(endless, { headers: { 'content-type': 'video/mp4' } })) as typeof fetch;
+    const { missing } = await copyFiles({ home: page([], [{ url: 'https://s.example/v.mp4', kind: 'video' }]) }, { get, paceMs: 0, maxFile: 4096 });
+    expect(missing).toEqual(['https://s.example/v.mp4']);
+    expect(sent).toBeLessThan(16 * 1024);
+  });
+
   it('keeps each file once, names it by its address, and lists what it could not keep', async () => {
     const { get, asked } = site({
       'https://s.example/a.css': ['text/css', 'x{background:url(/bg.png)}y{background:url(/bg.png)}z{background:url(/gone.png)}'],

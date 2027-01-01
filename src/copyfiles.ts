@@ -53,16 +53,25 @@ export function original(url: string): string {
   }
 }
 
-/** Every address a stylesheet points at (fonts, pictures), made whole. */
+/** An address as a stylesheet writes it, made whole; null for inline data, an anchor or not an address. */
+function absolute(ref: string, from: string): string | null {
+  const bare = ref.trim().replace(/^(['"])(.*)\1$/s, '$2').trim();
+  if (!bare || bare.startsWith('data:') || bare.startsWith('#')) return null;
+  try {
+    return new URL(bare, from).href;
+  } catch {
+    return null;
+  }
+}
+
+/** Every address a stylesheet points at (fonts, pictures, the stylesheets it imports), made whole. */
 export function stylesheetFiles(css: string, from: string): string[] {
   const out = new Set<string>();
-  for (const [, , ref] of css.matchAll(/url\(\s*(['"]?)([^'")]+)\1\s*\)/g)) {
-    if (!ref || ref.startsWith('data:') || ref.startsWith('#')) continue;
-    try {
-      out.add(new URL(ref, from).href);
-    } catch {
-      /* not an address */
-    }
+  // One pass each, no nested repeats: url(...) in any form, and @import "..." without url().
+  const refs = [...css.matchAll(/url\(([^()]*)\)/g), ...css.matchAll(/@import\s+(["'][^"']*["'])/g)].map((m) => m[1] ?? '');
+  for (const ref of refs) {
+    const url = absolute(ref, from);
+    if (url) out.add(url);
   }
   return [...out];
 }
@@ -93,6 +102,28 @@ export interface CopyFilesOptions {
   maxTotal?: number;
 }
 
+/** A response's body, or null once it is longer than `limit` bytes (read no further than one chunk past it). */
+async function readUpTo(res: Response, limit: number): Promise<Uint8Array | null> {
+  if (limit <= 0 || Number(res.headers.get('content-length') ?? 0) > limit) {
+    await res.body?.cancel();
+    return null;
+  }
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of (res.body ?? []) as AsyncIterable<Uint8Array>) {
+    size += chunk.length;
+    if (size > limit) return null;
+    chunks.push(chunk);
+  }
+  const body = new Uint8Array(size);
+  let at = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, at);
+    at += chunk.length;
+  }
+  return body;
+}
+
 /**
  * Downloads the files `pages` need, each once. `map` gives each address the name its copy is kept under; an address
  * whose file couldn't be kept (gone, too big, not a type a copy keeps) is in `missing` and the import tries the website.
@@ -103,31 +134,30 @@ export async function copyFiles(pages: Record<string, PageTree>, { get, paceMs =
   const map: Record<string, string> = {};
   const missing: string[] = [];
   let total = 0;
-  const fetchOne = async (url: string): Promise<CopiedFile | null> => {
-    if (url in map || missing.includes(url)) return null;
+  const keep = async (url: string): Promise<CopiedFile | null> => {
     await pace();
-    try {
-      const res = await get(url, { signal: AbortSignal.timeout(60_000) });
-      const type = res.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() ?? '';
-      const ext = COPY_FILE_TYPES[type];
-      const body = res.ok && ext ? new Uint8Array(await res.arrayBuffer()) : null;
-      if (!body?.length || !ext || body.length > maxFile || total + body.length > maxTotal) throw new Error('not kept');
-      total += body.length;
-      const file = { url, name: nameOf(url, ext), body, type };
-      files.push(file);
-      map[url] = file.name;
-      return file;
-    } catch {
+    const res = await get(url, { signal: AbortSignal.timeout(60_000) });
+    const type = res.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() ?? '';
+    const ext = COPY_FILE_TYPES[type];
+    const body = res.ok && ext ? await readUpTo(res, Math.min(maxFile, maxTotal - total)) : null;
+    if (!body?.length || !ext) return null;
+    total += body.length;
+    return { url, name: nameOf(url, ext), body, type };
+  };
+  // Each address once; a stylesheet's own files (and the stylesheets it imports, and theirs) right after it.
+  const fetchOne = async (url: string): Promise<void> => {
+    if (url in map || missing.includes(url)) return;
+    const file = await keep(url).catch(() => null);
+    if (!file) {
       missing.push(url);
-      return null;
+      return;
     }
+    files.push(file);
+    map[url] = file.name;
+    if (file.type !== 'text/css') return;
+    for (const inner of stylesheetFiles(new TextDecoder().decode(file.body), url)) await fetchOne(inner);
   };
   const { css, media } = wanted(pages);
-  for (const url of css) {
-    const sheet = await fetchOne(url);
-    if (!sheet) continue;
-    for (const inner of stylesheetFiles(new TextDecoder().decode(sheet.body), url)) await fetchOne(inner);
-  }
-  for (const url of media) await fetchOne(url);
+  for (const url of [...css, ...media]) await fetchOne(url);
   return { files, map, missing };
 }

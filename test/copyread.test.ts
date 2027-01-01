@@ -5,10 +5,10 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { chromium, type Browser } from 'playwright-core';
-import { pacer, pageKey, readForCopy, RefusedError, type CopyFirecrawl } from '../src/copyread.ts';
+import { pacer, pageKey, pageKeys, readForCopy, RefusedError, type CopyFirecrawl, type CopyReadError } from '../src/copyread.ts';
 
 const SITE = new URL('./copyread/site/', import.meta.url);
-const TYPES: Record<string, string> = { html: 'text/html', svg: 'image/svg+xml', css: 'text/css' };
+const TYPES: Record<string, string> = { html: 'text/html', svg: 'image/svg+xml', css: 'text/css', txt: 'text/plain' };
 
 let server: Server;
 let base = '';
@@ -21,8 +21,10 @@ beforeAll(async () => {
   server = createServer(async (req, res) => {
     asked.push(req.url ?? '/');
     const path = new URL(req.url ?? '/', 'http://x').pathname;
-    if (path === '/busy') { res.writeHead(429, { 'content-type': 'text/html' }).end('<title>Too many requests</title>'); return; }
-    const file = path === '/' ? 'index.html' : path.slice(1);
+    // A website that turns the read away: always, or (strict.html) only on a reload of the page.
+    const reload = /max-age=0/.test(String(req.headers['cache-control'] ?? ''));
+    if (path === '/busy' || (path === '/strict.html' && reload)) { res.writeHead(429, { 'content-type': 'text/html' }).end('<title>Too many requests</title>'); return; }
+    const file = path.endsWith('/') ? `${path.slice(1)}index.html` : path.slice(1);
     try {
       const body = await readFile(new URL(file, SITE));
       res.writeHead(200, { 'content-type': TYPES[file.split('.').pop() ?? ''] ?? 'application/octet-stream', 'cache-control': 'max-age=600' }).end(body);
@@ -68,6 +70,13 @@ describe('page keys and pacing', () => {
     expect(pageKey('https://example.com/')).toBe('home');
     expect(pageKey('https://example.com/about/')).toBe('about');
     expect(pageKey('https://example.com/programs/ai')).toBe('programs__ai');
+    // A stray % stays; letters of any language stay.
+    expect(pageKey('https://example.com/100%')).toBe('100-');
+    expect(pageKey('https://example.com/%E4%BC%9A%E7%A4%BE')).toBe('会社');
+  });
+
+  it('gives every page its own key, and the same page asked twice one', () => {
+    expect(pageKeys(['https://e.com/', 'https://e.com/home', 'https://e.com/a_b', 'https://e.com/a-b', 'https://e.com/a-b?x', 'https://e.com/a-b/'])).toEqual(['home', 'home-2', 'a-b', 'a-b-2', null, null]);
   });
 
   it('keeps page loads apart', async () => {
@@ -132,8 +141,61 @@ describe('reading a website for a copy', () => {
 
   it('stops at a page the website turns away, and still closes the session', { timeout: 60_000 }, async () => {
     const { firecrawl, deleted } = fakeFirecrawl();
-    await expect(readForCopy(firecrawl, [`${base}/busy`, `${base}/about.html`], { paceMs: 0 })).rejects.toBeInstanceOf(RefusedError);
+    const err = (await readForCopy(firecrawl, [`${base}/about.html`, `${base}/busy`], { paceMs: 0, pagesAtOnce: 1 }).catch((e) => e)) as CopyReadError;
+    expect(err).toBeInstanceOf(RefusedError);
     expect(deleted).toEqual(['s1']);
+    // What it read and cost before the refusal comes with it, so the credits are counted.
+    expect(err.partial?.credits).toBe(2);
+    expect(Object.keys(err.partial?.pages ?? {})).toEqual(['about-html']);
+  });
+
+  it('stops at a challenge page that answers 200', { timeout: 60_000 }, async () => {
+    const { firecrawl } = fakeFirecrawl();
+    await expect(readForCopy(firecrawl, [`${base}/challenge.html`], { paceMs: 0 })).rejects.toBeInstanceOf(RefusedError);
+  });
+
+  it('stops when a reload of the page is turned away', { timeout: 120_000 }, async () => {
+    // Trying each switch reloads the page; a rate limit there stops the read like one on any other load.
+    const { firecrawl } = fakeFirecrawl();
+    await expect(readForCopy(firecrawl, [`${base}/strict.html`], { paceMs: 0 })).rejects.toBeInstanceOf(RefusedError);
+  });
+
+  it('reads controls that share a part, start open, hide by style or open windows', { timeout: 300_000 }, async () => {
+    const { firecrawl } = fakeFirecrawl();
+    asked.length = 0;
+    const read = await readForCopy(firecrawl, [`${base}/edge/`], { paceMs: 0 });
+    expect(read.failed).toEqual([]);
+    const page = read.pages.edge!;
+    const blocks = page.blocks as any[];
+    // "Cloudflare" in a normal page's title is not a challenge.
+    expect(page.title).toBe('Configure Cloudflare DNS | Harbor Lane');
+    // Each answer keeps its own state as the page loads.
+    expect(find(blocks, (b) => b.attrs?.anypressAttrs?.expand).map((b) => b.attrs.anypressAttrs.expand.first)).toEqual([true, false]);
+    // A "show more" that shows its list with an inline display style.
+    const switches = page.switches as any[];
+    expect(switches.map((s) => s.kind)).toContain('more');
+    // A plan switch and a period switch over one price: one part, every state of both kept.
+    expect(switches.filter((s) => s.states === 4)).toHaveLength(1);
+    expect(JSON.stringify(blocks)).toContain('Pro, monthly');
+    expect(JSON.stringify(blocks)).toContain('Basic, yearly');
+    // A drawing in each tab: two drawings, each named by its own content.
+    const svgs = (page.media as any[]).filter((m) => m.kind === 'svg');
+    expect(new Set(svgs.map((m) => m.url)).size).toBe(2);
+    expect(new Set(find(blocks, (b) => String(b.attrs?.url ?? '').startsWith('inline-svg:')).map((b) => b.attrs.url))).toEqual(new Set(svgs.map((m) => m.url)));
+    // A faint decoration keeps its constant opacity.
+    expect(find(blocks, (b) => b.attrs?.className === 'glow')[0].attrs.anypressAttrs.style).toBe('opacity:0.3');
+    // The window a link opens through a `?_rsc=` request; the link's prefetch stays blocked.
+    expect(find(blocks, (b) => b.attrs?.anypressAttrs?.dialog)).toHaveLength(1);
+    expect(asked).toContain('/edge/rsc.txt?_rsc=click');
+    expect(asked).not.toContain('/edge/rsc.txt?_rsc=prefetch');
+    // Links tried for windows never load another page: not a plain link, not another website, not a full-load fallback.
+    expect(asked.filter((u) => ['/edge/plain', '/edge/far', '/edge/lesson'].includes(u))).toEqual([]);
+    // A menu button that opens no window: the page is read, the phone menu is noted as left out.
+    expect((page.menus as any).phone).toBeUndefined();
+    expect((page.left as any[]).map((l) => l.what)).toContain('Phone menu of a kind the copy can\'t read');
+    // The window the Share button opened is closed.
+    const targets = (await (await fetch(`${cdpUrl}/json/list`)).json()) as { url: string }[];
+    expect(targets.filter((t) => t.url.includes('popup'))).toEqual([]);
   });
 
   it('lists a page that fails and reads on', { timeout: 120_000 }, async () => {
@@ -146,7 +208,7 @@ describe('reading a website for a copy', () => {
   it('starts a fresh session when the current one is near its end', { timeout: 120_000 }, async () => {
     const { firecrawl, made, deleted } = fakeFirecrawl();
     // A 10-minute session leaves less room than a page may take, so each page (one at a time here) gets its own.
-    const read = await readForCopy(firecrawl, [`${base}/about.html`, `${base}/about.html?again`], { paceMs: 0, sessionSeconds: 600, pagesAtOnce: 1 });
+    const read = await readForCopy(firecrawl, [`${base}/about.html`, `${base}/`], { paceMs: 0, sessionSeconds: 600, pagesAtOnce: 1 });
     expect(made).toEqual(['s1', 's2']);
     expect(deleted).toEqual(['s1', 's2']);
     expect(read.credits).toBe(4);
@@ -156,12 +218,32 @@ describe('reading a website for a copy', () => {
     const { firecrawl, made } = fakeFirecrawl();
     const urls = [`${base}/about.html`, `${base}/about.html?b`, `${base}/about.html?c`];
     const seen: number[] = [];
-    const read = await readForCopy(firecrawl, [`${base}/`, ...urls], { paceMs: 0, onPage: (n) => seen.push(n) });
+    // A failed progress update costs no page.
+    const onPage = (n: number) => (seen.push(n), Promise.reject(new Error('database busy')));
+    const read = await readForCopy(firecrawl, [`${base}/`, ...urls], { paceMs: 0, onPage });
     expect(made).toEqual(['s1']);
-    // Told as each page is read, for the visitor watching.
-    expect(seen.sort()).toEqual([1, 2, 3, 4]);
+    // Told as each page is read, for the visitor watching; the same page asked again is read once.
+    expect(seen.sort()).toEqual([1, 2]);
     expect(Object.keys(read.pages)).toEqual(['home', 'about-html']);
     expect(read.failed).toEqual([]);
+  });
+
+  it('counts a session it could not close by its minutes', { timeout: 120_000 }, async () => {
+    const { firecrawl } = fakeFirecrawl();
+    firecrawl.deleteBrowser = async () => {
+      throw new Error('Firecrawl is down');
+    };
+    const read = await readForCopy(firecrawl, [`${base}/about.html`], { paceMs: 0 });
+    expect(read.credits).toBe(2);
+    expect(read.failed.map((f) => f.key)).toEqual(['session']);
+  });
+
+  it('closes the sessions when a strict budget runs out, pages under way included', { timeout: 120_000 }, async () => {
+    const { firecrawl, deleted } = fakeFirecrawl();
+    const read = await readForCopy(firecrawl, [`${base}/`], { paceMs: 0, budgetSeconds: 1, strictBudget: true });
+    expect(read.pages).toEqual({});
+    expect(read.failed.map((f) => f.reason)).toEqual(['not read: out of time']);
+    expect(deleted).toEqual(['s1']);
   });
 
   it('starts no page once the time the credits pay for is used', async () => {

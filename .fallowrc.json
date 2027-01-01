@@ -12,7 +12,9 @@
     ".github/pins/pins.mjs",
     "templates/anypress-store/playground/blueprints.mjs",
     "templates/anypress-store/dolt-check/*.mjs",
-    "playground/mcp-check.mjs"
+    "playground/mcp-check.mjs",
+    // The stand-in website the copy reader's test serves.
+    "test/copyread/site/*.html"
   ],
   // Installed for the packages that run from the root (npm run mcp), for build tools named in config files rather
   // imported (shadcn's CSS, Tailwind's PostCSS plugin, release-it, the Zapier CLI), and Playwright, which the agent's
@@ -30,8 +32,9 @@
     "playwright"
   ],
   "ignoreUnresolvedImports": ["shadcn/*"],
-  // Postgres tools in the API image, and the CLI the Zapier package installs.
-  "ignoreBinaries": ["pg_dump", "pg_restore", "zapier-platform"],
+  // Postgres tools in the API image, the CLI the Zapier package installs, and Dolt, which the storage check's test uses
+  // only when the machine has it.
+  "ignoreBinaries": ["pg_dump", "pg_restore", "zapier-platform", "dolt"],
   // shadcn/ui and AI Elements components are copied in whole; the panel uses only some of each.
   // playground/mcp-check.mjs runs in the Build Playground workflow with its own packages, matched to the Playground build.
   "ignoreFindings": ["agent/panel/src/components/ui/**", "agent/panel/src/components/ai-elements/**", "playground/mcp-check.mjs"],

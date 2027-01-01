@@ -32,6 +32,7 @@ import Firecrawl from '@mendable/firecrawl-js';
 import { imageReader } from './referenceimage.ts';
 import { startReferences } from './references.ts';
 import { claimPlatformProspects, startProspectDemos } from './prospectdemos.ts';
+import { startVisitorCopies } from './visitorcopies.ts';
 import { loadDomainSalesConfig, startDomainSales, storeAttacher } from './domainsales.ts';
 import { serviceIdStore, versionInfoStore } from './coolifyids.ts';
 import { DEFAULT_WEBHOOK_CONFIG, startWebhookWorker, withWebhooks } from './webhooks.ts';
@@ -78,6 +79,8 @@ await startReferences(boss, pool, { firecrawl, figmaToken: config.references?.fi
 // list, from before lists belonged to a storefront, becomes its shop's.
 await claimPlatformProspects(pool, config.storeTemplateProductId);
 await startProspectDemos(boss, pool, provisioner, { firecrawl }, { visitorCredits: () => config.prospects?.visitorCreditsPerMonth ?? 0 });
+// A copy of a visitor's website, read in Firecrawl's browser (src/visitorcopies.ts).
+await startVisitorCopies(boss, pool, provisioner, firecrawl, { creditsPerMonth: () => config.prospects?.visitorCreditsPerMonth ?? 0 });
 // Nightly, one store's latest backup restored into a throwaway copy and checked (docs/store-backups.md), unless RESTORE_TEST=off.
 // Phone and computer alerts for the bell's important notices (src/push.ts); off without VAPID keys.
 configurePush(loadPushConfig(process.env, config.auth?.url));

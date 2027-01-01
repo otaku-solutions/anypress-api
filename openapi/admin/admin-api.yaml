@@ -2865,6 +2865,51 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/VisitorRead' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /demos/visitors/{code}/copy:
+    parameters:
+      - { name: code, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: copyVisitorWebsite
+      summary: Copy a visitor's website once it is read (public)
+      description: >-
+        "A copy of my website" on anypress.io/try: the pages the read found (up to 20, the home page first) are read
+        in Firecrawl's browser as blocks for AnyPress Client's copy import. Asking again answers the same copy at no
+        cost; a failed one may be asked for again after an hour, and one whose job was lost (still being made over
+        two hours later) is made again. A copy is paid by the browser minute from the visitors' monthly credits
+        (VISITOR_CREDITS_PER_MONTH), needs 20 of them left (429 otherwise) and stops when the credits held for it
+        (at most 120) are spent. Once statusCode is 1, `file` is the copy to import.
+      security: []
+      responses:
+        '200':
+          description: The copy is made, being made, or failed less than an hour ago
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VisitorCopy' }
+        '202':
+          description: The copy started
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VisitorCopy' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: >-
+            The website is still being read, or its read failed (read it again with POST /demos/visitors before
+            asking for the copy); the message says which
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429':
+          description: This month's credits for visitors' copies are used
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    get:
+      operationId: getVisitorCopy
+      summary: How a copy of a visitor's website is going (public)
+      security: []
+      responses:
+        '200':
+          description: The copy's status
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VisitorCopy' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /admin/resellers:
     get:
       operationId: adminListResellers
@@ -3682,6 +3727,7 @@ components:
             skipped: { type: integer }
             creditsUsed: { type: integer }
             mainPagesOnly: { type: boolean, description: True when the site had more than 20 pages, so only its main pages were read. }
+            pages: { type: array, items: { type: string }, description: 'The pages read, the home page first: what a copy of the website copies.' }
     VisitorRead:
       type: object
       required: [code, statusCode, error]
@@ -3689,6 +3735,16 @@ components:
         code: { type: string, description: 'The demo code, for GET /demos/prospects/{code}' }
         statusCode: { type: integer, enum: [0, 1, 2], description: '0 being read, 1 read, 2 failed' }
         error: { type: string, nullable: true, description: "Why the website couldn't be read" }
+    VisitorCopy:
+      type: object
+      required: [code, statusCode, error, pages, total, file]
+      properties:
+        code: { type: string }
+        statusCode: { type: integer, enum: [0, 1, 2], description: '0 being made, 1 made, 2 failed' }
+        error: { type: string, nullable: true, description: "Why the website couldn't be copied" }
+        pages: { type: integer, nullable: true, description: Pages copied so far }
+        total: { type: integer, description: Pages the copy reads }
+        file: { type: string, nullable: true, description: "The copy (a JSON file: the website's address and each page as blocks), once made" }
     PublicProspectDemo:
       type: object
       required: [company, productId, route, siteType, kit, brand]

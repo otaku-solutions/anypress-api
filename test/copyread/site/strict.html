@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Prices | Harbor Lane Studio</title></head>
+<body>
+<main><section><h1>Prices</h1>
+<div role="tablist"><button role="tab" aria-selected="true">Monthly</button><button role="tab" aria-selected="false">Yearly</button></div>
+<p class="price">$10 a month</p></section></main>
+<script>
+  const tabs = [...document.querySelectorAll('[role=tab]')];
+  tabs.forEach((t, i) => t.addEventListener('click', () => { tabs.forEach((x, j) => x.setAttribute('aria-selected', String(i === j))); document.querySelector('.price').textContent = i ? '$100 a year' : '$10 a month'; }));
+</script>
+</body>
+</html>

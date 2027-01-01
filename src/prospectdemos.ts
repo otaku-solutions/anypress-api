@@ -25,6 +25,9 @@ import { designFromBranding, readWebsite, type SiteFirecrawl } from './reference
 import { clientIp } from './requestlog.ts';
 import { Status } from './status.ts';
 import { extrasOf, partsOf, summaryOf, withProducts, type PartName, type PartStatus, type ReadSummary, type VisitorExtras } from './visitorparts.ts';
+import { COPY_FILE_NAME, COPY_FILE_TYPES } from './copyfiles.ts';
+import { readBeforeCopies, visitorCopyRoutes } from './visitorcopies.ts';
+import { holdVisitorCredits, settleVisitorCredits } from './visitorcredits.ts';
 import { analyze, type Report } from './websitecheck.ts';
 
 const QUEUE = 'prospect-demos';
@@ -42,7 +45,9 @@ const MAX_FILE = 5 * 1024 ** 2;
 const MAX_ITEMS = 8;
 const MAX_PHOTOS = 4;
 const IMAGE_TYPES: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif', 'image/svg+xml': 'svg' };
-const FILE_TYPES: Record<string, string> = { ...Object.fromEntries(Object.entries(IMAGE_TYPES).map(([type, ext]) => [ext, type])), woff2: 'font/woff2' };
+const FILE_TYPES: Record<string, string> = { ...Object.fromEntries(Object.entries(IMAGE_TYPES).map(([type, ext]) => [ext, type])), woff2: 'font/woff2', json: 'application/json' };
+/** A copied website's files (copyfiles.ts), by extension. */
+const COPY_TYPES: Record<string, string> = Object.fromEntries(Object.entries(COPY_FILE_TYPES).map(([type, ext]) => [ext, type]));
 /** Open-licence fonts by name, with their files (fontsource.org; it has no official client, so this is a plain GET). */
 const FONTSOURCE = 'https://api.fontsource.org/v1/fonts/';
 const FONT_WEIGHTS = [400, 700] as const;
@@ -445,11 +450,11 @@ export function publicProspectDemoRoutes(deps: Pick<Deps, 'pool' | 'provisioner'
   });
   app.get('/:code/files/:name', async (c) => {
     const { code, name } = c.req.param();
-    const bytes = CODE.test(code) && FILE.test(name) ? await deps.provisioner.readProspectFile({ code, name }) : null;
+    const bytes = CODE.test(code) && (FILE.test(name) || COPY_FILE_NAME.test(name)) ? await deps.provisioner.readProspectFile({ code, name }) : null;
     if (!bytes) return notFound(c);
     return c.body(new Uint8Array(bytes), 200, {
       ...PUBLIC_HEADERS,
-      'Content-Type': FILE_TYPES[name.split('.').pop()!]!,
+      'Content-Type': FILE_TYPES[name.split('.').pop()!] ?? COPY_TYPES[name.split('.').pop()!]!,
       'Cross-Origin-Resource-Policy': 'cross-origin',
       'X-Content-Type-Options': 'nosniff',
       'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'",
@@ -463,10 +468,18 @@ export function publicProspectDemoRoutes(deps: Pick<Deps, 'pool' | 'provisioner'
 export interface VisitorLimits {
   readsPerMonth: number;
   readsPerDay: number;
+  /** Firecrawl credits all visitors' reads and copies may spend in a month (VISITOR_CREDITS_PER_MONTH). */
+  creditsPerMonth: number;
 }
 
 /** A failed read of the same website may be tried again after this long. */
 const RETRY_AFTER_MS = 60 * 60 * 1000;
+
+/** A visitor's read given back as it is: read or being read, or failed within the hour; a read from before copies is read again. */
+function reusable(known: Row) {
+  if (readBeforeCopies(known.brand)) return false;
+  return known.status !== Status.Failed || Date.now() - known.date_created.getTime() < RETRY_AFTER_MS;
+}
 
 /**
  * POST /demos/visitors and GET /demos/visitors/:code: a visitor on anypress.io/try gives their website, and their demo
@@ -474,7 +487,7 @@ const RETRY_AFTER_MS = 60 * 60 * 1000;
  * visitor with the same site gets the first read), a few per address a day and a number a month for everyone. The
  * demo reads the result from GET /demos/prospects/:code once its statusCode is 1.
  */
-export function publicVisitorReadRoutes(deps: Pick<Deps, 'pool' | 'boss'>, limitsOf: () => VisitorLimits) {
+export function publicVisitorReadRoutes(deps: Pick<Deps, 'pool' | 'boss'>, base: BaseOf, limitsOf: () => VisitorLimits) {
   const app = new Hono<AppEnv>();
   const headers = { ...PUBLIC_HEADERS, 'Cache-Control': 'no-store' };
   const answer = (c: Context<AppEnv>, r: Pick<Row, 'code' | 'status' | 'error'>, status: 200 | 202) => c.json({ code: r.code, statusCode: r.status, error: r.error }, status, headers);
@@ -486,7 +499,7 @@ export function publicVisitorReadRoutes(deps: Pick<Deps, 'pool' | 'boss'>, limit
     const { rows } = await deps.pool.query<Row>('SELECT * FROM prospect_demos WHERE product_id IS NULL AND lower(website) = lower($1)', [website]);
     const known = rows[0];
     // Read already, or being read: the same answer, at no cost.
-    if (known && (known.status !== Status.Failed || Date.now() - known.date_created.getTime() < RETRY_AFTER_MS)) return answer(c, known, 200);
+    if (known && reusable(known)) return answer(c, known, 200);
     const limits = limitsOf();
     const ip = createHash('sha256').update(clientIp(c) ?? 'unknown').digest('hex');
     const used = await deps.pool.query<{ month: number; day: number }>(
@@ -520,6 +533,8 @@ export function publicVisitorReadRoutes(deps: Pick<Deps, 'pool' | 'boss'>, limit
     if (!rows[0]) return c.json({ statusCode: 404, message: 'Not found' }, 404, headers);
     return answer(c, rows[0], 200);
   });
+  // A copy of the visitor's website, once it is read (src/visitorcopies.ts).
+  app.route('/', visitorCopyRoutes(deps, base, () => limitsOf().creditsPerMonth));
   return app;
 }
 
@@ -657,8 +672,10 @@ async function copyImage(get: typeof fetch, link: string | null, stem: string): 
 
 class UnreadableSite extends Error {}
 
-async function scrape(website: string, readers: ProspectReaders): Promise<Document> {
+async function scrape(website: string, readers: ProspectReaders, spent: { credits: number }): Promise<Document> {
   if (!readers.firecrawl) throw new UnreadableSite("Reading websites isn't set up on this server yet.");
+  // Firecrawl bills the home page's scrape once it is asked for, even when it fails; a read that never asks spends nothing.
+  spent.credits = HOME_READ_CREDITS;
   try {
     return await readers.firecrawl.scrape(website, { formats: ['branding', 'links', 'rawHtml', { type: 'json', prompt: PROMPT, schema: SCHEMA }], onlyMainContent: false, proxy: 'auto', blockAds: true, timeout: 60_000 });
   } catch (err) {
@@ -770,18 +787,22 @@ async function readRest(brand: ProspectBrand, found: Extracted, readers: Prospec
 }
 
 
+/** Credits a read of the home page costs (Firecrawl's scrape with its JSON format), counted when a read fails. */
+const HOME_READ_CREDITS = 5;
+
 /**
  * Reads the website once, checks it, and copies its images and fonts. `visitorCredits` is what visitors' reads have
  * left this month: the rest of a visitor's website is read with what the home page left of it, up to 25 credits.
  */
-async function gather(website: string, readers: ProspectReaders, visitorCredits?: number) {
-  const doc = await scrape(website, readers);
+async function gather(website: string, readers: ProspectReaders, visitorCredits?: number, spent = { credits: 0 }) {
+  const doc = await scrape(website, readers, spent);
   const meta = doc.metadata ?? {};
   const found = (doc.json ?? {}) as Extracted;
   const brand = brandOf(doc, typeof meta.sourceURL === 'string' ? meta.sourceURL : website, found);
-  let credits = meta.creditsUsed ?? 5;
+  let credits = meta.creditsUsed ?? HOME_READ_CREDITS;
   const visitor = visitorCredits !== undefined;
   if (visitor) credits += await readRest(brand, found, readers, Math.min(VISITOR_READ_CREDITS, visitorCredits - credits));
+  spent.credits = credits;
   const get = readers.download ?? publicFetchUpTo(MAX_FILE + 1);
   const [report, images, fonts] = await Promise.all([
     checkSite(doc, website, readers.page ?? publicFetch),
@@ -790,16 +811,6 @@ async function gather(website: string, readers: ProspectReaders, visitorCredits?
   ]);
   if (visitor) brand.parts = partsOf(brand);
   return { brand, report, files: [...images, ...fonts], credits };
-}
-
-/** Credits visitors' reads spent this calendar month. */
-async function visitorCreditsUsed(pool: Pool, now = new Date()) {
-  const month = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-  const { rows } = await pool.query<{ used: string | null }>(
-    'SELECT sum(credits_used) AS used FROM prospect_demos WHERE product_id IS NULL AND route = $1 AND date_created >= $2',
-    [VISITOR, month],
-  );
-  return Number(rows[0]?.used ?? 0);
 }
 
 /** Copies the logo, photos and item pictures, and puts their file names in the brand. */
@@ -883,9 +894,9 @@ export async function startProspectDemos(
     if (!row?.website) return;
     try {
       const visitor = row.route === VISITOR && !row.product_id;
-      const read = await gather(row.website, readers, visitor ? visitorCredits() - (await visitorCreditsUsed(pool)) : undefined);
-      // What the read spent counts at once, so a failure to save it doesn't hand the credits back.
-      await pool.query('UPDATE prospect_demos SET credits_used = credits_used + $2 WHERE id = $1', [row.id, read.credits]);
+      const read = visitor ? await visitorRead(pool, row.id, row.website, readers, visitorCredits()) : await gather(row.website, readers);
+      // What a storefront's read spent counts at once, so a failure to save it doesn't hand the credits back.
+      if (!visitor) await pool.query('UPDATE prospect_demos SET credits_used = credits_used + $2 WHERE id = $1', [row.id, read.credits]);
       await saveRead(pool, provisioner, row, read);
     } catch (err) {
       await failRead(pool, row.id, err, log);
@@ -893,12 +904,26 @@ export async function startProspectDemos(
   });
 }
 
+/**
+ * A visitor's read: the month's credits are held before it starts (the home page and up to 25 for the rest of the
+ * website) and settled to what it spent, so reads and copies running at once never spend the month twice.
+ */
+async function visitorRead(pool: Pool, id: string, website: string, readers: ProspectReaders, perMonth: number) {
+  const hold = await holdVisitorCredits(pool, id, { most: HOME_READ_CREDITS + VISITOR_READ_CREDITS, least: 0, perMonth });
+  const spent = { credits: 0 };
+  try {
+    return await gather(website, readers, hold?.credits ?? 0, spent);
+  } finally {
+    if (hold) await settleVisitorCredits(pool, hold, spent.credits);
+  }
+}
+
 /** Keeps what one read found: the files under the prospect's code, then the brand, report and site type. */
 async function saveRead(pool: Pool, provisioner: Provisioner, row: Row & { files: string[] }, read: Awaited<ReturnType<typeof gather>>) {
   const { brand, report, files } = read;
   for (const f of files) await provisioner.putProspectFile({ code: row.code, name: f.name, body: f.body, contentType: f.type });
   const names = files.map((f) => f.name);
-  await provisioner.deleteProspectFiles({ code: row.code, names: row.files.filter((n) => !names.includes(n)) });
+  await provisioner.deleteProspectFiles({ code: row.code, names: row.files.filter((n) => !names.includes(n) && !COPY_FILE_NAME.test(n)) });
   const siteType = row.site_type_auto ? siteTypeFor(brand.site?.features ?? []) : row.site_type;
   await pool.query(
     'UPDATE prospect_demos SET status = $2, brand = $3, report = $4, site_type = $5, files = $6, error = NULL, date_gathered = now() WHERE id = $1',

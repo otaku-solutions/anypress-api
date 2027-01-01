@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Switches | Harbor Lane</title>
+</head>
+<body>
+<main>
+  <section class="shirt">
+    <h2>Shirt</h2>
+    <div role="tablist"><button role="tab" aria-selected="true">Red</button><button role="tab" aria-selected="false">Blue</button></div>
+    <div class="size"><button aria-pressed="true">Small</button><button aria-pressed="false">Medium</button><button aria-pressed="false">Large</button></div>
+    <div class="period"><button aria-pressed="true">Monthly</button><button aria-pressed="false">Yearly</button></div>
+    <p class="price">Red, small, monthly</p>
+  </section>
+  <section class="work">
+    <h2>Work</h2>
+    <div role="tablist"><button role="tab" aria-selected="true">All</button><button role="tab" aria-selected="false">New</button></div>
+    <div class="order"><button aria-pressed="true">Oldest first</button><button aria-pressed="false">Newest first</button></div>
+    <p class="list">All, oldest first</p>
+    <ul class="extra" style="display:none"><li>More work</li></ul>
+    <button type="button" class="show-all">Show all</button>
+  </section>
+  <section class="team">
+    <h2>Team</h2>
+    <div role="tablist"><button role="tab" aria-selected="true">Staff</button><button role="tab" aria-selected="false">Guests</button></div>
+    <div class="sort"><button aria-pressed="true">A to Z</button><button aria-pressed="false">Z to A</button></div>
+    <p class="people">Staff, A to Z</p>
+    <ul class="staff-extra" style="display:none"><li>More staff</li></ul>
+    <button type="button" class="all-staff">Show all staff</button>
+    <ul class="guest-extra" style="display:none"><li>More guests</li></ul>
+    <button type="button" class="all-guests">Show all guests</button>
+  </section>
+</main>
+<script>
+  const pick = (buttons, attr, i) => buttons.forEach((x, j) => x.setAttribute(attr, String(i === j)));
+  const chosen = (buttons, attr) => buttons.find((x) => x.getAttribute(attr) === 'true').textContent;
+  // Three switches over one price.
+  const colour = [...document.querySelectorAll('.shirt [role=tab]')];
+  const size = [...document.querySelectorAll('.size button')];
+  const period = [...document.querySelectorAll('.period button')];
+  const price = () => { document.querySelector('.price').textContent = `${chosen(colour, 'aria-selected')}, ${chosen(size, 'aria-pressed').toLowerCase()}, ${chosen(period, 'aria-pressed').toLowerCase()}`; };
+  colour.forEach((t, i) => t.addEventListener('click', () => { pick(colour, 'aria-selected', i); price(); }));
+  size.forEach((t, i) => t.addEventListener('click', () => { pick(size, 'aria-pressed', i); price(); }));
+  period.forEach((t, i) => t.addEventListener('click', () => { pick(period, 'aria-pressed', i); price(); }));
+  // Two switches and a "show more" over one list.
+  const filter = [...document.querySelectorAll('.work [role=tab]')];
+  const order = [...document.querySelectorAll('.order button')];
+  const list = () => { document.querySelector('.list').textContent = `${chosen(filter, 'aria-selected')}, ${chosen(order, 'aria-pressed').toLowerCase()}`; };
+  filter.forEach((t, i) => t.addEventListener('click', () => { pick(filter, 'aria-selected', i); list(); }));
+  order.forEach((t, i) => t.addEventListener('click', () => { pick(order, 'aria-pressed', i); list(); }));
+  document.querySelector('.show-all').addEventListener('click', () => { document.querySelector('.extra').style.display = 'block'; });
+  // Two switches over one list, each with its own "show more".
+  const who = [...document.querySelectorAll('.team [role=tab]')];
+  const sort = [...document.querySelectorAll('.sort button')];
+  const people = () => { document.querySelector('.people').textContent = `${chosen(who, 'aria-selected')}, ${chosen(sort, 'aria-pressed')}`; };
+  who.forEach((t, i) => t.addEventListener('click', () => { pick(who, 'aria-selected', i); people(); }));
+  sort.forEach((t, i) => t.addEventListener('click', () => { pick(sort, 'aria-pressed', i); people(); }));
+  document.querySelector('.all-staff').addEventListener('click', () => { document.querySelector('.staff-extra').style.display = 'block'; });
+  document.querySelector('.all-guests').addEventListener('click', () => { document.querySelector('.guest-extra').style.display = 'block'; });
+</script>
+</body>
+</html>

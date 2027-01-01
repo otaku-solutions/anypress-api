@@ -162,7 +162,8 @@ interface CopyJob {
 }
 
 function failCopy(pool: Pool, job: CopyJob, message: string) {
-  return pool.query('UPDATE prospect_demos SET copy_status = $2, copy_error = $3 WHERE id = $1 AND copy_requested = $4', [job.id, Status.Failed, message, job.requested]);
+  // Only a copy still being made fails: one already marked made (its answer lost) stays made.
+  return pool.query('UPDATE prospect_demos SET copy_status = $2, copy_error = $3 WHERE id = $1 AND copy_requested = $4 AND copy_status = $5', [job.id, Status.Failed, message, job.requested, Status.Pending]);
 }
 
 interface CopyDeps {
@@ -198,13 +199,16 @@ async function serving(pool: Pool, id: string, manifest: string): Promise<boolea
 }
 
 /**
- * After a failed keep: a run whose manifest is served was kept (only its answer was lost), so it counts as made.
- * Otherwise the files sent so far would be left with nothing naming them, so they go, unless it can't be told.
+ * After a failed keep. Before the copy was marked made, the files sent so far have nothing naming them, so they go. Once
+ * that step was sent, its outcome is unknown: a run whose manifest is served was kept (only its answer was lost) and
+ * counts as made; otherwise its files stay, since the step may still have named them.
  */
-async function reconcile({ pool, provisioner }: CopyDeps, row: CopyRow, manifest: string, staged: string[], err: unknown) {
-  const served = staged.length ? await serving(pool, row.id, manifest) : false;
-  if (served) return { rowCount: 1 };
-  if (served === false && staged.length) await provisioner.deleteProspectFiles({ code: row.code, names: staged }).catch(() => {});
+async function reconcile({ pool, provisioner }: CopyDeps, row: CopyRow, manifest: string, staged: string[], err: unknown, marking: boolean) {
+  if (!marking) {
+    if (staged.length) await provisioner.deleteProspectFiles({ code: row.code, names: staged }).catch(() => {});
+    throw err;
+  }
+  if (await serving(pool, row.id, manifest)) return { rowCount: 1 };
   throw err;
 }
 
@@ -220,12 +224,14 @@ async function keepCopy(deps: CopyDeps, job: CopyJob, row: CopyRow, copy: CopyRe
   const run = runOf(job.requested);
   const manifest = `copy-${run}.json`;
   const staged: string[] = [];
+  let marking = false;
   let done;
   try {
     // The pages' files go with the copy: a demo in the visitor's browser may not download them from the website.
     const kept = await runFiles(copy.pages, files, run);
     const body = new TextEncoder().encode(JSON.stringify({ url: copy.url, pages: copy.pages, files: { base: `${job.base}/demos/prospects/${row.code}/files/`, map: kept.map } }));
     await putRun(provisioner, row.code, [...kept.files, { name: manifest, body, type: 'application/json' }], staged);
+    marking = true;
     done = await pool.query(
       `UPDATE prospect_demos SET copy_status = $2, copy_error = NULL, copy_pages = $3, copy_file = $4,
               files = array(SELECT DISTINCT f FROM unnest(files || $5::text[]) f WHERE f NOT LIKE 'copy-%' OR f = ANY($5::text[]))
@@ -233,7 +239,7 @@ async function keepCopy(deps: CopyDeps, job: CopyJob, row: CopyRow, copy: CopyRe
       [row.id, Status.Done, pages, manifest, staged, job.requested],
     );
   } catch (err) {
-    done = await reconcile(deps, row, manifest, staged, err);
+    done = await reconcile(deps, row, manifest, staged, err, marking);
   }
   const gone = done.rowCount ? row.files.filter((n) => COPY_FILE_NAME.test(n) && !staged.includes(n)) : staged;
   if (gone.length) await provisioner.deleteProspectFiles({ code: row.code, names: gone });

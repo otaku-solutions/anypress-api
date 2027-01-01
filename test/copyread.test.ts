@@ -3,7 +3,7 @@
 import { readFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { chromium, type Browser } from 'playwright-core';
 import { pacer, pageKey, pageKeys, readForCopy, RefusedError, type CopyFirecrawl, type CopyReadError } from '../src/copyread.ts';
 
@@ -16,6 +16,9 @@ let chrome: Browser;
 let cdpUrl = '';
 /** Every request the stand-in website got. */
 const asked: string[] = [];
+/** The page /held waits for until the test lets it go; `heldAsked` is kept when the browser asks for it. */
+let release: () => void = () => {};
+let heldAsked: () => void = () => {};
 
 beforeAll(async () => {
   server = createServer(async (req, res) => {
@@ -25,6 +28,13 @@ beforeAll(async () => {
     const reload = /max-age=0/.test(String(req.headers['cache-control'] ?? ''));
     // An address that never answers: the connection is dropped.
     if (path === '/edge/dropped') { res.destroy(); return; }
+    // A page that answers only when the test lets it.
+    if (path === '/held') {
+      heldAsked();
+      await new Promise<void>((ok) => (release = ok));
+      if (!res.destroyed) res.writeHead(200, { 'content-type': 'text/html' }).end('<title>Held</title>');
+      return;
+    }
     // An address that has moved: a redirect, then the answer, neither kept by the browser.
     if (path === '/moved') { res.writeHead(302, { location: '/moved-to', 'cache-control': 'no-store' }).end(); return; }
     if (path === '/moved-to') { res.writeHead(200, { 'content-type': 'text/plain', 'cache-control': 'no-store' }).end('here'); return; }
@@ -420,14 +430,43 @@ describe('reading a website for a copy', () => {
 
   it('stays inside the held credits when a strict budget runs out and the close fails', { timeout: 120_000 }, async () => {
     const { firecrawl, made } = fakeFirecrawl();
+    let closeAsked = 0;
     firecrawl.deleteBrowser = async () => {
+      closeAsked ||= Date.now();
       throw new Error('Firecrawl is down');
     };
-    // A copy's least hold, 20 credits: 600 browser seconds. The session is closed while its idle end still fits.
-    const read = await readForCopy(firecrawl, [`${base}/`, `${base}/about.html`], { paceMs: 0, budgetSeconds: 600, strictBudget: true });
-    expect(made).toEqual(['s1']);
-    expect(read.credits).toBeGreaterThan(0);
-    expect(read.credits).toBeLessThanOrEqual(20);
+    // The clock jumps 400 seconds once the page is under way (held by the website), so the strict budget runs out
+    // while the page is still loading.
+    const realNow = Date.now.bind(Date);
+    let offset = 0;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    const asked = new Promise<void>((ok) => (heldAsked = ok));
+    let released = 0;
+    void asked.then(() => {
+      offset = 400_000;
+      // Let the page go only after the read has started closing its session.
+      const wait = setInterval(() => {
+        if (!closeAsked) return;
+        clearInterval(wait);
+        released = Date.now();
+        release();
+      }, 100);
+    });
+    try {
+      // A copy's least hold, 20 credits: 600 browser seconds. The session is closed while its idle end still fits.
+      const read = await readForCopy(firecrawl, [`${base}/held`, `${base}/about.html`], { paceMs: 0, budgetSeconds: 600, strictBudget: true, pagesAtOnce: 1 });
+      expect(made).toEqual(['s1']);
+      // The budget's cutoff closed the session while the page was still held, not the read finishing.
+      expect(closeAsked).toBeGreaterThan(0);
+      expect(released === 0 || closeAsked <= released).toBe(true);
+      expect(read.pages).toEqual({});
+      expect(read.failed.filter((f) => f.key !== 'session').map((f) => f.reason)).toEqual(['not read: out of time', 'not read: out of time']);
+      expect(read.credits).toBeGreaterThan(0);
+      expect(read.credits).toBeLessThanOrEqual(20);
+    } finally {
+      clock.mockRestore();
+      release();
+    }
   });
 
   it('counts a session whose create answer was lost, never as free', { timeout: 60_000 }, async () => {
@@ -443,6 +482,40 @@ describe('reading a website for a copy', () => {
     expect(read.credits).toBe(6);
     expect(read.failed.map((f) => f.key).sort()).toEqual(['home', 'session']);
     expect(read.pages).toEqual({});
+  });
+
+  it('counts nothing for a session Firecrawl refused with a status', { timeout: 60_000 }, async () => {
+    const { firecrawl } = fakeFirecrawl();
+    let asks = 0;
+    firecrawl.browser = async () => {
+      asks++;
+      // What SDK 4.61.0 throws for a 4xx answer: an SdkError carrying the status.
+      throw Object.assign(new Error('Unauthorized'), { status: 401 });
+    };
+    const read = await readForCopy(firecrawl, [`${base}/`, `${base}/about.html`], { paceMs: 0, budgetSeconds: 600, strictBudget: true, pagesAtOnce: 1 });
+    expect(asks).toBe(2);
+    expect(read.credits).toBe(0);
+    expect(read.failed.map((f) => f.key)).toEqual(['home', 'about-html']);
+    // A 5xx leaves it unknown whether a session started: it still counts until its idle end.
+    firecrawl.browser = async () => {
+      throw Object.assign(new Error('Bad gateway'), { status: 502 });
+    };
+    const unsure = await readForCopy(firecrawl, [`${base}/`], { paceMs: 0, budgetSeconds: 600, strictBudget: true });
+    expect(unsure.credits).toBe(6);
+  });
+
+  it('asks for no session when a strict budget runs out while the check before it waits', { timeout: 60_000 }, async () => {
+    const { firecrawl, made } = fakeFirecrawl();
+    let checked = 0;
+    const beforeSession = async () => {
+      await new Promise((ok) => setTimeout(ok, 3000));
+      checked = Date.now();
+    };
+    const read = await readForCopy(firecrawl, [`${base}/`], { paceMs: 0, budgetSeconds: 180, strictBudget: true, beforeSession });
+    expect(checked).toBeGreaterThan(0);
+    expect(made).toEqual([]);
+    expect(read.credits).toBe(0);
+    expect(read.failed.map((f) => f.reason)).toEqual(['not read: out of time']);
   });
 
   it('asks Firecrawl for nothing when the copy may not start', { timeout: 60_000 }, async () => {

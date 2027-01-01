@@ -92,11 +92,20 @@ function readImport(css: string, at: number): { ref: string; next: number } | nu
   return end < 0 ? null : { ref: css.slice(start + 1, end), next: end + 1 };
 }
 
+/** Where a string that starts at `at` ends (just past its closing quote), stepping over backslash escapes; -1 when it never closes. */
+function skipString(css: string, quote: string, at: number): number {
+  for (let i = at; i < css.length; i++) {
+    if (css[i] === '\\') i++;
+    else if (css[i] === quote) return i + 1;
+  }
+  return -1;
+}
+
 /** Where a comment or a string that starts at `at` ends (just past it); -1 when it never closes. */
 function skipOver(css: string, open: string, at: number): number {
-  const close = open === '/*' ? '*/' : open;
-  const end = css.indexOf(close, at);
-  return end < 0 ? -1 : end + close.length;
+  if (open !== '/*') return skipString(css, open, at);
+  const end = css.indexOf('*/', at);
+  return end < 0 ? -1 : end + 2;
 }
 
 /**

@@ -689,6 +689,38 @@ describe("a copy of a visitor's website", () => {
     const manifest = (await (await t.call('GET', new URL(answer.file).pathname, { auth: null })).json()) as any;
     for (const name of Object.values(manifest.files.map) as string[]) expect(files()).toContain(`${boba.code}/${name}`);
     expect(files().filter((k) => kept.includes(k))).toEqual([]);
+    /** Runs one copy with the step that marks it made (and the check after it) failing as `fail` says. */
+    const runFailing = async (fail: (sql: string) => 'before' | 'after' | null) => {
+      await reset();
+      let hit = false;
+      t.pool.query = (async (...args: Parameters<typeof query>) => {
+        const how = fail(String(args[0]));
+        if (how === 'before') throw ((hit = true), new Error('connection lost'));
+        const result = await query(...args);
+        if (how === 'after') throw ((hit = true), new Error('connection lost'));
+        return result;
+      }) as typeof t.pool.query;
+      try {
+        expect((await ask(boba.code)).status).toBe(202);
+        await waitFor(async () => (hit && !(await working()) ? true : null));
+      } finally {
+        t.pool.query = query;
+      }
+    };
+    const marks = (sql: string) => sql.includes('copy_pages = $3, copy_file = $4');
+    // The step that marks it made fails with its outcome unknown and the copy isn't served: it may still name the
+    // run's files, so they stay; the copy fails.
+    const before = files();
+    await runFailing((sql) => (marks(sql) ? 'before' : null));
+    expect(await copyOf(boba.code)).toMatchObject({ statusCode: 2 });
+    expect(await copyFile()).toBeNull();
+    expect(files().filter((k) => !before.includes(k)).length).toBeGreaterThan(1);
+    // Marked made, its answer lost, and the check of what is served fails too: the failure never overwrites Done.
+    await runFailing((sql) => (marks(sql) ? 'after' : sql.includes('AND copy_file = $2') ? 'before' : null));
+    const still = await copyFile();
+    expect(still).toMatch(/^copy-[0-9a-f]{12}\.json$/);
+    expect(await copyOf(boba.code)).toMatchObject({ statusCode: 1 });
+    expect(files()).toContain(`${boba.code}/${still}`);
     visitorCredits = 0;
   });
 

@@ -136,6 +136,15 @@ const fallbackEnd = (s: { ends: number }, from: number) => Math.min(s.ends, from
 const billedSeconds = (s: Billing, now: number) =>
   Math.ceil(((s.ended ?? s.closeBy ?? fallbackEnd(s, now)) - s.started) / 60_000) * 60;
 
+/**
+ * Firecrawl answered a request with a 4xx status (the SDK's SdkError carries it as `status`): it refused the request, so
+ * nothing started. A 5xx, a timeout or a lost connection leaves it unknown whether a session started.
+ */
+const refused = (err: unknown) => {
+  const status = (err as { status?: unknown } | null)?.status;
+  return typeof status === 'number' && status >= 400 && status < 500;
+};
+
 const reason = (err: unknown) => (err instanceof Error ? err.message.split('\n')[0]! : String(err));
 
 /** `work`'s answer, or null once `ms` pass first. */
@@ -236,6 +245,7 @@ function sessionsFor(firecrawl: CopyFirecrawl, out: CopyRead, { sessionSeconds, 
     try {
       return await firecrawl.browser({ ttl: sessionSeconds, activityTtl: IDLE_SECONDS });
     } catch (err) {
+      if (refused(err)) throw err;
       const ended = Math.max(Date.now(), fallbackEnd({ ends: started + sessionSeconds * 1000 }, Date.now()));
       closed.push({ started, ends: ended, closeBy: ended, ended });
       out.credits += Math.ceil((ended - started) / 60_000) * CREDITS_PER_MINUTE;
@@ -243,10 +253,15 @@ function sessionsFor(firecrawl: CopyFirecrawl, out: CopyRead, { sessionSeconds, 
       throw err;
     }
   };
+  const stopIfShut = () => {
+    if (shut) throw new Error('not read: out of time');
+  };
   const open = async (): Promise<Session> => {
     const started = Date.now();
     openingSince = started;
     await (allowed ??= Promise.resolve().then(() => beforeSession?.()));
+    // Shut while the check before the first session ran: no session is asked for.
+    stopIfShut();
     const made = await askForSession(started);
     if (!made.success || !made.id || !made.cdpUrl) throw new Error(`Firecrawl's browser did not start: ${made.error ?? 'no session'}`);
     const record: Billing = { started, ends: made.expiresAt ? Date.parse(made.expiresAt) : started + sessionSeconds * 1000, closeBy: null, ended: null };

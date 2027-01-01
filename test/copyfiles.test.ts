@@ -50,6 +50,21 @@ describe("a copied website's files", () => {
     expect(performance.now() - started).toBeLessThan(500);
   });
 
+  it('steps over an escaped quote inside a string, so the address after it is kept or listed missing', async () => {
+    const css = 'a::before{content:"\\""} b{background:url(hero.png)} c{content:\'it\\\'s\'} d{background:url(gone.png)}';
+    expect(stylesheetFiles(css, 'https://s.example/css/')).toEqual(['https://s.example/css/hero.png', 'https://s.example/css/gone.png']);
+    const { get } = site({
+      'https://s.example/a.css': ['text/css', css.replaceAll('url(', 'url(css/')],
+      'https://s.example/css/hero.png': ['image/png', 'PNG'],
+    });
+    const { map, missing } = await copyFiles({ home: page(['https://s.example/a.css'], []) }, { get, paceMs: 0 });
+    expect(Object.keys(map)).toContain('https://s.example/css/hero.png');
+    expect(missing).toEqual(['https://s.example/css/gone.png']);
+    const started = performance.now();
+    stylesheetFiles('"' + '\\"'.repeat(200_000), 'https://s.example/');
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
   it("keeps the files a stylesheet's imported stylesheets point at", async () => {
     const { get } = site({
       'https://s.example/a.css': ['text/css', '@import "b.css";'],
